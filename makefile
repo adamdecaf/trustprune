@@ -115,6 +115,7 @@ generate:
 	CGO_ENABLED=0 go run pkg/allowlist/blocklist_gen.go -file pkg/allowlist/testdata/chromium-ssl-blocklist.tar.gz -commit 1acdbf06cfb80e82bfc7371c508c85088425b9d7 -date 2026-10-21T17:46:56Z
 	CGO_ENABLED=0 go run pkg/allowlist/mozilla_blocklist_gen.go
 	CGO_ENABLED=0 go run pkg/allowlist/apple_blocklist_gen.go -file pkg/allowlist/testdata/apple-blocked-certificates.html
+	CGO_ENABLED=0 go run pkg/allowlist/onecrl_gen.go -file pkg/allowlist/testdata/onecrl-records.json.gz -etag 1795116559417 -date 2026-11-19T19:29:19Z
 	$(MAKE) denylists
 	$(MAKE) allowlists
 
@@ -122,6 +123,9 @@ generate:
 # testdata. It does not download. The Chromium target uses
 # pkg/allowlist/testdata/chromium-ssl-blocklist.tar.gz (net/data/ssl/blocklist
 # at Chromium src commit 1acdbf06cfb80e82bfc7371c508c85088425b9d7).
+# The OneCRL target uses pkg/allowlist/testdata/onecrl-records.json.gz
+# (Firefox Remote Settings onecrl collection, timestamp 1795116559417,
+# 2026-11-19T19:29:19Z).
 
 # denylists writes CCADB Mozilla Removed CA Certificate Report fingerprints
 # from the checked-in CSV. It does not download.

@@ -54,3 +54,8 @@ https://www.ccadb.org/rootstores/usage
 
 That report is subject to the Community Data License Agreement –
 Permissive, Version 2.0 (CDLA-2.0 Permissive).
+
+This product includes revocation entries derived from Mozilla OneCRL
+(Firefox Remote Settings):
+
+https://firefox.settings.services.mozilla.com/v1/buckets/security-state/collections/onecrl/records
