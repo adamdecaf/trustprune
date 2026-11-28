@@ -9,3 +9,5 @@ dsdtestprovider.pem is DSDTestProvider, certificate SHA-256 0f912fd7be760be25afb
 chromium-ssl-blocklist.tar.gz is Chromium's net/data/ssl/blocklist directory from https://chromium.googlesource.com/chromium/src/+/1acdbf06cfb80e82bfc7371c508c85088425b9d7/net/data/ssl/blocklist/ (commit 1acdbf06cfb80e82bfc7371c508c85088425b9d7, 2026-10-21T17:46:56Z). make generate uses this archive and does not download.
 
 minisign/ holds throwaway minisign test keys and signatures for the in-tree verifier. Do not reuse those keys.
+
+onecrl-records.json.gz is a snapshot of Mozilla OneCRL from Firefox Remote Settings, https://firefox.settings.services.mozilla.com/v1/buckets/security-state/collections/onecrl/records (changeset timestamp 1795116559417, Last-Modified 2026-11-19T19:29:19Z). make generate uses this snapshot and does not download.

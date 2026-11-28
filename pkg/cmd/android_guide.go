@@ -47,6 +47,7 @@ const (
 	androidRankDenylist = iota
 	androidRankChromium
 	androidRankMozilla
+	androidRankOneCRL
 	androidRankApple
 	androidRankCCADB
 	androidRankAllowlist
@@ -162,6 +163,8 @@ func androidBlocklistRank(name string) (int, bool) {
 		return androidRankChromium, true
 	case allowlist.BlocklistMozilla:
 		return androidRankMozilla, true
+	case allowlist.BlocklistOneCRL:
+		return androidRankOneCRL, true
 	case allowlist.BlocklistApple:
 		return androidRankApple, true
 	case allowlist.BlocklistCCADB:

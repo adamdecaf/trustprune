@@ -46,8 +46,12 @@ type Allowlist struct {
 // its fingerprint or country. The denylist matches the certificate SHA-256
 // and the SubjectPublicKeyInfo SHA-256. Chromium, Mozilla, Apple, and
 // CCADB Removed CA Certificate Report blocklist fingerprints never match
-// either, and a certificate whose SubjectPublicKeyInfo SHA-256 is on the
-// Chromium standalone-key list never matches.
+// either. A certificate whose SubjectPublicKeyInfo SHA-256 is on the
+// Chromium standalone-key list never matches. A certificate whose
+// subject DER and SubjectPublicKeyInfo SHA-256 match a OneCRL
+// subject+pubKeyHash pair never matches, and a certificate whose issuer
+// DER and serial INTEGER content match a OneCRL issuer+serial entry
+// never matches.
 func (a Allowlist) Matches(inc *x509.Certificate) bool {
 	if inc == nil {
 		return false
@@ -93,12 +97,14 @@ func fingerprintBlocked(list []string, fp string) bool {
 }
 
 // Blocklisted reports whether cert is on the embedded Chromium blocklist,
-// the embedded Mozilla certdata.txt blocklist, the embedded Apple
-// blocklist, or the embedded CCADB Mozilla Removed CA Certificate Report
-// list. The match is the certificate SHA-256, the same comparison Matches
-// uses, and the Chromium list also matches the SHA-256 of the
-// certificate's SubjectPublicKeyInfo against standalone public keys from
-// Chromium's blocklist. It does not use OCSP, CRLs, or the network.
+// the embedded Mozilla certdata.txt blocklist, the embedded Mozilla OneCRL
+// list, the embedded Apple blocklist, or the embedded CCADB Mozilla
+// Removed CA Certificate Report list. The match is the certificate
+// SHA-256, the same comparison Matches uses. Chromium also matches
+// SubjectPublicKeyInfo SHA-256 hashes. OneCRL matches issuer DER plus
+// serial INTEGER content octets, and subject+pubKeyHash pairs (subject
+// DER and SubjectPublicKeyInfo SHA-256). It does not use OCSP, CRLs, or
+// the network.
 func Blocklisted(cert *x509.Certificate) bool {
 	return len(BlocklistNames(cert)) > 0
 }
@@ -107,15 +113,17 @@ func Blocklisted(cert *x509.Certificate) bool {
 const (
 	BlocklistChromium = "Chromium blocklist"
 	BlocklistMozilla  = "Mozilla blocklist"
+	BlocklistOneCRL   = "Mozilla OneCRL"
 	BlocklistApple    = "Apple blocklist"
 	BlocklistCCADB    = "CCADB removed"
 )
 
 // BlocklistNames reports which embedded blocklists contain cert, in a
-// stable order: Chromium, Mozilla, Apple, then CCADB removed. It does
-// not include the built-in denylist; use Denied for that. The match is
-// the certificate SHA-256, the same comparison Matches uses, and the
-// Chromium list also matches standalone public-key SPKI hashes.
+// stable order: Chromium, Mozilla, Mozilla OneCRL, Apple, then CCADB
+// removed. It does not include the built-in denylist; use Denied for
+// that. The match is the certificate SHA-256, the same comparison
+// Matches uses; Chromium also matches SPKI hashes, and OneCRL matches
+// issuer+serial entries and subject+pubKeyHash pairs.
 func BlocklistNames(cert *x509.Certificate) []string {
 	if cert == nil || len(cert.Raw) == 0 {
 		return nil
@@ -127,6 +135,9 @@ func BlocklistNames(cert *x509.Certificate) []string {
 	}
 	if fingerprintBlocked(mozillaBlocklistedFingerprints, fp) {
 		names = append(names, BlocklistMozilla)
+	}
+	if onecrlBlocked(cert) {
+		names = append(names, BlocklistOneCRL)
 	}
 	if fingerprintBlocked(appleBlocklistedFingerprints, fp) {
 		names = append(names, BlocklistApple)
@@ -170,13 +181,14 @@ var listBlocklistIDs = []struct {
 }{
 	{BlocklistChromium, "chromium"},
 	{BlocklistMozilla, "mozilla"},
+	{BlocklistOneCRL, "onecrl"},
 	{BlocklistApple, "apple"},
 	{BlocklistCCADB, "ccadb"},
 }
 
 // BlocklistIDs returns the short names of embedded blocklists that contain
-// cert, in the same order as BlocklistNames: chromium, mozilla, apple,
-// then ccadb. It does not include the built-in denylist.
+// cert, in the same order as BlocklistNames: chromium, mozilla, onecrl,
+// apple, then ccadb. It does not include the built-in denylist.
 func BlocklistIDs(cert *x509.Certificate) []string {
 	names := BlocklistNames(cert)
 	if len(names) == 0 {

@@ -44,6 +44,7 @@ func TestRankAndroidDisableOrder(t *testing.T) {
 	denylistCert := mintAndroidGuideCA(t, "Zzz Denylist", 1, later)
 	chromiumCert := mintAndroidGuideCA(t, "Yyy Chromium", 2, later)
 	mozillaCert := mintAndroidGuideCA(t, "Xxx Mozilla", 3, later)
+	onecrlCert := mintAndroidGuideCA(t, "Www OneCRL", 12, later)
 	appleCert := mintAndroidGuideCA(t, "Www Apple", 4, later)
 	ccadbCert := mintAndroidGuideCA(t, "Vvv CCADB", 5, later)
 	userCert := mintAndroidGuideCA(t, "Uuu User", 6, later)
@@ -56,6 +57,7 @@ func TestRankAndroidDisableOrder(t *testing.T) {
 	t.Cleanup(allowlist.AddDeniedForTest("fixture root", certutil.GetHexSHA256Fingerprint(*denylistCert), ""))
 	t.Cleanup(allowlist.AddBlocklistedForTest("chromium", certutil.GetHexSHA256Fingerprint(*chromiumCert)))
 	t.Cleanup(allowlist.AddBlocklistedForTest("mozilla", certutil.GetHexSHA256Fingerprint(*mozillaCert)))
+	t.Cleanup(allowlist.AddOneCRLIssuerSerialForTest(onecrlCert))
 	t.Cleanup(allowlist.AddBlocklistedForTest("apple", certutil.GetHexSHA256Fingerprint(*appleCert)))
 	t.Cleanup(allowlist.AddBlocklistedForTest("ccadb", certutil.GetHexSHA256Fingerprint(*ccadbCert)))
 
@@ -66,6 +68,7 @@ func TestRankAndroidDisableOrder(t *testing.T) {
 		rankAndroidDisable(certutil.AndroidFile{Cert: expiredSys, Path: "/tmp/cacerts/aaaaaaaa.0"}, now),
 		rankAndroidDisable(certutil.AndroidFile{Cert: appleCert, Path: "/tmp/cacerts/cccccc02.0"}, now),
 		rankAndroidDisable(certutil.AndroidFile{Cert: soonSys, Path: "/tmp/cacerts/dddddddd.0"}, now),
+		rankAndroidDisable(certutil.AndroidFile{Cert: onecrlCert, Path: "/tmp/cacerts/cccccc06.0"}, now),
 		rankAndroidDisable(certutil.AndroidFile{Cert: mozillaCert, Path: "/tmp/cacerts/cccccc03.0"}, now),
 		rankAndroidDisable(certutil.AndroidFile{Cert: chromiumCert, Path: "/tmp/cacerts/cccccc04.0"}, now),
 		rankAndroidDisable(certutil.AndroidFile{Cert: denylistCert, Path: "/tmp/cacerts/cccccc05.0"}, now),
@@ -78,6 +81,7 @@ func TestRankAndroidDisableOrder(t *testing.T) {
 		"Zzz Denylist",
 		"Yyy Chromium",
 		"Xxx Mozilla",
+		"Www OneCRL",
 		"Www Apple",
 		"Vvv CCADB",
 		"Uuu User",
@@ -91,7 +95,7 @@ func TestRankAndroidDisableOrder(t *testing.T) {
 	for _, row := range rows {
 		got = append(got, row.file.Cert.Subject.CommonName)
 	}
-	if len(got) != 11 {
+	if len(got) != 12 {
 		t.Fatalf("got %d rows: %v", len(got), got)
 	}
 	for i, cn := range want {
@@ -99,19 +103,20 @@ func TestRankAndroidDisableOrder(t *testing.T) {
 			t.Fatalf("rank %d: got %v, want prefix %v", i, got, want)
 		}
 	}
-	if got[9] != "Tie Root" || got[10] != "Tie Root" {
-		t.Fatalf("tie rows: %v", got[9:])
+	if got[10] != "Tie Root" || got[11] != "Tie Root" {
+		t.Fatalf("tie rows: %v", got[10:])
 	}
-	if !certutil.Less(rows[9].file.Cert, rows[10].file.Cert) {
+	if !certutil.Less(rows[10].file.Cert, rows[11].file.Cert) {
 		t.Fatalf("tie break is not subject-then-fingerprint: %s then %s",
-			certutil.GetHexSHA256Fingerprint(*rows[9].file.Cert),
-			certutil.GetHexSHA256Fingerprint(*rows[10].file.Cert))
+			certutil.GetHexSHA256Fingerprint(*rows[10].file.Cert),
+			certutil.GetHexSHA256Fingerprint(*rows[11].file.Cert))
 	}
 
 	wantReasons := map[string]string{
 		"Zzz Denylist":       "built-in denylist (fixture root)",
 		"Yyy Chromium":       allowlist.BlocklistChromium,
 		"Xxx Mozilla":        allowlist.BlocklistMozilla,
+		"Www OneCRL":         allowlist.BlocklistOneCRL,
 		"Www Apple":          allowlist.BlocklistApple,
 		"Vvv CCADB":          allowlist.BlocklistCCADB,
 		"Uuu User":           "not in the allowlist (user CA)",
