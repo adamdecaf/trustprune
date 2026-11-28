@@ -47,9 +47,11 @@ type Allowlist struct {
 // and the SubjectPublicKeyInfo SHA-256. Chromium, Mozilla, Apple, and
 // CCADB Removed CA Certificate Report blocklist fingerprints never match
 // either. A certificate whose SubjectPublicKeyInfo SHA-256 is on the
-// Chromium standalone-key list or the Mozilla OneCRL pubKeyHash list
-// never matches, and a certificate whose issuer DER and serial INTEGER
-// content match a OneCRL issuer+serial entry never matches.
+// Chromium standalone-key list never matches. A certificate whose
+// subject DER and SubjectPublicKeyInfo SHA-256 match a OneCRL
+// subject+pubKeyHash pair never matches, and a certificate whose issuer
+// DER and serial INTEGER content match a OneCRL issuer+serial entry
+// never matches.
 func (a Allowlist) Matches(inc *x509.Certificate) bool {
 	if inc == nil {
 		return false
@@ -98,9 +100,10 @@ func fingerprintBlocked(list []string, fp string) bool {
 // the embedded Mozilla certdata.txt blocklist, the embedded Mozilla OneCRL
 // list, the embedded Apple blocklist, or the embedded CCADB Mozilla
 // Removed CA Certificate Report list. The match is the certificate
-// SHA-256, the same comparison Matches uses, and Chromium and OneCRL also
-// match SubjectPublicKeyInfo SHA-256 hashes. OneCRL also matches issuer
-// DER plus serial INTEGER content octets. It does not use OCSP, CRLs, or
+// SHA-256, the same comparison Matches uses. Chromium also matches
+// SubjectPublicKeyInfo SHA-256 hashes. OneCRL matches issuer DER plus
+// serial INTEGER content octets, and subject+pubKeyHash pairs (subject
+// DER and SubjectPublicKeyInfo SHA-256). It does not use OCSP, CRLs, or
 // the network.
 func Blocklisted(cert *x509.Certificate) bool {
 	return len(BlocklistNames(cert)) > 0
@@ -119,8 +122,8 @@ const (
 // stable order: Chromium, Mozilla, Mozilla OneCRL, Apple, then CCADB
 // removed. It does not include the built-in denylist; use Denied for
 // that. The match is the certificate SHA-256, the same comparison
-// Matches uses; Chromium and OneCRL also match SPKI hashes, and OneCRL
-// also matches issuer+serial entries.
+// Matches uses; Chromium also matches SPKI hashes, and OneCRL matches
+// issuer+serial entries and subject+pubKeyHash pairs.
 func BlocklistNames(cert *x509.Certificate) []string {
 	if cert == nil || len(cert.Raw) == 0 {
 		return nil

@@ -19,8 +19,9 @@
 //
 // Issuer+serial records are matched by the certificate issuer DER and the
 // serialNumber INTEGER content octets. subject+pubKeyHash records are
-// matched by the SHA-256 of the SubjectPublicKeyInfo (the published
-// pubKeyHash). Values come from the record bytes, never invented.
+// matched as a pair: the subject DER and the SHA-256 of the
+// SubjectPublicKeyInfo (the published pubKeyHash). Values come from the
+// record bytes, never invented.
 // Published records are included even when enabled is false. Run from the
 // repository root:
 //
@@ -77,15 +78,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("error parsing OneCRL records from %s, err=%v", srcLabel, err)
 	}
-	if len(parsed.IssuerSerials) == 0 && len(parsed.SPKIs) == 0 {
+	if len(parsed.IssuerSerials) == 0 && len(parsed.SubjectSPKIs) == 0 {
 		log.Fatalf("no OneCRL entries found in %s", srcLabel)
 	}
 
-	spkis := make([]string, len(parsed.SPKIs))
-	for i, it := range parsed.SPKIs {
-		spkis[i] = it.SHA256
-	}
-	chromeN, denyN, bothN, eitherN := allowlist.OneCRLSPKIOverlap(spkis)
+	chromeN, denyN, bothN, eitherN := allowlist.OneCRLSubjectSPKIOverlap(parsed.SubjectSPKIs)
 
 	when := time.Now().UTC().Format("2006-01-02T15:04:05Z")
 	etag := strings.TrimSpace(*etagFlag)
@@ -106,8 +103,8 @@ func main() {
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Issuer DER + serial INTEGER content, and SPKI SHA-256 hashes, from Mozilla
-// OneCRL (Firefox Remote Settings). See NOTICE.
+// Issuer DER + serial INTEGER content, and subject+pubKeyHash pairs, from
+// Mozilla OneCRL (Firefox Remote Settings). See NOTICE.
 // Source: %s
 // Source snapshot: %s
 `, oneCRLRecordsURL, srcLabel)
@@ -120,18 +117,20 @@ func main() {
 	fmt.Fprintf(&buf, `// Generated on %s, any modifications will be overwritten
 // Issuer+serial entries match cert.RawIssuer and the TBSCertificate
 // serialNumber INTEGER content octets. subject+pubKeyHash entries match
-// the SHA-256 of the SubjectPublicKeyInfo. Values are taken from the
-// record bytes, never invented. All published records are included,
-// including those with enabled set to false (Firefox applies them).
+// only when cert.RawSubject equals the stored subject DER and the SHA-256
+// of the SubjectPublicKeyInfo matches, the same comparison Firefox uses.
+// Values are taken from the record bytes, never invented. All published
+// records are included, including those with enabled set to false
+// (Firefox applies them).
 // %d records (%d enabled, %d disabled, %d duplicate keys dropped) produced
-// %d issuer+serial entries and %d SPKI hashes. %d SPKI hashes also appear
-// on the Chromium standalone-key list or the built-in denylist (%d Chromium,
-// %d denylist, %d on both). Those entries are kept so BlocklistNames can
-// report the OneCRL source.
+// %d issuer+serial entries and %d subject+pubKeyHash pairs. %d of those
+// pairs have an SPKI that also appears on the Chromium standalone-key list
+// or the built-in denylist (%d Chromium, %d denylist, %d on both). Those
+// entries are kept so BlocklistNames can report the OneCRL source.
 package allowlist
 
 var onecrlIssuerSerials = []onecrlIssuerSerial{
-`, when, parsed.Records, parsed.Enabled, parsed.Disabled, parsed.Duplicates, len(parsed.IssuerSerials), len(parsed.SPKIs), eitherN, chromeN, denyN, bothN)
+`, when, parsed.Records, parsed.Enabled, parsed.Disabled, parsed.Duplicates, len(parsed.IssuerSerials), len(parsed.SubjectSPKIs), eitherN, chromeN, denyN, bothN)
 
 	for _, it := range parsed.IssuerSerials {
 		if it.Comment != "" {
@@ -140,15 +139,15 @@ var onecrlIssuerSerials = []onecrlIssuerSerial{
 		fmt.Fprintf(&buf, "\t{`%s`, `%s`},\n", it.Issuer, it.Serial)
 	}
 	fmt.Fprintf(&buf, "}\n\n")
-	fmt.Fprintf(&buf, "// onecrlSPKIs is the SHA-256 of each OneCRL pubKeyHash. A\n")
-	fmt.Fprintf(&buf, "// certificate matches when the SHA-256 of its SubjectPublicKeyInfo\n")
-	fmt.Fprintf(&buf, "// is in this list.\n")
-	fmt.Fprintf(&buf, "var onecrlSPKIs = []string{\n")
-	for _, it := range parsed.SPKIs {
+	fmt.Fprintf(&buf, "// onecrlSubjectSPKIs is each OneCRL subject+pubKeyHash pair.\n")
+	fmt.Fprintf(&buf, "// A certificate matches when cert.RawSubject equals the subject\n")
+	fmt.Fprintf(&buf, "// DER and the SHA-256 of its SubjectPublicKeyInfo equals the hash.\n")
+	fmt.Fprintf(&buf, "var onecrlSubjectSPKIs = []onecrlSubjectSPKI{\n")
+	for _, it := range parsed.SubjectSPKIs {
 		if it.Comment != "" {
 			fmt.Fprintf(&buf, "\t// %s\n", oneLine(it.Comment))
 		}
-		fmt.Fprintf(&buf, "\t`%s`,\n", it.SHA256)
+		fmt.Fprintf(&buf, "\t{`%s`, `%s`},\n", it.Subject, it.SHA256)
 	}
 	fmt.Fprintf(&buf, "}\n")
 
@@ -159,8 +158,8 @@ var onecrlIssuerSerials = []onecrlIssuerSerial{
 	if err := os.WriteFile(outPath, out, 0o644); err != nil {
 		log.Fatalf("error writing %s, err=%v", outPath, err)
 	}
-	fmt.Fprintf(os.Stderr, "OneCRL blocklist: %d issuer+serial, %d SPKIs written to %s from %s (%d records, %d enabled, %d disabled, %d dups dropped; SPKI overlap Chromium=%d denylist=%d both=%d either=%d)\n",
-		len(parsed.IssuerSerials), len(parsed.SPKIs), outPath, srcLabel, parsed.Records, parsed.Enabled, parsed.Disabled, parsed.Duplicates, chromeN, denyN, bothN, eitherN)
+	fmt.Fprintf(os.Stderr, "OneCRL blocklist: %d issuer+serial, %d subject+pubKeyHash pairs written to %s from %s (%d records, %d enabled, %d disabled, %d dups dropped; pair SPKI overlap Chromium=%d denylist=%d both=%d either=%d)\n",
+		len(parsed.IssuerSerials), len(parsed.SubjectSPKIs), outPath, srcLabel, parsed.Records, parsed.Enabled, parsed.Disabled, parsed.Duplicates, chromeN, denyN, bothN, eitherN)
 }
 
 func loadOneCRLRecords(path string) ([]byte, string, error) {

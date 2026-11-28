@@ -12,23 +12,25 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Issuer DER + serial INTEGER content, and SPKI SHA-256 hashes, from Mozilla
-// OneCRL (Firefox Remote Settings). See NOTICE.
+// Issuer DER + serial INTEGER content, and subject+pubKeyHash pairs, from
+// Mozilla OneCRL (Firefox Remote Settings). See NOTICE.
 // Source: https://firefox.settings.services.mozilla.com/v1/buckets/security-state/collections/onecrl/records
 // Source snapshot: pkg/allowlist/testdata/onecrl-records.json.gz
 // Remote Settings timestamp: 1795116559417
 // Snapshot date: 2026-11-19T19:29:19Z
-// Generated on 2026-11-28T22:15:59Z, any modifications will be overwritten
+// Generated on 2026-11-28T22:29:05Z, any modifications will be overwritten
 // Issuer+serial entries match cert.RawIssuer and the TBSCertificate
 // serialNumber INTEGER content octets. subject+pubKeyHash entries match
-// the SHA-256 of the SubjectPublicKeyInfo. Values are taken from the
-// record bytes, never invented. All published records are included,
-// including those with enabled set to false (Firefox applies them).
+// only when cert.RawSubject equals the stored subject DER and the SHA-256
+// of the SubjectPublicKeyInfo matches, the same comparison Firefox uses.
+// Values are taken from the record bytes, never invented. All published
+// records are included, including those with enabled set to false
+// (Firefox applies them).
 // 920 records (404 enabled, 516 disabled, 1 duplicate keys dropped) produced
-// 910 issuer+serial entries and 9 SPKI hashes. 7 SPKI hashes also appear
-// on the Chromium standalone-key list or the built-in denylist (0 Chromium,
-// 7 denylist, 0 on both). Those entries are kept so BlocklistNames can
-// report the OneCRL source.
+// 910 issuer+serial entries and 9 subject+pubKeyHash pairs. 7 of those
+// pairs have an SPKI that also appears on the Chromium standalone-key list
+// or the built-in denylist (0 Chromium, 7 denylist, 0 on both). Those
+// entries are kept so BlocklistNames can report the OneCRL source.
 package allowlist
 
 var onecrlIssuerSerials = []onecrlIssuerSerial{
@@ -1854,26 +1856,26 @@ var onecrlIssuerSerials = []onecrlIssuerSerial{
 	{`3082010c310b3009060355040613024553310f300d06035504080c064d4144524944310f300d06035504070c064d4144524944313a3038060355040b0c317365652063757272656e742061646472657373206174207777772e63616d65726669726d612e636f6d2f6164647265737331293027060355040b0c204348414d42455253204f4620434f4d4d4552434520524f4f54202d203230313631123010060355040513094138323734333238373118301606035504610c0f56415445532d413832373433323837311b3019060355040a0c1241432043414d45524649524d4120532e412e3129302706035504030c204348414d42455253204f4620434f4d4d4552434520524f4f54202d2032303136`, `454a8b11b4e135f2`},
 }
 
-// onecrlSPKIs is the SHA-256 of each OneCRL pubKeyHash. A
-// certificate matches when the SHA-256 of its SubjectPublicKeyInfo
-// is in this list.
-var onecrlSPKIs = []string{
+// onecrlSubjectSPKIs is each OneCRL subject+pubKeyHash pair.
+// A certificate matches when cert.RawSubject equals the subject
+// DER and the SHA-256 of its SubjectPublicKeyInfo equals the hash.
+var onecrlSubjectSPKIs = []onecrlSubjectSPKI{
 	// unauthorized google.lk certificate; unauthorized issuance; https://bugzilla.mozilla.org/show_bug.cgi?id=1691227
-	`15e7ae40cc4b3f7222a5a6fe3e7dc47f6e46ee9a2251839db296d62ada2a0df7`,
-	// CN=EM OV TLS CA - G3B,O=eMudhra BV,C=NL; https://bugzilla.mozilla.org/show_bug.cgi?id=2083382
-	`43bffa19d6ef651451f6841e019931e96f6f2eaeff28ab4b6f1ce4576de2717b`,
-	// O=Internet Widgits Pty Ltd,ST=Some-State,C=AU; https://bugzilla.mozilla.org/show_bug.cgi?id=1976286
-	`44639b93e23995716aefb75911e0c731be0a9a1c971028a3b38b9ecfac252f23`,
-	// CN=EM DV TLS CA - G3C,O=eMudhra Inc,C=US; https://bugzilla.mozilla.org/show_bug.cgi?id=2083382
-	`49dd353dc2b919a3770645117d0e60c16115e7d1bc259eefe734b00ea434fe5f`,
-	// CN=EM EV TLS CA - G3C,O=eMudhra Inc,C=US; https://bugzilla.mozilla.org/show_bug.cgi?id=2083382
-	`5c0660a2b164910d8ff589c18e14552e9e0ec237dcefe2cb736d41a4811f81a0`,
-	// CN=EM OV TLS CA - G3C,O=eMudhra Inc,C=US; https://bugzilla.mozilla.org/show_bug.cgi?id=2083382
-	`63ecefee431d49523bc1136c4e72d0206a477086caf606cd5cf025686c109cf8`,
-	// CN=DigiNotar Root CA,O=DigiNotar,C=NL,1.2.840.113549.1.9.1=info@diginotar.nl; Migrate NSS-exceptions to OneCRL - Explicitly Distrust DigiNotar Root CA; 1614521
-	`a903af8c07bb91b0d9e3f3a30c6d53339fc5bd47e5d6bdb476598860c068a024`,
-	// CN=EM EV TLS CA - G3B,O=eMudhra BV,C=NL; https://bugzilla.mozilla.org/show_bug.cgi?id=2083382
-	`e0254c7fcdc265e2f0f8a428dabb75ab4ae039b4872d62f5ee57f0877d5a8a41`,
+	{`30143112301006035504031309676f6f676c652e6c6b`, `15e7ae40cc4b3f7222a5a6fe3e7dc47f6e46ee9a2251839db296d62ada2a0df7`},
 	// CN=EM DV TLS CA - G3B,O=eMudhra BV,C=NL; https://bugzilla.mozilla.org/show_bug.cgi?id=2083382
-	`ebed6475c2c2d80fcb199f3fe8dd6e6b3ce60b77eb15d4e42c3dec0c6f5b5105`,
+	{`303f310b3009060355040613024e4c31133011060355040a0c0a654d7564687261204256311b301906035504030c12454d20445620544c53204341202d20473342`, `ebed6475c2c2d80fcb199f3fe8dd6e6b3ce60b77eb15d4e42c3dec0c6f5b5105`},
+	// CN=EM EV TLS CA - G3B,O=eMudhra BV,C=NL; https://bugzilla.mozilla.org/show_bug.cgi?id=2083382
+	{`303f310b3009060355040613024e4c31133011060355040a0c0a654d7564687261204256311b301906035504030c12454d20455620544c53204341202d20473342`, `e0254c7fcdc265e2f0f8a428dabb75ab4ae039b4872d62f5ee57f0877d5a8a41`},
+	// CN=EM OV TLS CA - G3B,O=eMudhra BV,C=NL; https://bugzilla.mozilla.org/show_bug.cgi?id=2083382
+	{`303f310b3009060355040613024e4c31133011060355040a0c0a654d7564687261204256311b301906035504030c12454d204f5620544c53204341202d20473342`, `43bffa19d6ef651451f6841e019931e96f6f2eaeff28ab4b6f1ce4576de2717b`},
+	// CN=EM DV TLS CA - G3C,O=eMudhra Inc,C=US; https://bugzilla.mozilla.org/show_bug.cgi?id=2083382
+	{`3040310b300906035504061302555331143012060355040a0c0b654d756468726120496e63311b301906035504030c12454d20445620544c53204341202d20473343`, `49dd353dc2b919a3770645117d0e60c16115e7d1bc259eefe734b00ea434fe5f`},
+	// CN=EM EV TLS CA - G3C,O=eMudhra Inc,C=US; https://bugzilla.mozilla.org/show_bug.cgi?id=2083382
+	{`3040310b300906035504061302555331143012060355040a0c0b654d756468726120496e63311b301906035504030c12454d20455620544c53204341202d20473343`, `5c0660a2b164910d8ff589c18e14552e9e0ec237dcefe2cb736d41a4811f81a0`},
+	// CN=EM OV TLS CA - G3C,O=eMudhra Inc,C=US; https://bugzilla.mozilla.org/show_bug.cgi?id=2083382
+	{`3040310b300906035504061302555331143012060355040a0c0b654d756468726120496e63311b301906035504030c12454d204f5620544c53204341202d20473343`, `63ecefee431d49523bc1136c4e72d0206a477086caf606cd5cf025686c109cf8`},
+	// O=Internet Widgits Pty Ltd,ST=Some-State,C=AU; https://bugzilla.mozilla.org/show_bug.cgi?id=1976286
+	{`3045310b30090603550406130241553113301106035504080c0a536f6d652d53746174653121301f060355040a0c18496e7465726e6574205769646769747320507479204c7464`, `44639b93e23995716aefb75911e0c731be0a9a1c971028a3b38b9ecfac252f23`},
+	// CN=DigiNotar Root CA,O=DigiNotar,C=NL,1.2.840.113549.1.9.1=info@diginotar.nl; Migrate NSS-exceptions to OneCRL - Explicitly Distrust DigiNotar Root CA; 1614521
+	{`305f310b3009060355040613024e4c31123010060355040a1309446967694e6f746172311a301806035504031311446967694e6f74617220526f6f742043413120301e06092a864886f70d0109011611696e666f40646967696e6f7461722e6e6c`, `a903af8c07bb91b0d9e3f3a30c6d53339fc5bd47e5d6bdb476598860c068a024`},
 }

@@ -46,23 +46,34 @@ type onecrlIssuerSerial struct {
 	serial string
 }
 
+// onecrlSubjectSPKI is one OneCRL subject+pubKeyHash revocation. Subject
+// is the lowercase hex of the certificate subject DER (cert.RawSubject).
+// SPKI is the lowercase hex SHA-256 of the SubjectPublicKeyInfo. Firefox
+// matches the pair, not the key hash alone.
+type onecrlSubjectSPKI struct {
+	subject string
+	spki    string
+}
+
 // OneCRLItem is one parsed OneCRL revocation used when generating the
-// embedded list. SHA256 is used for subject+pubKeyHash entries (lowercase
-// hex of the SHA-256 of the SubjectPublicKeyInfo). Issuer and Serial are
-// lowercase hex for issuer+serial entries.
+// embedded list. Issuer and Serial are lowercase hex for issuer+serial
+// entries. Subject is the lowercase hex of the subject DER, and SHA256
+// is the lowercase hex SHA-256 of the SubjectPublicKeyInfo, for
+// subject+pubKeyHash entries.
 type OneCRLItem struct {
-	Kind    string // "issuer-serial" or "spki"
+	Kind    string // "issuer-serial" or "subject-spki"
 	Issuer  string
 	Serial  string
+	Subject string
 	SHA256  string
 	Comment string
 }
 
-// OneCRLList is the unique issuer+serial and SPKI entries in a OneCRL
-// records snapshot.
+// OneCRLList is the unique issuer+serial and subject+pubKeyHash entries
+// in a OneCRL records snapshot.
 type OneCRLList struct {
 	IssuerSerials []OneCRLItem
-	SPKIs         []OneCRLItem
+	SubjectSPKIs  []OneCRLItem
 	Records       int
 	Enabled       int
 	Disabled      int
@@ -95,7 +106,7 @@ type oneCRLDetails struct {
 // without filtering on that field (CCADB-to-OneCRL additions are often
 // published with enabled false and still appear in Firefox profiles).
 // Hashes and issuer/serial values come from the record bytes, never invented.
-// Duplicate issuer+serial or pubKeyHash values keep the first comment.
+// Duplicate issuer+serial or subject+pubKeyHash pairs keep the first comment.
 // An empty result is an error.
 func ParseOneCRLRecords(name string, body []byte) (OneCRLList, error) {
 	name = strings.TrimSpace(name)
@@ -117,7 +128,7 @@ func ParseOneCRLRecords(name string, body []byte) (OneCRLList, error) {
 	var out OneCRLList
 	out.Records = len(records)
 	seenIS := make(map[string]struct{})
-	seenSPKI := make(map[string]struct{})
+	seenPair := make(map[string]struct{})
 	for i, rec := range records {
 		if rec.Enabled {
 			out.Enabled++
@@ -137,18 +148,19 @@ func ParseOneCRLRecords(name string, body []byte) (OneCRLList, error) {
 			}
 			seenIS[key] = struct{}{}
 			out.IssuerSerials = append(out.IssuerSerials, item)
-		case "spki":
-			if _, ok := seenSPKI[item.SHA256]; ok {
+		case "subject-spki":
+			key := item.Subject + "\n" + item.SHA256
+			if _, ok := seenPair[key]; ok {
 				out.Duplicates++
 				continue
 			}
-			seenSPKI[item.SHA256] = struct{}{}
-			out.SPKIs = append(out.SPKIs, item)
+			seenPair[key] = struct{}{}
+			out.SubjectSPKIs = append(out.SubjectSPKIs, item)
 		default:
 			return OneCRLList{}, fmt.Errorf("%s: record %d: unknown OneCRL entry kind", name, i)
 		}
 	}
-	if len(out.IssuerSerials) == 0 && len(out.SPKIs) == 0 {
+	if len(out.IssuerSerials) == 0 && len(out.SubjectSPKIs) == 0 {
 		return OneCRLList{}, fmt.Errorf("%s: no OneCRL entries", name)
 	}
 	sort.Slice(out.IssuerSerials, func(i, j int) bool {
@@ -158,8 +170,12 @@ func ParseOneCRLRecords(name string, body []byte) (OneCRLList, error) {
 		}
 		return a.Serial < b.Serial
 	})
-	sort.Slice(out.SPKIs, func(i, j int) bool {
-		return out.SPKIs[i].SHA256 < out.SPKIs[j].SHA256
+	sort.Slice(out.SubjectSPKIs, func(i, j int) bool {
+		a, b := out.SubjectSPKIs[i], out.SubjectSPKIs[j]
+		if a.Subject != b.Subject {
+			return a.Subject < b.Subject
+		}
+		return a.SHA256 < b.SHA256
 	})
 	return out, nil
 }
@@ -252,12 +268,16 @@ func parseOneCRLRecord(name string, i int, rec oneCRLRecord) (OneCRLItem, error)
 		if err != nil {
 			return OneCRLItem{}, err
 		}
+		if len(subject) == 0 {
+			return OneCRLItem{}, fmt.Errorf("%s: subject is empty", label)
+		}
 		if len(hash) != 32 {
 			return OneCRLItem{}, fmt.Errorf("%s: pubKeyHash must be 32 bytes, got %d", label, len(hash))
 		}
 		comment := oneCRLComment(rec, commentDN(subject), "")
 		return OneCRLItem{
-			Kind:    "spki",
+			Kind:    "subject-spki",
+			Subject: hex.EncodeToString(subject),
 			SHA256:  hex.EncodeToString(hash),
 			Comment: comment,
 		}, nil
@@ -325,15 +345,22 @@ func commentDN(der []byte) string {
 }
 
 // onecrlBlocked reports whether cert is revoked in the embedded OneCRL
-// snapshot, by issuer+serial or by SubjectPublicKeyInfo SHA-256. SPKI
-// entries are matched on the key hash alone, so a later certificate that
-// reuses a revoked key is still blocked.
+// snapshot, by issuer+serial or by a subject+pubKeyHash pair. A
+// subject+pubKeyHash entry matches only when cert.RawSubject equals the
+// stored subject DER and the SHA-256 of the SubjectPublicKeyInfo matches,
+// the same comparison Firefox uses.
 func onecrlBlocked(cert *x509.Certificate) bool {
 	if cert == nil || len(cert.Raw) == 0 {
 		return false
 	}
-	if fingerprintBlocked(onecrlSPKIs, spkiSHA256(cert)) {
-		return true
+	if len(cert.RawSubject) > 0 {
+		subject := hex.EncodeToString(cert.RawSubject)
+		spki := spkiSHA256(cert)
+		for i := range onecrlSubjectSPKIs {
+			if onecrlSubjectSPKIs[i].subject == subject && onecrlSubjectSPKIs[i].spki == spki {
+				return true
+			}
+		}
 	}
 	if len(cert.RawIssuer) == 0 {
 		return false
@@ -378,10 +405,12 @@ func tbsSerialOctets(rawTBS []byte) ([]byte, bool) {
 	return []byte(serial), true
 }
 
-// OneCRLSPKIOverlap counts how many of the given OneCRL SPKI hashes also
-// appear on the Chromium standalone-key list or the built-in denylist.
-// Those entries are kept so BlocklistNames can still report OneCRL.
-func OneCRLSPKIOverlap(spkis []string) (chromium, denylist, both, either int) {
+// OneCRLSubjectSPKIOverlap counts how many of the given subject+pubKeyHash
+// pairs have an SPKI hash that also appears on the Chromium standalone-key
+// list or the built-in denylist. The denylist still matches that key on
+// any subject; OneCRL matching requires the subject as well. Those entries
+// are kept so BlocklistNames can still report OneCRL.
+func OneCRLSubjectSPKIOverlap(items []OneCRLItem) (chromium, denylist, both, either int) {
 	chrome := make(map[string]struct{}, len(blocklistedSPKIs))
 	for _, s := range blocklistedSPKIs {
 		chrome[s] = struct{}{}
@@ -393,13 +422,14 @@ func OneCRLSPKIOverlap(spkis []string) (chromium, denylist, both, either int) {
 		}
 	}
 	seen := make(map[string]struct{})
-	for _, s := range spkis {
-		if _, ok := seen[s]; ok {
+	for _, it := range items {
+		key := it.Subject + "\n" + it.SHA256
+		if _, ok := seen[key]; ok {
 			continue
 		}
-		seen[s] = struct{}{}
-		_, c := chrome[s]
-		_, d := deny[s]
+		seen[key] = struct{}{}
+		_, c := chrome[it.SHA256]
+		_, d := deny[it.SHA256]
 		if c {
 			chromium++
 		}
@@ -436,13 +466,22 @@ func AddOneCRLIssuerSerialForTest(cert *x509.Certificate) func() {
 	return func() { onecrlIssuerSerials = prev }
 }
 
-// AddOneCRLSPKIForTest appends spki (lowercase hex SHA-256 of a
-// SubjectPublicKeyInfo) to the embedded OneCRL SPKI list until the
+// AddOneCRLSubjectSPKIForTest appends the certificate's subject DER and
+// SubjectPublicKeyInfo SHA-256 to the embedded OneCRL list until the
 // returned function runs. It is for tests. Do not call it from parallel
 // tests.
-func AddOneCRLSPKIForTest(spki string) func() {
-	prev := onecrlSPKIs
-	s := strings.ToLower(strings.TrimSpace(spki))
-	onecrlSPKIs = append(append([]string{}, prev...), s)
-	return func() { onecrlSPKIs = prev }
+func AddOneCRLSubjectSPKIForTest(cert *x509.Certificate) func() {
+	prev := onecrlSubjectSPKIs
+	if cert == nil || len(cert.RawSubject) == 0 {
+		return func() { onecrlSubjectSPKIs = prev }
+	}
+	spki := spkiSHA256(cert)
+	if spki == "" {
+		return func() { onecrlSubjectSPKIs = prev }
+	}
+	onecrlSubjectSPKIs = append(append([]onecrlSubjectSPKI{}, prev...), onecrlSubjectSPKI{
+		subject: hex.EncodeToString(cert.RawSubject),
+		spki:    spki,
+	})
+	return func() { onecrlSubjectSPKIs = prev }
 }

@@ -116,17 +116,13 @@ func TestOneCRLIssuerSerialSameIssuerDifferentSerial(t *testing.T) {
 	}
 }
 
-func TestOneCRLSPKIMatches(t *testing.T) {
+func TestOneCRLSubjectSPKIMatches(t *testing.T) {
 	now := time.Now().UTC()
-	cert, _ := mintOneCRLTestCA(t, "OneCRL SPKI Root", big.NewInt(7), now.Add(10*365*24*time.Hour))
-	spki := spkiSHA256(cert)
-	if spki == "" {
-		t.Fatal("empty SPKI hash")
-	}
-	t.Cleanup(AddOneCRLSPKIForTest(spki))
+	cert, key := mintOneCRLTestCA(t, "OneCRL SPKI Root", big.NewInt(7), now.Add(10*365*24*time.Hour))
+	t.Cleanup(AddOneCRLSubjectSPKIForTest(cert))
 
 	if !Blocklisted(cert) {
-		t.Fatal("Blocklisted did not match a OneCRL SPKI")
+		t.Fatal("Blocklisted did not match a OneCRL subject+pubKeyHash pair")
 	}
 	names := BlocklistNames(cert)
 	if len(names) != 1 || names[0] != BlocklistOneCRL {
@@ -134,12 +130,28 @@ func TestOneCRLSPKIMatches(t *testing.T) {
 	}
 	al := Allowlist{Fingerprints: []string{certutil.GetHexSHA256Fingerprint(*cert)}}
 	if al.Matches(cert) {
-		t.Fatal("Matches allowed a certificate whose SPKI is on the OneCRL key list")
+		t.Fatal("Matches allowed a certificate with a matching OneCRL subject and SPKI")
 	}
 
-	other, _ := mintOneCRLTestCA(t, "Other Root", big.NewInt(8), now.Add(10*365*24*time.Hour))
-	if Blocklisted(other) {
-		t.Fatal("Blocklisted matched a certificate with a different SPKI")
+	// Same key, different subject must not match.
+	otherSubject := mintOneCRLCAWithKey(t, "Other Subject", big.NewInt(8), now.Add(10*365*24*time.Hour), key)
+	if spkiSHA256(otherSubject) != spkiSHA256(cert) {
+		t.Fatal("expected the reused key to have the same SPKI hash")
+	}
+	if bytes.Equal(otherSubject.RawSubject, cert.RawSubject) {
+		t.Fatal("expected a different subject DER")
+	}
+	if Blocklisted(otherSubject) {
+		t.Fatal("Blocklisted matched a certificate with the same key but a different subject")
+	}
+	alOther := Allowlist{Fingerprints: []string{certutil.GetHexSHA256Fingerprint(*otherSubject)}}
+	if !alOther.Matches(otherSubject) {
+		t.Fatal("Matches rejected a certificate that only shares a OneCRL key, not the subject")
+	}
+
+	otherKey, _ := mintOneCRLTestCA(t, "OneCRL SPKI Root", big.NewInt(9), now.Add(10*365*24*time.Hour))
+	if Blocklisted(otherKey) {
+		t.Fatal("Blocklisted matched a certificate with a different key")
 	}
 }
 
@@ -194,8 +206,8 @@ func TestParseOneCRLRecordsRoundTrip(t *testing.T) {
 	if len(parsed.IssuerSerials) != 1 || parsed.IssuerSerials[0].Issuer != hex.EncodeToString(cert.RawIssuer) || parsed.IssuerSerials[0].Serial != hex.EncodeToString(serial) {
 		t.Fatalf("issuer+serial %+v", parsed.IssuerSerials)
 	}
-	if len(parsed.SPKIs) != 1 || parsed.SPKIs[0].SHA256 != hex.EncodeToString(sum[:]) {
-		t.Fatalf("spki %+v", parsed.SPKIs)
+	if len(parsed.SubjectSPKIs) != 1 || parsed.SubjectSPKIs[0].SHA256 != hex.EncodeToString(sum[:]) || parsed.SubjectSPKIs[0].Subject != hex.EncodeToString(cert.RawSubject) {
+		t.Fatalf("subject+spki %+v", parsed.SubjectSPKIs)
 	}
 }
 
@@ -212,8 +224,8 @@ func TestParseOneCRLTestdataMatchesGenerated(t *testing.T) {
 	if parsed.Records != 920 || parsed.Enabled != 404 || parsed.Disabled != 516 || parsed.Duplicates != 1 {
 		t.Fatalf("testdata counts %+v", parsed)
 	}
-	if len(parsed.IssuerSerials) != 910 || len(parsed.SPKIs) != 9 {
-		t.Fatalf("unique entries IS=%d SPKI=%d", len(parsed.IssuerSerials), len(parsed.SPKIs))
+	if len(parsed.IssuerSerials) != 910 || len(parsed.SubjectSPKIs) != 9 {
+		t.Fatalf("unique entries IS=%d subject+spki=%d", len(parsed.IssuerSerials), len(parsed.SubjectSPKIs))
 	}
 	if len(onecrlIssuerSerials) != len(parsed.IssuerSerials) {
 		t.Fatalf("generated issuer+serial %d, testdata %d", len(onecrlIssuerSerials), len(parsed.IssuerSerials))
@@ -224,25 +236,30 @@ func TestParseOneCRLTestdataMatchesGenerated(t *testing.T) {
 			t.Fatalf("issuer+serial %d: generated (%s %s) testdata (%s %s)", i, got.issuer, got.serial, it.Issuer, it.Serial)
 		}
 	}
-	if len(onecrlSPKIs) != len(parsed.SPKIs) {
-		t.Fatalf("generated SPKIs %d, testdata %d", len(onecrlSPKIs), len(parsed.SPKIs))
+	if len(onecrlSubjectSPKIs) != len(parsed.SubjectSPKIs) {
+		t.Fatalf("generated subject+spki %d, testdata %d", len(onecrlSubjectSPKIs), len(parsed.SubjectSPKIs))
 	}
-	for i, it := range parsed.SPKIs {
-		if onecrlSPKIs[i] != it.SHA256 {
-			t.Fatalf("SPKI %d: generated %s testdata %s", i, onecrlSPKIs[i], it.SHA256)
+	for i, it := range parsed.SubjectSPKIs {
+		got := onecrlSubjectSPKIs[i]
+		if got.subject != it.Subject || got.spki != it.SHA256 {
+			t.Fatalf("subject+spki %d: generated (%s %s) testdata (%s %s)", i, got.subject, got.spki, it.Subject, it.SHA256)
 		}
 	}
 	// DigiNotar Root CA key is in OneCRL and the built-in denylist.
 	diginotar := "a903af8c07bb91b0d9e3f3a30c6d53339fc5bd47e5d6bdb476598860c068a024"
 	found := false
-	for _, s := range onecrlSPKIs {
-		if s == diginotar {
+	for _, it := range onecrlSubjectSPKIs {
+		if it.spki == diginotar {
 			found = true
 			break
 		}
 	}
 	if !found {
 		t.Fatal("expected DigiNotar OneCRL SPKI in the generated list")
+	}
+	chromeN, denyN, bothN, eitherN := OneCRLSubjectSPKIOverlap(parsed.SubjectSPKIs)
+	if chromeN != 0 || denyN != 7 || bothN != 0 || eitherN != 7 {
+		t.Fatalf("pair SPKI overlap Chromium=%d denylist=%d both=%d either=%d", chromeN, denyN, bothN, eitherN)
 	}
 }
 
