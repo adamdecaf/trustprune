@@ -26,7 +26,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -166,8 +165,12 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 	return nil
 }
 
-// Backup takes a snapshot of the current set of CA certificates and
-// saves them to another location. It will overwrite any previous backup.
+// Backup takes a snapshot of the current CA directory into
+// ~/.trustprune/linux/<unix-second> (or the platform backup parent). Each
+// call gets its own directory: the timestamp is created exclusively, and
+// the second is bumped if that name already exists, so two backups in the
+// same second never merge. A failed copy removes the new directory so a
+// partial snapshot cannot become latest.
 func (s linuxStore) Backup() error {
 	if DryRun() {
 		names, err := listDirBasenames(s.ca.dir)
@@ -181,11 +184,19 @@ func (s linuxStore) Backup() error {
 		reportDryRun("backup", "linux", s.ca.dir, details...)
 		return nil
 	}
-	dir, err := getCertManageDir(fmt.Sprintf("%s/%d", linuxBackupDir, time.Now().Unix()))
+	parent, err := getCertManageDir(linuxBackupDir)
 	if err != nil {
 		return err
 	}
-	return file.MirrorDir(s.ca.dir, dir)
+	dir, err := mkdirExclusiveTimestamp(parent)
+	if err != nil {
+		return err
+	}
+	if err := file.MirrorDir(s.ca.dir, dir); err != nil {
+		_ = os.RemoveAll(dir)
+		return err
+	}
+	return nil
 }
 
 func (s linuxStore) GetLatestBackup() (string, error) {
