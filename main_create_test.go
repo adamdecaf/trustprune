@@ -49,6 +49,8 @@ func TestCreateCLI(t *testing.T) {
 			"trustprune create --file allowlist.yaml --out ca-bundle.pem",
 			"--format jks --out trusted.jks",
 			"--format pkcs12 --out trusted.p12",
+			"--format mobileconfig --out roots.mobileconfig",
+			"unsigned Apple configuration profile",
 			"--app certifi --store /path/to/cacert.pem",
 			"--app openssl --file allowlist.yaml --bundle",
 			"default: pem",
@@ -173,12 +175,53 @@ func TestCreateCLI(t *testing.T) {
 		assertNoBackupRoot(t, home)
 	})
 
+	t.Run("mobileconfig", func(t *testing.T) {
+		home, bundle, before := certifiBundle(t, src)
+		al := writeKeepFirstAllowlist(t, src)
+		out := filepath.Join(t.TempDir(), "roots.mobileconfig")
+		res := runCLI(t, bin, home, "create", "--app", "certifi", "--store", bundle, "--file", al, "--format", "mobileconfig", "--out", out)
+		if res.code != 0 {
+			t.Fatalf("code=%d stdout=%s stderr=%s", res.code, res.stdout, res.stderr)
+		}
+		if res.stdout != "" {
+			t.Fatalf("stdout=%q", res.stdout)
+		}
+		if !strings.Contains(res.stderr, "NOTE:") || !strings.Contains(res.stderr, "Certificate Trust Settings") {
+			t.Fatalf("stderr=%q", res.stderr)
+		}
+		assertSameBytes(t, bundle, before)
+		assertNoBackupRoot(t, home)
+		listed := runCLI(t, bin, home, "list", "--file", out, "--count")
+		if listed.code != 0 {
+			t.Fatalf("list code=%d stdout=%s stderr=%s", listed.code, listed.stdout, listed.stderr)
+		}
+		if strings.TrimSpace(listed.stdout) != "1" {
+			t.Fatalf("list count=%q", listed.stdout)
+		}
+
+		stdoutRes := runCLI(t, bin, home, "create", "--app", "certifi", "--store", bundle, "--file", al, "--format", "MOBILECONFIG")
+		if stdoutRes.code != 0 {
+			t.Fatalf("stdout code=%d stdout=%s stderr=%s", stdoutRes.code, stdoutRes.stdout, stdoutRes.stderr)
+		}
+		parsed, err := certutil.Decode([]byte(stdoutRes.stdout))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(parsed) != 1 || certutil.GetHexSHA256Fingerprint(*parsed[0]) != keepFP {
+			t.Fatalf("stdout kept %d certs", len(parsed))
+		}
+		if !strings.Contains(stdoutRes.stderr, "NOTE:") {
+			t.Fatalf("stdout stderr=%q", stdoutRes.stderr)
+		}
+		assertSameBytes(t, bundle, before)
+	})
+
 	t.Run("unknown format", func(t *testing.T) {
 		home, bundle, before := certifiBundle(t, src)
 		al := writeKeepFirstAllowlist(t, src)
 		res := runCLI(t, bin, home, "create", "--app", "certifi", "--store", bundle, "--file", al, "--format", "java")
 		assertUsageError(t, res, `unknown format "java"`)
-		if !strings.Contains(res.stderr, "pem") || !strings.Contains(res.stderr, "jks") || !strings.Contains(res.stderr, "pkcs12") {
+		if !strings.Contains(res.stderr, "pem") || !strings.Contains(res.stderr, "jks") || !strings.Contains(res.stderr, "pkcs12") || !strings.Contains(res.stderr, "mobileconfig") {
 			t.Fatalf("stderr=%q", res.stderr)
 		}
 		assertSameBytes(t, bundle, before)

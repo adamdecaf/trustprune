@@ -538,12 +538,15 @@ func connectAction(_ context.Context, c *cli.Command) error {
 func createCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "create",
-		Usage: "Write a PEM bundle or Java truststore of allowlisted certificates without changing the store",
-		UsageText: `trustprune create --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--format pem|jks|pkcs12] [--out <path>]
+		Usage: "Write a PEM bundle, Java truststore, or unsigned Apple configuration profile of allowlisted certificates without changing the store",
+		UsageText: `trustprune create --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--format pem|jks|pkcs12|mobileconfig] [--out <path>]
 
   Write trusted certificates that match an allowlist.
   pem (the default) is a PEM bundle. jks and pkcs12 are Java truststores.
-  The store is only read. Nothing is removed, added, or backed up.
+  mobileconfig is an unsigned Apple configuration profile that adds those
+  roots. It does not remove Apple's preinstalled iOS roots and does not
+  include private keys. The store is only read. Nothing is removed, added,
+  or backed up.
 
   Platform store, PEM on stdout. --file is a local YAML or JSON allowlist, or an
   https URL. --sha256 is the SHA-256 of those file bytes (64 hex digits, or
@@ -571,8 +574,9 @@ func createCommand(st *runState) *cli.Command {
   Read an explicit OpenSSL PEM CA bundle. The file is not modified.
     trustprune create --app openssl --file allowlist.yaml --bundle /path/to/ca-bundle.pem --out kept.pem
 
-  --format accepts pem (the default), jks, and pkcs12. Any other value is a usage error.
+  --format accepts pem (the default), jks, pkcs12, and mobileconfig. Any other value is a usage error.
     trustprune create --file allowlist.yaml --format pem
+    trustprune create --file allowlist.yaml --format mobileconfig --out roots.mobileconfig
 
   jks and pkcs12 require --out. keytool writes the truststore (JAVA_HOME/bin,
   then PATH, then ~/.local/bin). A missing keytool is an error. Aliases are
@@ -593,7 +597,7 @@ APPS
 			flagStore(),
 			flagBundle(),
 			flagCreateFormat(),
-			flagOut("write the PEM bundle or Java truststore to this path (mode 0644). Required for jks and pkcs12; pem defaults to stdout", false),
+			flagOut("write the PEM bundle, Java truststore, or unsigned configuration profile to this path (mode 0644). Required for jks and pkcs12; pem and mobileconfig default to stdout", false),
 		},
 		ArgValidator: rejectPositionalArgs,
 		Before:       createBefore,
@@ -630,6 +634,7 @@ func createAction(_ context.Context, c *cli.Command) error {
 		Format:        c.String("format"),
 		Out:           flagString(c, "out"),
 		Stdout:        c.Root().Writer,
+		Stderr:        c.Root().ErrWriter,
 	}
 	app := flagString(c, "app")
 	bundle := flagString(c, "bundle")
@@ -860,7 +865,8 @@ func listCommand(st *runState) *cli.Command {
     trustprune list --app acrobat
 
   List certificates from a file (no --app). --file here is not a store path.
-  A regular file may be PEM, DER, Mozilla certdata.txt, or gzip compressed
+  A regular file may be PEM, DER, an unsigned XML Apple configuration
+  profile (.mobileconfig), Mozilla certdata.txt, or gzip compressed
   (.gz suffix or gzip magic). A directory is a pulled Android cacerts folder
   of <hash>.0 PEM or DER files, or .crt/.cer/.der exports of user-installed CAs.
   A file that cannot be parsed is an error that names the path, including
@@ -942,7 +948,7 @@ APPS
 		Flags: []cli.Flag{
 			flagApp(),
 			flagStore(),
-			flagFile("PEM, DER, Mozilla certdata.txt, or gzip-compressed certificate file, or a pulled Android cacerts directory (also with --app android)", false),
+			flagFile("PEM, DER, unsigned XML .mobileconfig, Mozilla certdata.txt, or gzip-compressed certificate file, or a pulled Android cacerts directory (also with --app android)", false),
 			flagBundle(),
 			flagURL("download a PEM or DER certificate bundle from the URL and list it (not a TLS site lookup)"),
 			flagCount(),

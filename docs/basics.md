@@ -302,7 +302,7 @@ Web UI: http://127.0.0.1:12345/
 
 ## Create
 
-`create` writes a PEM bundle or a Java truststore of the trusted certificates that match an allowlist. It reads the platform store, or an application store with the same `--app`, `--store`, and `--bundle` rules as `list`. The store is left unchanged. Guide-only apps return their existing guide error and write nothing.
+`create` writes a PEM bundle, a Java truststore, or an unsigned Apple configuration profile (`--format mobileconfig`) of the trusted certificates that match an allowlist. It reads the platform store, or an application store with the same `--app`, `--store`, and `--bundle` rules as `list`. The store is left unchanged. A `mobileconfig` profile only adds those roots; it does not remove Apple's preinstalled iOS roots. Guide-only apps return their existing guide error and write nothing.
 
 ```
 $ trustprune create --file allowlist.yaml --out ca-bundle.pem
