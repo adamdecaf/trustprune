@@ -486,6 +486,9 @@ func (s acrobatStore) Restore(where string) error {
 	if err := checkAcrobatBackupSource(src, path, true, ForceRestore()); err != nil {
 		return err
 	}
+	if err := checkAcrobatBackupFile(srcFile, path); err != nil {
+		return err
+	}
 	if DryRun() {
 		reportDryRun("restore", acrobatAppName, path,
 			fmt.Sprintf("source %s", srcFile),
@@ -514,6 +517,19 @@ func acrobatBackupFile(src string) (string, error) {
 		return "", fmt.Errorf("acrobat backup %s is not a file", src)
 	}
 	return src, nil
+}
+
+// checkAcrobatBackupFile refuses a zero-byte (or non-regular) address-book
+// backup before any write, dry-run included.
+func checkAcrobatBackupFile(srcFile, dst string) error {
+	st, err := os.Stat(srcFile)
+	if err != nil {
+		return fmt.Errorf("acrobat backup %s: %w", srcFile, err)
+	}
+	if !st.Mode().IsRegular() || st.Size() == 0 {
+		return fmt.Errorf("acrobat backup %s is empty; refusing to overwrite %s", srcFile, dst)
+	}
+	return nil
 }
 
 func acrobatCanonicalPath(p string) string {

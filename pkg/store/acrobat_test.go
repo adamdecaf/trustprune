@@ -689,3 +689,78 @@ func TestAcrobatRestoreRejectsIncompleteBackup(t *testing.T) {
 		})
 	}
 }
+
+func TestAcrobatRestore_RefusesEmptyBackup(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	appData := t.TempDir()
+	dc := acrobatBook(appData, "DC")
+	live := []byte("live-address-book")
+	writeAcrobatFile(t, dc, live)
+	setAcrobatFixture(t, acrobatSearch{goos: "windows", appData: appData}, func() (bool, error) {
+		return false, nil
+	})
+	s := AcrobatStore()
+	if err := s.Backup(); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := s.GetLatestBackup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(latest, acrobatAddressBookFilename), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dc, []byte("MUTATED"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = s.Restore("")
+	if err == nil || !strings.Contains(err.Error(), "is empty") {
+		t.Fatalf("Restore: want empty backup error, got %v", err)
+	}
+	got, rerr := os.ReadFile(dc)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if !bytes.Equal(got, []byte("MUTATED")) {
+		t.Fatalf("live address book was overwritten: %q", got)
+	}
+}
+
+func TestAcrobatRestore_DryRunAlsoRefusesEmpty(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	appData := t.TempDir()
+	dc := acrobatBook(appData, "DC")
+	writeAcrobatFile(t, dc, []byte("live-address-book"))
+	setAcrobatFixture(t, acrobatSearch{goos: "windows", appData: appData}, func() (bool, error) {
+		return false, nil
+	})
+	s := AcrobatStore()
+	if err := s.Backup(); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := s.GetLatestBackup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(latest, acrobatAddressBookFilename), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRun(true)
+	defer func() {
+		SetDryRun(false)
+		SetDryRunOutput(nil)
+	}()
+	err = s.Restore("")
+	if err == nil || !strings.Contains(err.Error(), "is empty") {
+		t.Fatalf("Restore dry-run: want empty backup error, got %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("dry-run plan was printed for a refused restore: %q", buf.String())
+	}
+}

@@ -562,8 +562,8 @@ func (s opensslStore) restoreDir(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if len(certFiles) == 0 {
-		return fmt.Errorf("restore source %s contains no certificates; refusing to overwrite %s", src, dst)
+	if err := checkOpenSSLDirBackupFiles(src, dst, certFiles); err != nil {
+		return err
 	}
 	if DryRun() {
 		names, err := listDirBasenames(src)
@@ -906,6 +906,26 @@ func listOpenSSLDir(dir string) ([]*x509.Certificate, error) {
 		certs = append(certs, got...)
 	}
 	return certs, nil
+}
+
+// checkOpenSSLDirBackupFiles refuses a cert-directory backup with no
+// certificate files, or with a zero-byte *.pem/*.crt, before any write
+// (dry-run included). MirrorDir would otherwise install those empty files
+// over the live store.
+func checkOpenSSLDirBackupFiles(src, dst string, certFiles []string) error {
+	for _, p := range certFiles {
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return fmt.Errorf("openssl backup %s: %w", p, err)
+		}
+		if fi.Mode().IsRegular() && fi.Size() == 0 {
+			return fmt.Errorf("restore source %s has empty %s; refusing to overwrite %s", src, filepath.Base(p), dst)
+		}
+	}
+	if len(certFiles) == 0 {
+		return fmt.Errorf("restore source %s contains no certificates; refusing to overwrite %s", src, dst)
+	}
+	return nil
 }
 
 func opensslCertFiles(dir string) ([]string, error) {
