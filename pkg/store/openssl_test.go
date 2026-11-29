@@ -1136,3 +1136,60 @@ func TestOpenSSLStore_DirMirrorRestoreStillWorks(t *testing.T) {
 		t.Fatalf("directory restore copied ca-bundle.pem: %v", err)
 	}
 }
+
+func TestOpenSSLStore_DirRestoreRefusesEmptyCert(t *testing.T) {
+	isolateOpenSSLLookup(t)
+	s, dir, _ := opensslDirEnv(t)
+	SetDryRun(false)
+	before, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := t.TempDir()
+	if err := os.WriteFile(filepath.Join(empty, "ca-0.crt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = s.Restore(empty)
+	if err == nil || !strings.Contains(err.Error(), "empty ca-0.crt") {
+		t.Fatalf("Restore: want empty cert error, got %v", err)
+	}
+	after, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("live cert dir mutated: before %d entries, after %d", len(before), len(after))
+	}
+	for _, ent := range after {
+		if ent.Name() == "ca-0.crt" && len(before) != 1 {
+			// opensslDirEnv writes ca-0.crt, ca-1.crt, ca-2.crt — all non-empty
+			st, _ := os.Stat(filepath.Join(dir, ent.Name()))
+			if st != nil && st.Size() == 0 {
+				t.Fatalf("live %s was replaced with an empty file", ent.Name())
+			}
+		}
+	}
+}
+
+func TestOpenSSLStore_DirRestoreDryRunAlsoRefusesEmpty(t *testing.T) {
+	isolateOpenSSLLookup(t)
+	s, _, _ := opensslDirEnv(t)
+	empty := t.TempDir()
+	if err := os.WriteFile(filepath.Join(empty, "ca-0.crt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRun(true)
+	defer func() {
+		SetDryRun(false)
+		SetDryRunOutput(nil)
+	}()
+	err := s.Restore(empty)
+	if err == nil || !strings.Contains(err.Error(), "empty ca-0.crt") {
+		t.Fatalf("Restore dry-run: want empty cert error, got %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("dry-run plan was printed for a refused restore: %q", buf.String())
+	}
+}
