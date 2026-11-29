@@ -632,6 +632,17 @@ func (s javaStore) Remove(al allowlist.Allowlist) error {
 	return nil
 }
 
+// javaInstallPath is the file sslInstallFile should rename onto. Symlink
+// cacerts paths are resolved so the swap updates the real keystore and
+// leaves the symlink in place.
+func javaInstallPath(p string) string {
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil || resolved == "" {
+		return p
+	}
+	return resolved
+}
+
 func (s javaStore) Restore(where string) error {
 	// Get destination path
 	dst, err := s.keystorePath()
@@ -653,16 +664,28 @@ func (s javaStore) Restore(where string) error {
 		return err
 	}
 
+	install := javaInstallPath(dst)
+	st, err := os.Stat(src)
+	if err != nil {
+		return fmt.Errorf("store/java: backup %s: %w", src, err)
+	}
+	if st.Size() == 0 {
+		return fmt.Errorf("store/java: backup %s is empty; refusing to overwrite %s", src, install)
+	}
+
 	if DryRun() {
 		reportDryRun("restore", "java", dst,
 			fmt.Sprintf("source %s", src),
-			fmt.Sprintf("copy %s -> %s", src, dst))
+			fmt.Sprintf("stage into %s.restore-tmp then swap over %s", install, install))
 		return nil
 	}
 
-	// This sometimes requires escalated permissions because the `cacerts` file
-	// is often owned by root or have perms like: -rw-rw-r-- (which prevent global writes)
-	return file.SudoCopyFile(src, dst)
+	// cacerts is often root-owned; sslInstallFile stages beside the live
+	// file and renames into place, escalating when the parent is not writable.
+	if err := sslInstallFile(src, install); err != nil {
+		return fmt.Errorf("restore %s from %s: %w; re-run with permission to write that path (often sudo)", install, src, err)
+	}
+	return nil
 }
 
 type keytool struct {
