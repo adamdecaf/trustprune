@@ -45,7 +45,7 @@ Parent directory (created as needed):
 | Python `--app certifi` | `certifi/<unix-timestamp>/cacert.pem` plus a `source` file recording the bundle path |
 | Acrobat `--app acrobat` | `acrobat/<unix-timestamp>/addressbook.acrodata` plus a `source` file recording the live path. The bytes are copied unchanged |
 
-`GetLatestBackup` picks the lexicographically largest entry in that store’s folder (timestamped names sort correctly). Files named `source` or ending in `.source` are source sidecars, not backups, and are skipped.
+`GetLatestBackup` picks the lexicographically largest entry in that store’s folder (timestamped names sort correctly). Files named `source` or ending in `.source` are source sidecars, not backups, and are skipped. Linux, OpenSSL, certifi, Darwin `--app ssl`, and NSS create the timestamp directory exclusively and bump the second if that name already exists, so two backups in the same second never share a directory.
 
 ## Restore or allowlist with no backup
 

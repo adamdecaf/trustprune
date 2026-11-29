@@ -23,8 +23,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -766,5 +768,112 @@ func TestLinuxAdd_CreatesMissingAddDir(t *testing.T) {
 	entries, err := os.ReadDir(s.ca.add)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("expected one cert in add dir, got %v err=%v", entries, err)
+	}
+}
+
+func linuxBackupParent(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(os.Getenv("HOME"), ".trustprune", "linux")
+}
+
+func linuxBackupDirs(t *testing.T) []string {
+	t.Helper()
+	parent := linuxBackupParent(t)
+	ents, err := os.ReadDir(parent)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatal(err)
+	}
+	var names []string
+	for _, ent := range ents {
+		if ent.IsDir() {
+			names = append(names, filepath.Join(parent, ent.Name()))
+		}
+	}
+	return names
+}
+
+// TestBackupSameSecondGetsOwnDirectory covers the case where a backup
+// directory for the current unix second already exists. Backup must not
+// MirrorDir into that snapshot (which would leave files from the earlier
+// copy in "latest").
+func TestBackupSameSecondGetsOwnDirectory(t *testing.T) {
+	s := linuxTestStore(t)
+	parent := linuxBackupParent(t)
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		t.Fatal(err)
+	}
+	existing := filepath.Join(parent, strconv.FormatInt(time.Now().Unix(), 10))
+	if err := os.MkdirAll(existing, 0755); err != nil {
+		t.Fatal(err)
+	}
+	stale := []byte("stale-from-earlier-backup\n")
+	if err := os.WriteFile(filepath.Join(existing, "stale.crt"), stale, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Backup(); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	latest, err := s.GetLatestBackup()
+	if err != nil {
+		t.Fatalf("GetLatestBackup: %v", err)
+	}
+	if latest == existing {
+		t.Fatalf("Backup reused existing same-second directory %s", existing)
+	}
+
+	if _, err := os.Stat(filepath.Join(latest, "stale.crt")); !os.IsNotExist(err) {
+		t.Fatalf("stale.crt leaked into new backup %s: %v", latest, err)
+	}
+	if _, err := os.Stat(filepath.Join(latest, "example.crt")); err != nil {
+		t.Fatalf("new backup missing example.crt: %v", err)
+	}
+	gotStale, err := os.ReadFile(filepath.Join(existing, "stale.crt"))
+	if err != nil {
+		t.Fatalf("existing snapshot: %v", err)
+	}
+	if string(gotStale) != string(stale) {
+		t.Fatalf("existing snapshot was modified")
+	}
+	if _, err := os.Stat(filepath.Join(existing, "example.crt")); !os.IsNotExist(err) {
+		t.Fatalf("live CA files were merged into the earlier same-second snapshot")
+	}
+}
+
+func TestBackupFailedCopyDoesNotBecomeLatest(t *testing.T) {
+	s := linuxTestStore(t)
+	if err := s.Backup(); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	first, err := s.GetLatestBackup()
+	if err != nil {
+		t.Fatalf("GetLatestBackup: %v", err)
+	}
+
+	// Make MirrorDir fail immediately (source is no longer a directory).
+	if err := os.RemoveAll(s.ca.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.ca.dir, []byte("not a directory\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Backup(); err == nil {
+		t.Fatal("Backup: expected error when CA path is not a directory")
+	}
+
+	latest, err := s.GetLatestBackup()
+	if err != nil {
+		t.Fatalf("GetLatestBackup after failed Backup: %v", err)
+	}
+	if latest != first {
+		t.Fatalf("GetLatestBackup=%s, want earlier snapshot %s", latest, first)
+	}
+	for _, dir := range linuxBackupDirs(t) {
+		if dir != first {
+			t.Errorf("leftover backup dir after failed copy: %s", dir)
+		}
 	}
 }
