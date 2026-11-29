@@ -95,6 +95,10 @@ linters:
       - path: _test\.go
         linters: [errcheck]
         text: "Error return value of `os.Remove"
+      # Generated comments quote official CCADB CA owner names (for example
+      # Portuguese "Instituto"). Those are not English misspellings.
+      - path: pkg/allowlist/microsoft_disabled_blocklist\.go
+        linters: [misspell]
 
 issues:
   max-issues-per-linter: 0

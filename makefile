@@ -125,12 +125,17 @@ generate:
 # at Chromium src commit 1acdbf06cfb80e82bfc7371c508c85088425b9d7).
 # The OneCRL target uses pkg/allowlist/testdata/onecrl-records.json.gz
 # (Firefox Remote Settings onecrl collection, timestamp 1795116559417,
-# 2026-11-19T19:29:19Z).
+# 2026-11-19T19:29:19Z). The Microsoft disabled list uses
+# pkg/allowlist/testdata/microsoft-included-ca-certificates.csv
+# (CCADB Microsoft Included CA Certificate Report, as of 2026-11-28).
 
 # denylists writes CCADB Mozilla Removed CA Certificate Report fingerprints
-# from the checked-in CSV. It does not download.
+# and Microsoft Trusted Root Program Disabled CA fingerprints (from the
+# CCADB Microsoft Included CA Certificate Report) from the checked-in CSVs.
+# It does not download.
 denylists:
 	CGO_ENABLED=0 go run pkg/allowlist/ccadb_removed_gen.go -file pkg/allowlist/testdata/ccadb-removed-ca-certificates.csv -out pkg/allowlist/ccadb_removed_blocklist.go
+	CGO_ENABLED=0 go run pkg/allowlist/microsoft_disabled_gen.go -file pkg/allowlist/testdata/microsoft-included-ca-certificates.csv -date 2026-11-28 -out pkg/allowlist/microsoft_disabled_blocklist.go
 
 # allowlists writes the Mozilla included-root baseline from testdata/certdata.txt.gz.
 # It does not download.

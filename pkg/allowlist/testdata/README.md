@@ -11,3 +11,5 @@ chromium-ssl-blocklist.tar.gz is Chromium's net/data/ssl/blocklist directory fro
 minisign/ holds throwaway minisign test keys and signatures for the in-tree verifier. Do not reuse those keys.
 
 onecrl-records.json.gz is a snapshot of Mozilla OneCRL from Firefox Remote Settings, https://firefox.settings.services.mozilla.com/v1/buckets/security-state/collections/onecrl/records (changeset timestamp 1795116559417, Last-Modified 2026-11-19T19:29:19Z). make generate uses this snapshot and does not download.
+
+microsoft-included-ca-certificates.csv is a snapshot of the CCADB Microsoft Included CA Certificate Report, https://ccadb.my.salesforce-sites.com/microsoft/IncludedCACertificateReportForMSFTCSV (as of 2026-11-28, 550 records). make denylists and make generate use this snapshot and do not download.
