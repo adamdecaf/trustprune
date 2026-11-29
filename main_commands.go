@@ -872,6 +872,7 @@ func listCommand(st *runState) *cli.Command {
   A file that cannot be parsed is an error that names the path, including
   with --count.
     trustprune list --file <path>
+    trustprune list --file roots.mobileconfig
 
   Guide-only Android report: a compact ranked table of certificates in
   that directory that the allowlist (and built-in denylist) would not

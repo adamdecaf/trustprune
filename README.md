@@ -44,6 +44,7 @@ trustprune restore --app java
 # 5. Or write a PEM bundle, Java truststore, or unsigned Apple configuration profile and leave the store unchanged
 trustprune create --file urls.yaml --out ca-bundle.pem
 trustprune create --file urls.yaml --format jks --out trusted.jks
+trustprune create --file urls.yaml --format mobileconfig --out roots.mobileconfig
 ```
 
 Allowlist files are YAML or JSON. See [docs/allowlists.md](docs/allowlists.md) for fingerprints, country filters, and generating an allowlist from hostnames, platform presets, or browser history.
@@ -84,6 +85,7 @@ Honest status as of November 2026. Levels match what the code does today.
 | **Partial** | Darwin / macOS | Keychain-backed list/add/allowlist/backup/restore; system roots are SIP-protected; restore honors `--backup` for login-keychain backups |
 | **List-only** | Windows | `list` works (PowerShell export of machine stores); add, backup, allowlist, and restore are not implemented yet |
 | **Stub (CI)** | FreeBSD | Builds and runs unit/CLI tests under an empty HOME via `vmactions/freebsd-vm`; the platform store is a stub (list empty; live add/allowlist/backup/restore return "not implemented"). App stores (java/NSS/certifi/openssl) compile; no FreeBSD system CA backend yet |
+| **Documented** | iOS | No live system store and no silent add or remove of preinstalled roots. `list --file` reads unsigned XML `.mobileconfig` certificate payloads. `create --format mobileconfig` writes an unsigned profile that adds allowlisted roots. On-device audit and guided distrust steps are in the [research note](docs/research/ios.md). |
 
 ### Applications
 
@@ -164,8 +166,10 @@ trustprune list --app poppler
 trustprune list --app poppler --store /path/to/nssdb   # pdfsig -nssdir; list shows this path
 trustprune list --app okular                           # shows the NSS DB path, or that the backend is GPG
 
-# From a file, or a downloaded PEM or DER bundle (Mozilla certdata.txt also works; not a TLS site lookup)
+# From a file, or a downloaded PEM or DER bundle (Mozilla certdata.txt also works; not a TLS site lookup).
+# Unsigned XML Apple configuration profiles (.mobileconfig) work with list --file too.
 trustprune list --file example.crt
+trustprune list --file roots.mobileconfig
 trustprune list --url https://raw.githubusercontent.com/mozilla-firefox/firefox/main/security/nss/lib/ckfw/builtins/certdata.txt
 
 # Add
@@ -197,6 +201,7 @@ trustprune gen-allowlist --out allowlist.yaml --hosts example.com --no-presets -
 #   trustprune create --file allowlist.yaml --out ca-bundle.pem
 #   trustprune create --file allowlist.yaml --format jks --out trusted.jks
 #   trustprune create --file allowlist.yaml --format pkcs12 --out trusted.p12
+#   trustprune create --file allowlist.yaml --format mobileconfig --out roots.mobileconfig
 #   trustprune create --file allowlist.yaml --app certifi --store /path/to/cacert.pem --out kept.pem
 #   trustprune create --file allowlist.yaml --app openssl --bundle /path/to/ca-bundle.pem --out kept.pem
 

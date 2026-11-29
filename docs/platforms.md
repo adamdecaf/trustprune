@@ -29,6 +29,14 @@ Status matches what the code on `master` does today.
 
 Linux picks the first `cadir` whose bundle file exists, in this order: Fedora/RHEL/Rocky, Arch, then Debian/Ubuntu/Alpine/Gentoo. Fedora and Arch also ship `/etc/ssl/certs/ca-certificates.crt` as a compatibility symlink, so their unique bundle paths are checked first. Backups of the Linux CA **directory** go under `~/.trustprune/linux/<unix-timestamp>/`. Refresh (`update-ca-certificates` / `update-ca-trust`) and root-owned file copies escalate with `sudo` when present on `PATH`, otherwise `su`; already-root processes run the command directly (issue #134).
 
+### iOS
+
+There is no `--app ios` store and no silent add or remove of Apple's preinstalled roots. trustprune does not talk to a device over USB and does not read iOS backups.
+
+`list --file profile.mobileconfig` lists certificate payloads in an unsigned XML configuration profile (binary plists need `plutil -convert xml1` first). `create --format mobileconfig` writes an unsigned profile that *adds* allowlisted roots; it does not remove preinstalled roots, does not sign the profile, and does not include private keys. After a manual install, SSL/TLS trust is enabled in Settings > General > About > Certificate Trust Settings.
+
+On-device audit (Certificate Trust Settings and VPN & Device Management), a guided distrust path for *additional* roots, and the list of operations iOS cannot automate are in the [research note](research/ios.md).
+
 ## Applications
 
 | Status | App (`--app`) | Store paths | Operations |
@@ -181,7 +189,7 @@ Researched but not yet supported:
 - .NET
 - Android device I/O. `--app android` is guide only today: see [Android](#android) and the [research note](research/android.md).
 - Kubernetes
-- iOS. There is no `--app ios` store and no silent add or remove of Apple's preinstalled roots. The [research note](research/ios.md) defines an on-device audit (Certificate Trust Settings and VPN & Device Management), a guided distrust path for *additional* roots, and `create --format mobileconfig` to emit an unsigned profile that *adds* allowlisted roots. `list --file` can read XML `.mobileconfig` certificate payloads. Operations iOS cannot automate are listed in that note.
+- iOS live system store and USB inventory (**unverified**). File and profile workflows are in [iOS](#ios).
 - PDF reader document-signing trust other than pdfsig's NSS DB (`--app poppler`), Okular (`--app okular`), and the Acrobat address book backup plus read-only settings report ([Acrobat](#acrobat)): listing or pruning Acrobat address book entries, and poppler/Okular GPG backends (Papers on the NSS backend is covered by `--app poppler`; Evince has no signature validation). See the [research note](research/pdf-readers.md). Foxit install detection and the pruning guide are in [Foxit](#foxit)
 
 [← Home](index.md)
