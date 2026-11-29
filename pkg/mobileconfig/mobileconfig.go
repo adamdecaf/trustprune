@@ -314,6 +314,18 @@ func certsFromPEM(raw []byte) ([]*x509.Certificate, error) {
 		if block == nil {
 			break
 		}
+		// pem.Decode skips blocks with invalid base64 and keeps scanning.
+		// next is a suffix of rest; anything before the decoded block
+		// other than whitespace is a skipped/malformed block.
+		if !bytes.HasSuffix(rest, next) {
+			return nil, fmt.Errorf("malformed PEM data")
+		}
+		consumed := rest[:len(rest)-len(next)]
+		begin := []byte("-----BEGIN " + block.Type + "-----")
+		idx := bytes.LastIndex(consumed, begin)
+		if idx < 0 || len(bytes.TrimSpace(consumed[:idx])) != 0 {
+			return nil, fmt.Errorf("malformed PEM data")
+		}
 		rest = next
 		if block.Type != "CERTIFICATE" {
 			return nil, fmt.Errorf("PEM block type %q is not a certificate", block.Type)
@@ -327,8 +339,8 @@ func certsFromPEM(raw []byte) ([]*x509.Certificate, error) {
 	if len(certs) == 0 {
 		return nil, fmt.Errorf("PayloadContent is PEM but contains no certificates")
 	}
-	if bytes.Contains(bytes.TrimSpace(rest), []byte("-----BEGIN ")) {
-		return nil, fmt.Errorf("trailing malformed PEM data")
+	if len(bytes.TrimSpace(rest)) != 0 {
+		return nil, fmt.Errorf("malformed PEM data")
 	}
 	return certs, nil
 }

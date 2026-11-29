@@ -168,6 +168,24 @@ func TestParsePEMPayloadErrors(t *testing.T) {
 	if _, err := ParseBytes(onlyKey); err == nil || !strings.Contains(err.Error(), "not a certificate") {
 		t.Fatalf("private key PEM: %v", err)
 	}
+	badBlock := []byte("-----BEGIN CERTIFICATE-----\nnot-base64\n-----END CERTIFICATE-----\n")
+	leading := wrapPayloads([]payload{{
+		typ:  payloadTypePEM,
+		der:  append(append([]byte{}, badBlock...), pemBytes(cert)...),
+		name: "leading",
+	}})
+	if _, err := ParseBytes(leading); err == nil || !strings.Contains(err.Error(), "malformed PEM") {
+		t.Fatalf("leading malformed PEM: %v", err)
+	}
+	other := mintTestCA(t, "PEM Root 2", 36)
+	middle := wrapPayloads([]payload{{
+		typ:  payloadTypePEM,
+		der:  append(append(pemBytes(cert), badBlock...), pemBytes(other)...),
+		name: "middle",
+	}})
+	if _, err := ParseBytes(middle); err == nil || !strings.Contains(err.Error(), "malformed PEM") {
+		t.Fatalf("middle malformed PEM: %v", err)
+	}
 	malformed := wrapPayloads([]payload{{
 		typ:  payloadTypePEM,
 		der:  append(pemBytes(cert), []byte("\n-----BEGIN CERTIFICATE-----\nnot-base64\n")...),
