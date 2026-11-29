@@ -409,6 +409,12 @@ func spkiSHA256(cert *x509.Certificate) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// CanonicalFingerprint returns the lowercase 64-hex SHA-256 form of s, or
+// "" if s is not a SHA-256 hex digest. Colons, spaces, and case are ignored.
+func CanonicalFingerprint(s string) string {
+	return normHex(s)
+}
+
 // sameHex reports whether a and b are the same SHA-256 hex digest. Colons,
 // spaces, and case are ignored. Anything that is not 64 hex digits does not
 // match, so a short or empty field never rejects a certificate.

@@ -178,8 +178,10 @@ func WriteUnmatchedAllowlist(w io.Writer, unmatched []string) {
 }
 
 // unmatchedAllowlistFingerprints returns fingerprints that equal no
-// certificate in groups. Comparison is exact, the same way Allowlist.Matches
-// compares fingerprints. Duplicates are listed once, in input order.
+// certificate in groups. Comparison ignores case, colons, and spaces,
+// the same way Allowlist.Matches compares fingerprints. Duplicates
+// (including the same digest written in different forms) are listed
+// once, in input order, using the first spelling.
 func unmatchedAllowlistFingerprints(fingerprints []string, groups ...[]*x509.Certificate) []string {
 	if len(fingerprints) == 0 {
 		return nil
@@ -196,13 +198,17 @@ func unmatchedAllowlistFingerprints(fingerprints []string, groups ...[]*x509.Cer
 	var out []string
 	listed := make(map[string]struct{})
 	for _, fp := range fingerprints {
-		if _, ok := seen[fp]; ok {
+		key := allowlist.CanonicalFingerprint(fp)
+		if key == "" {
+			key = fp
+		}
+		if _, ok := seen[key]; ok {
 			continue
 		}
-		if _, dup := listed[fp]; dup {
+		if _, dup := listed[key]; dup {
 			continue
 		}
-		listed[fp] = struct{}{}
+		listed[key] = struct{}{}
 		out = append(out, fp)
 	}
 	return out
