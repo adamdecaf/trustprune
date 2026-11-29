@@ -22,6 +22,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,6 +88,38 @@ func TestAllowlist_remove(t *testing.T) {
 			t.Fatalf("should have matched")
 		}
 	}
+}
+
+func TestAllowlist_fingerprintFormat(t *testing.T) {
+	certs, err := certutil.FromFile("../../testdata/example.crt")
+	if err != nil || len(certs) == 0 {
+		t.Fatal(err)
+	}
+	fp := certutil.GetHexSHA256Fingerprint(*certs[0])
+	colon := colonSeparatedHex(fp)
+	for _, form := range []string{fp, strings.ToUpper(fp), colon, strings.ToUpper(colon), "  " + fp + "  "} {
+		al := Allowlist{Fingerprints: []string{form}}
+		if !al.Matches(certs[0]) {
+			t.Fatalf("form %q should match", form)
+		}
+	}
+	for _, form := range []string{"", "abc", strings.ToUpper(fp)[:16], fp + "00"} {
+		al := Allowlist{Fingerprints: []string{form}}
+		if al.Matches(certs[0]) {
+			t.Fatalf("form %q should not match", form)
+		}
+	}
+}
+
+func colonSeparatedHex(fp string) string {
+	var b strings.Builder
+	for i := 0; i < len(fp); i += 2 {
+		if i > 0 {
+			b.WriteByte(':')
+		}
+		b.WriteString(fp[i : i+2])
+	}
+	return b.String()
 }
 
 func TestAllowlist__jsonFile(t *testing.T) {

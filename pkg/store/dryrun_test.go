@@ -411,4 +411,27 @@ func TestUnmatchedAllowlistFingerprints(t *testing.T) {
 	if unmatchedAllowlistFingerprints(nil, []*x509.Certificate{certs[0]}) != nil {
 		t.Fatal("empty fingerprint list should stay empty")
 	}
+
+	colon := colonSeparatedHex(fp)
+	got = unmatchedAllowlistFingerprints([]string{strings.ToUpper(fp), colon, stale}, []*x509.Certificate{certs[0]})
+	if len(got) != 1 || got[0] != stale {
+		t.Fatalf("uppercase or colon fingerprint listed as unmatched: %v", got)
+	}
+
+	staleColon := colonSeparatedHex(stale)
+	got = unmatchedAllowlistFingerprints([]string{strings.ToUpper(stale), staleColon, stale}, nil)
+	if len(got) != 1 || got[0] != strings.ToUpper(stale) {
+		t.Fatalf("duplicate spellings should list the first form: %v", got)
+	}
+}
+
+func colonSeparatedHex(fp string) string {
+	var b strings.Builder
+	for i := 0; i < len(fp); i += 2 {
+		if i > 0 {
+			b.WriteByte(':')
+		}
+		b.WriteString(fp[i : i+2])
+	}
+	return b.String()
 }

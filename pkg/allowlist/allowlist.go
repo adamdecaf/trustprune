@@ -65,9 +65,10 @@ func (a Allowlist) Matches(inc *x509.Certificate) bool {
 
 	fp := certutil.GetHexSHA256Fingerprint(*inc)
 
-	// check if our allowlist's fingerprints include this certificate
+	// check if our allowlist's fingerprints include this certificate.
+	// Comparison ignores case, colons, and spaces (same as Denied).
 	for i := range a.Fingerprints {
-		if a.Fingerprints[i] == fp {
+		if sameHex(a.Fingerprints[i], fp) {
 			return true
 		}
 	}

@@ -20,7 +20,7 @@ nav_order: 5
 
 Allowlists represent an operation which disables certificate trust in a certificate store. The filters presented for an allowlist are:
 
-- `fingerprints`: The SHA256 fingerprint of a certificate (YAML and JSON). This value will be unique across certificates given their contents are unique.
+- `fingerprints`: The SHA-256 fingerprint of a certificate (YAML and JSON). Matching ignores case, colons, and spaces, so an OpenSSL-style `AA:BB:...` value or uppercase hex is the same digest. A value that is not 64 hex digits never matches.
 - `Countries`: ISO 3166-1 two-letter country codes of certificates to keep. (e.g. `US` - United States and `JP` - Japan)
 
 Allowlists are stored in yaml or json files. There is a basic structure to them which allows for multiple methods of allowlisting. The structure looks like:
