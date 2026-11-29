@@ -22,6 +22,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"math/big"
 	"strings"
@@ -119,6 +120,96 @@ func TestParseSkipsPKCS12AndAcceptsAliases(t *testing.T) {
 	if !bytes.Equal(got[0].Raw, root.Raw) || !bytes.Equal(got[1].Raw, pkcs1.Raw) || !bytes.Equal(got[2].Raw, pem.Raw) {
 		t.Fatal("unexpected certificate order or content")
 	}
+}
+
+func TestParsePEMPayloadContent(t *testing.T) {
+	t.Parallel()
+	root := mintTestCA(t, "DER Root", 31)
+	pemA := mintTestCA(t, "PEM Root A", 32)
+	pemB := mintTestCA(t, "PEM Root B", 33)
+	pkcs1 := mintTestCA(t, "PKCS1 Root", 34)
+
+	body := wrapPayloads([]payload{{
+		typ:  payloadTypeRoot,
+		der:  root.Raw,
+		name: "DER Root",
+	}, {
+		typ:  payloadTypePEM,
+		der:  pemBytes(pemA, pemB),
+		name: "PEM Roots",
+	}, {
+		typ:  payloadTypePKCS1,
+		der:  pkcs1.Raw,
+		name: "PKCS1 Root",
+	}})
+	got, err := ParseBytes(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []*x509.Certificate{root, pemA, pemB, pkcs1}
+	if len(got) != len(want) {
+		t.Fatalf("got %d certs, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if !bytes.Equal(got[i].Raw, want[i].Raw) {
+			t.Fatalf("cert %d = %s, want %s", i, got[i].Subject.CommonName, want[i].Subject.CommonName)
+		}
+	}
+}
+
+func TestParsePEMPayloadErrors(t *testing.T) {
+	t.Parallel()
+	cert := mintTestCA(t, "PEM Root", 35)
+	onlyKey := wrapPayloads([]payload{{
+		typ:  payloadTypePEM,
+		der:  pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("not-a-key")}),
+		name: "key",
+	}})
+	if _, err := ParseBytes(onlyKey); err == nil || !strings.Contains(err.Error(), "not a certificate") {
+		t.Fatalf("private key PEM: %v", err)
+	}
+	badBlock := []byte("-----BEGIN CERTIFICATE-----\nnot-base64\n-----END CERTIFICATE-----\n")
+	leading := wrapPayloads([]payload{{
+		typ:  payloadTypePEM,
+		der:  append(append([]byte{}, badBlock...), pemBytes(cert)...),
+		name: "leading",
+	}})
+	if _, err := ParseBytes(leading); err == nil || !strings.Contains(err.Error(), "malformed PEM") {
+		t.Fatalf("leading malformed PEM: %v", err)
+	}
+	other := mintTestCA(t, "PEM Root 2", 36)
+	middle := wrapPayloads([]payload{{
+		typ:  payloadTypePEM,
+		der:  append(append(pemBytes(cert), badBlock...), pemBytes(other)...),
+		name: "middle",
+	}})
+	if _, err := ParseBytes(middle); err == nil || !strings.Contains(err.Error(), "malformed PEM") {
+		t.Fatalf("middle malformed PEM: %v", err)
+	}
+	malformed := wrapPayloads([]payload{{
+		typ:  payloadTypePEM,
+		der:  append(pemBytes(cert), []byte("\n-----BEGIN CERTIFICATE-----\nnot-base64\n")...),
+		name: "bad",
+	}})
+	if _, err := ParseBytes(malformed); err == nil || !strings.Contains(err.Error(), "malformed PEM") {
+		t.Fatalf("trailing malformed PEM: %v", err)
+	}
+	notPemOrDER := wrapPayloads([]payload{{
+		typ:  payloadTypePEM,
+		der:  []byte("this is not a certificate"),
+		name: "garbage",
+	}})
+	if _, err := ParseBytes(notPemOrDER); err == nil {
+		t.Fatal("expected error for non-PEM, non-DER content")
+	}
+}
+
+func pemBytes(certs ...*x509.Certificate) []byte {
+	var b []byte
+	for _, c := range certs {
+		b = append(b, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})...)
+	}
+	return b
 }
 
 func TestParseErrors(t *testing.T) {
