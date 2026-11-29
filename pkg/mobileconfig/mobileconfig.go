@@ -23,6 +23,7 @@ package mobileconfig
 import (
 	"bytes"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -109,15 +110,15 @@ func ParseBytes(body []byte) ([]*x509.Certificate, error) {
 	}
 	var certs []*x509.Certificate
 	for i, d := range dicts {
-		raw, err := payloadCertificateDER(d)
+		raw, err := payloadCertificateBytes(d)
 		if err != nil {
 			return nil, fmt.Errorf("mobileconfig: payload %d: %w", i+1, err)
 		}
-		cert, err := x509.ParseCertificate(raw)
+		got, err := certsFromPayloadContent(raw)
 		if err != nil {
 			return nil, fmt.Errorf("mobileconfig: payload %d: %w", i+1, err)
 		}
-		certs = append(certs, cert)
+		certs = append(certs, got...)
 	}
 	if len(certs) == 0 {
 		return nil, ErrNoCertificates
@@ -274,7 +275,7 @@ func walkPayloads(v any, fn func(map[string]any)) {
 	}
 }
 
-func payloadCertificateDER(d map[string]any) ([]byte, error) {
+func payloadCertificateBytes(d map[string]any) ([]byte, error) {
 	raw, ok := d["PayloadContent"]
 	if !ok {
 		return nil, fmt.Errorf("missing PayloadContent")
@@ -288,4 +289,46 @@ func payloadCertificateDER(d map[string]any) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("PayloadContent is not data")
 	}
+}
+
+// certsFromPayloadContent parses PayloadContent bytes. com.apple.security.root
+// and com.apple.security.pkcs1 carry DER. com.apple.security.pem carries a
+// PEM-encoded certificate (possibly more than one) as the data bytes.
+func certsFromPayloadContent(raw []byte) ([]*x509.Certificate, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.HasPrefix(trimmed, []byte("-----BEGIN ")) {
+		return certsFromPEM(trimmed)
+	}
+	cert, err := x509.ParseCertificate(raw)
+	if err != nil {
+		return nil, err
+	}
+	return []*x509.Certificate{cert}, nil
+}
+
+func certsFromPEM(raw []byte) ([]*x509.Certificate, error) {
+	var certs []*x509.Certificate
+	rest := raw
+	for {
+		block, next := pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		rest = next
+		if block.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf("PEM block type %q is not a certificate", block.Type)
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		certs = append(certs, cert)
+	}
+	if len(certs) == 0 {
+		return nil, fmt.Errorf("PayloadContent is PEM but contains no certificates")
+	}
+	if bytes.Contains(bytes.TrimSpace(rest), []byte("-----BEGIN ")) {
+		return nil, fmt.Errorf("trailing malformed PEM data")
+	}
+	return certs, nil
 }
