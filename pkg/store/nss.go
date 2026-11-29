@@ -775,7 +775,12 @@ func checkNSSBackupFiles(src, dst string) error {
 				}
 				return fmt.Errorf("store/nss: backup %s: %w", from, err)
 			}
-			if fi.Size() == 0 {
+			// Only regular files can be empty databases. A directory (or
+			// other non-file) named cert9.db is left for staging to reject,
+			// which also cleans a leftover .restore-tmp. On Windows, Stat
+			// reports size 0 for directories, so a size-only check would
+			// mis-classify them.
+			if fi.Mode().IsRegular() && fi.Size() == 0 {
 				return fmt.Errorf("store/nss: backup %s has empty %s; refusing to overwrite %s", src, name, dst)
 			}
 			found++
