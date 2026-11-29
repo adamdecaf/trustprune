@@ -95,7 +95,7 @@ Backup also writes a `source` file in the timestamp directory recording the reso
 
 Backup copies the live `cacerts` file into `~/.trustprune/java/` (or `~/Library/trustprune/java/` on Darwin) and writes a `.source` sidecar recording the keystore path. Restore copies the chosen backup over the live keystore (`SudoCopyFile` when permissions require it).
 
-`--app java --store <cacerts>` overrides trust-store search on `list`, `backup`, `connect`, `restore`, `add`, and `allowlist` (the keystore to operate on, not the backup). Use `--backup <path>` to restore a specific `.bck` file. Restore into a different path than the backup recorded is refused before any write unless `--force` is given. Latest-backup selection prefers the newest `.bck` whose recorded source matches the target keystore.
+`--app java --store <cacerts>` overrides trust-store search on `list`, `backup`, `connect`, `restore`, `add`, and `allowlist` (the keystore to operate on, not the backup). Use `--backup <path>` to restore a specific `.bck` file. Restore into a different path than the backup recorded is refused before any write unless `--force` is given. Latest-backup selection prefers the newest `.bck` whose recorded source matches the target keystore. Restore stages into `<cacerts>.restore-tmp` and renames over the live keystore (the same atomic install as OpenSSL PEM, certifi, Darwin `--app ssl`, and Acrobat), and refuses to start if a previous run left `<cacerts>.restore-old`. If `cacerts` is a symlink, the write updates the target file and leaves the symlink in place.
 
 ## Darwin notes
 

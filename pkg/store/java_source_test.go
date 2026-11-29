@@ -391,3 +391,121 @@ func TestJavaBackup_PublishedBackupHasRecordAndNoTemp(t *testing.T) {
 		t.Fatalf("backup content %q", b)
 	}
 }
+
+func TestJavaRestore_RefusesLeftoverAside(t *testing.T) {
+	a, _ := javaSourceTestHome(t)
+	s := JavaStoreAt(a)
+	if err := s.Backup(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a, []byte("MUTATED"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	aside := javaInstallPath(a) + ".restore-old"
+	if err := os.WriteFile(aside, []byte("ASIDE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Restore("")
+	if err == nil || !strings.Contains(err.Error(), "previous restore left") {
+		t.Fatalf("Restore: want leftover aside error, got %v", err)
+	}
+	got, err := os.ReadFile(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, []byte("MUTATED")) {
+		t.Fatalf("live keystore was changed: %q", got)
+	}
+}
+
+func TestJavaRestore_PreservesSymlink(t *testing.T) {
+	a, _ := javaSourceTestHome(t)
+	link := filepath.Join(t.TempDir(), "cacerts")
+	if err := os.Symlink(a, link); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	s := JavaStoreAt(link)
+	if err := s.Backup(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a, []byte("MUTATED"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Restore(""); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	st, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("symlink was replaced by a regular file")
+	}
+	got, err := os.ReadFile(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, []byte("ORIG-"+a)) {
+		t.Fatalf("target after restore: %q", got)
+	}
+}
+
+func TestJavaRestore_RefusesEmptyBackup(t *testing.T) {
+	a, _ := javaSourceTestHome(t)
+	s := JavaStoreAt(a)
+	if err := s.Backup(); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := s.GetLatestBackup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(backup, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a, []byte("MUTATED"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = s.Restore("")
+	if err == nil || !strings.Contains(err.Error(), "is empty") {
+		t.Fatalf("Restore: want empty backup error, got %v", err)
+	}
+	got, err := os.ReadFile(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, []byte("MUTATED")) {
+		t.Fatalf("live keystore was changed: %q", got)
+	}
+}
+
+func TestJavaRestore_DryRunDoesNotTouchLive(t *testing.T) {
+	a, _ := javaSourceTestHome(t)
+	s := JavaStoreAt(a)
+	if err := s.Backup(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a, []byte("MUTATED"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRun(true)
+	defer func() {
+		SetDryRun(false)
+		SetDryRunOutput(nil)
+	}()
+	if err := s.Restore(""); err != nil {
+		t.Fatalf("Restore dry-run: %v", err)
+	}
+	got, err := os.ReadFile(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, []byte("MUTATED")) {
+		t.Fatal("dry-run Restore mutated live cacerts")
+	}
+	if !strings.Contains(buf.String(), "dry-run") || !strings.Contains(buf.String(), "restore-tmp") {
+		t.Fatalf("missing dry-run plan: %q", buf.String())
+	}
+}
