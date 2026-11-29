@@ -387,6 +387,43 @@ func (s linuxStore) removeWithBlocklist(al allowlist.Allowlist) error {
 	return nil
 }
 
+// linuxBackupHasFiles refuses a restore source that is not a directory or
+// that contains no files (source sidecars do not count). An empty tree must
+// not replace the live CA directory.
+func linuxBackupHasFiles(dir, dst string) error {
+	st, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("linux backup %s: %w", dir, err)
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("linux restore source %s is not a directory; the live store is a CA directory", dir)
+	}
+	found := false
+	err = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return nil
+		}
+		if isBackupSourceSidecar(info.Name()) {
+			return nil
+		}
+		found = true
+		return filepath.SkipAll
+	})
+	if err != nil {
+		return fmt.Errorf("linux backup %s: %w", dir, err)
+	}
+	if !found {
+		return fmt.Errorf("restore source %s contains no certificate files; refusing to overwrite %s", dir, dst)
+	}
+	return nil
+}
+
+// linuxMirrorDir copies a backup tree; tests swap it to simulate copy failures.
+var linuxMirrorDir = file.MirrorDir
+
 func (s linuxStore) Restore(where string) error {
 	dir := where
 	var err error
@@ -398,6 +435,9 @@ func (s linuxStore) Restore(where string) error {
 		if dir == "" {
 			return errNoBackup("linux", linuxBackupDir)
 		}
+	}
+	if err := linuxBackupHasFiles(dir, s.ca.dir); err != nil {
+		return err
 	}
 	if debug {
 		fmt.Printf("store/linux: restoring from backup dir %s\n", dir)
@@ -420,7 +460,7 @@ func (s linuxStore) Restore(where string) error {
 	if err := os.RemoveAll(tmp); err != nil {
 		return err
 	}
-	err = file.MirrorDir(dir, tmp)
+	err = linuxMirrorDir(dir, tmp)
 	if err != nil {
 		_ = os.RemoveAll(tmp)
 		return err

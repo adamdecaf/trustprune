@@ -66,7 +66,7 @@ When no backup exists for a store, `restore` refuses before any filesystem write
 
 If the swap rename itself fails after the live tree was moved aside, the previous directory is renamed back. A failed mirror leaves the live directory untouched.
 
-`Restore` honors an explicit backup path (`trustprune restore --backup …`). Empty `where` uses the latest backup under `~/.trustprune/linux/` or the legacy `~/.cert-manage/linux/`; the primary path wins for duplicate basenames.
+`Restore` honors an explicit backup path (`trustprune restore --backup …`). Empty `where` uses the latest backup under `~/.trustprune/linux/` or the legacy `~/.cert-manage/linux/`; the primary path wins for duplicate basenames. A path that is not a directory, or a directory with no files (source sidecars do not count), is refused before any write, dry-run included, so an empty or typo `--backup` cannot replace the live CA directory with an empty tree.
 
 ## NSS: full file set
 
@@ -93,7 +93,7 @@ Backup also writes a `source` file in the timestamp directory recording the reso
 
 ## Java
 
-Backup copies the live `cacerts` file into `~/.trustprune/java/` (or `~/Library/trustprune/java/` on Darwin) and writes a `.source` sidecar recording the keystore path. Restore copies the chosen backup over the live keystore (`SudoCopyFile` when permissions require it).
+Backup copies the live `cacerts` file into `~/.trustprune/java/` (or `~/Library/trustprune/java/` on Darwin) and writes a `.source` sidecar recording the keystore path. Restore installs the chosen backup with the atomic stage-and-rename swap described below.
 
 `--app java --store <cacerts>` overrides trust-store search on `list`, `backup`, `connect`, `restore`, `add`, and `allowlist` (the keystore to operate on, not the backup). Use `--backup <path>` to restore a specific `.bck` file. Restore into a different path than the backup recorded is refused before any write unless `--force` is given. Latest-backup selection prefers the newest `.bck` whose recorded source matches the target keystore. Restore stages into `<cacerts>.restore-tmp` and renames over the live keystore (the same atomic install as OpenSSL PEM, certifi, Darwin `--app ssl`, and Acrobat), and refuses to start if a previous run left `<cacerts>.restore-old`. If `cacerts` is a symlink, the write updates the target file and leaves the symlink in place.
 

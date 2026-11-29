@@ -306,21 +306,17 @@ func fileExists(t *testing.T, path string) bool {
 }
 
 func TestLinuxRestore_RestoreTmpCleanedOnMirrorFailure(t *testing.T) {
-	// *.restore-tmp must be removed when MirrorDir fails (backup is not a dir).
+	// *.restore-tmp must be removed when MirrorDir fails after the backup
+	// has already passed the non-empty directory check.
 	s := linuxTestStore(t)
 	if err := s.Backup(); err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
-	latest, err := s.GetLatestBackup()
-	if err != nil || latest == "" {
-		t.Fatalf("GetLatestBackup: path=%q err=%v", latest, err)
+	orig := linuxMirrorDir
+	linuxMirrorDir = func(src, dst string) error {
+		return fmt.Errorf("forced MirrorDir failure")
 	}
-	if err := os.RemoveAll(latest); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(latest, []byte("not-a-directory\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	defer func() { linuxMirrorDir = orig }()
 	tmp := s.ca.dir + ".restore-tmp"
 	_ = os.MkdirAll(tmp, 0755) // leftover from a previous crash
 	if err := s.Restore(""); err == nil {
@@ -875,5 +871,68 @@ func TestBackupFailedCopyDoesNotBecomeLatest(t *testing.T) {
 		if dir != first {
 			t.Errorf("leftover backup dir after failed copy: %s", dir)
 		}
+	}
+}
+
+func assertLinuxRestoreRefused(t *testing.T, s linuxStore, where string, live map[string][]byte, wantSubstr string) {
+	t.Helper()
+	err := s.Restore(where)
+	if err == nil || !strings.Contains(err.Error(), wantSubstr) {
+		t.Fatalf("Restore(%s): want error containing %q, got %v", where, wantSubstr, err)
+	}
+	assertDirSnapshotEqual(t, s.ca.dir, live)
+}
+
+func TestLinuxRestore_RefusesEmptyBackup(t *testing.T) {
+	s := linuxTestStore(t)
+	live := snapshotDir(t, s.ca.dir)
+	empty := t.TempDir()
+	assertLinuxRestoreRefused(t, s, empty, live, "contains no certificate files")
+}
+
+func TestLinuxRestore_RefusesEmptyNestedDir(t *testing.T) {
+	s := linuxTestStore(t)
+	live := snapshotDir(t, s.ca.dir)
+	src := t.TempDir()
+	if err := os.Mkdir(filepath.Join(src, "mozilla"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	assertLinuxRestoreRefused(t, s, src, live, "contains no certificate files")
+}
+
+func TestLinuxRestore_RefusesSourceSidecarOnly(t *testing.T) {
+	s := linuxTestStore(t)
+	live := snapshotDir(t, s.ca.dir)
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "source"), []byte("/some/ca/dir\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	assertLinuxRestoreRefused(t, s, src, live, "contains no certificate files")
+}
+
+func TestLinuxRestore_RefusesNonDirectory(t *testing.T) {
+	s := linuxTestStore(t)
+	live := snapshotDir(t, s.ca.dir)
+	src := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(src, []byte("not a directory\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	assertLinuxRestoreRefused(t, s, src, live, "is not a directory")
+}
+
+func TestLinuxRestore_DryRunAlsoRefusesEmpty(t *testing.T) {
+	s := linuxTestStore(t)
+	live := snapshotDir(t, s.ca.dir)
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRun(true)
+	defer func() {
+		SetDryRun(false)
+		SetDryRunOutput(nil)
+	}()
+	empty := t.TempDir()
+	assertLinuxRestoreRefused(t, s, empty, live, "contains no certificate files")
+	if buf.Len() != 0 {
+		t.Fatalf("dry-run plan was printed for a refused restore: %q", buf.String())
 	}
 }
