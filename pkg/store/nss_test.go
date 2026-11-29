@@ -1435,3 +1435,121 @@ func TestNSSAllowlistBackupError_FirefoxOmitsStore(t *testing.T) {
 		t.Fatalf("firefox recovery command should omit --store: %v", err)
 	}
 }
+
+func nssLiveProfile(t *testing.T) (s Store, profile string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	profile = filepath.Join(home, "profile")
+	if err := os.MkdirAll(profile, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profile, "cert9.db"), []byte("live-cert9\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profile, "key4.db"), []byte("live-key4\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	return NssStore("firefox-test", "0", profile), profile
+}
+
+func assertNSSLiveUnchanged(t *testing.T, profile string) {
+	t.Helper()
+	got9, err := os.ReadFile(filepath.Join(profile, "cert9.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got9, []byte("live-cert9\n")) {
+		t.Fatalf("live cert9.db mutated: %q", got9)
+	}
+	got4, err := os.ReadFile(filepath.Join(profile, "key4.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got4, []byte("live-key4\n")) {
+		t.Fatalf("live key4.db mutated: %q", got4)
+	}
+}
+
+func TestNSSRestore_RefusesEmptyCert9(t *testing.T) {
+	s, profile := nssLiveProfile(t)
+	backup := filepath.Join(t.TempDir(), "backup")
+	if err := os.MkdirAll(backup, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backup, "cert9.db"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backup, "key4.db"), []byte("bak-key4\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	nssStampSource(t, backup, profile)
+	err := s.Restore(backup)
+	if err == nil || !strings.Contains(err.Error(), "empty cert9.db") {
+		t.Fatalf("Restore: want empty cert9.db error, got %v", err)
+	}
+	assertNSSLiveUnchanged(t, profile)
+}
+
+func TestNSSRestore_RefusesEmptyKey4(t *testing.T) {
+	s, profile := nssLiveProfile(t)
+	backup := filepath.Join(t.TempDir(), "backup")
+	if err := os.MkdirAll(backup, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backup, "cert9.db"), []byte("bak-cert9\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backup, "key4.db"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	nssStampSource(t, backup, profile)
+	err := s.Restore(backup)
+	if err == nil || !strings.Contains(err.Error(), "empty key4.db") {
+		t.Fatalf("Restore: want empty key4.db error, got %v", err)
+	}
+	assertNSSLiveUnchanged(t, profile)
+}
+
+func TestNSSRestore_RefusesEmptyLegacyFile(t *testing.T) {
+	s, profile := nssLiveProfile(t)
+	nssResetForce(t)
+	SetForceRestore(true) // legacy single file has no source sidecar
+	backup := filepath.Join(t.TempDir(), "cert9.db")
+	if err := os.WriteFile(backup, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Restore(backup)
+	if err == nil || !strings.Contains(err.Error(), "is empty") {
+		t.Fatalf("Restore: want empty backup error, got %v", err)
+	}
+	assertNSSLiveUnchanged(t, profile)
+}
+
+func TestNSSRestore_DryRunAlsoRefusesEmpty(t *testing.T) {
+	s, profile := nssLiveProfile(t)
+	backup := filepath.Join(t.TempDir(), "backup")
+	if err := os.MkdirAll(backup, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backup, "cert9.db"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	nssStampSource(t, backup, profile)
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRun(true)
+	defer func() {
+		SetDryRun(false)
+		SetDryRunOutput(nil)
+	}()
+	err := s.Restore(backup)
+	if err == nil || !strings.Contains(err.Error(), "empty cert9.db") {
+		t.Fatalf("Restore dry-run: want empty cert9.db error, got %v", err)
+	}
+	assertNSSLiveUnchanged(t, profile)
+	if buf.Len() != 0 {
+		t.Fatalf("dry-run plan was printed for a refused restore: %q", buf.String())
+	}
+}

@@ -664,6 +664,11 @@ func (s nssStore) Restore(where string) error {
 	if err := checkNSSBackupSource(src, s.foundCertdbLocation, false, ForceRestore()); err != nil {
 		return err
 	}
+	// Refuse an empty cert9.db (or any other profile file) before staging,
+	// the same way Java and Linux refuse an empty restore source.
+	if err := checkNSSBackupFiles(src, s.foundCertdbLocation); err != nil {
+		return err
+	}
 
 	if DryRun() {
 		details := []string{fmt.Sprintf("source %s", src), fmt.Sprintf("destination %s", s.foundCertdbLocation)}
@@ -744,6 +749,49 @@ func nssRejectIncompatibleRestore(dst string, stagedNames []string) error {
 	}
 	if has8 && !has9 {
 		return fmt.Errorf("cannot restore legacy cert8.db backup into cert9.db profile at %s", dst)
+	}
+	return nil
+}
+
+// checkNSSBackupFiles refuses a restore source with no profile files, or
+// with a zero-byte profile file, before any write (dry-run included).
+func checkNSSBackupFiles(src, dst string) error {
+	st, err := os.Stat(src)
+	if err != nil {
+		return fmt.Errorf("store/nss: backup %s: %w", src, err)
+	}
+	if st.IsDir() {
+		names := nssCert9ProfileFiles
+		if file.Exists(filepath.Join(src, "cert8.db")) && !file.Exists(filepath.Join(src, "cert9.db")) {
+			names = nssCert8ProfileFiles
+		}
+		found := 0
+		for _, name := range names {
+			from := filepath.Join(src, name)
+			fi, err := os.Stat(from)
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return fmt.Errorf("store/nss: backup %s: %w", from, err)
+			}
+			// Only regular files can be empty databases. A directory (or
+			// other non-file) named cert9.db is left for staging to reject,
+			// which also cleans a leftover .restore-tmp. On Windows, Stat
+			// reports size 0 for directories, so a size-only check would
+			// mis-classify them.
+			if fi.Mode().IsRegular() && fi.Size() == 0 {
+				return fmt.Errorf("store/nss: backup %s has empty %s; refusing to overwrite %s", src, name, dst)
+			}
+			found++
+		}
+		if found == 0 {
+			return fmt.Errorf("no NSS profile files to restore from %s", src)
+		}
+		return nil
+	}
+	if st.Size() == 0 {
+		return fmt.Errorf("store/nss: backup %s is empty; refusing to overwrite %s", src, dst)
 	}
 	return nil
 }
