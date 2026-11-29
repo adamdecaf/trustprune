@@ -32,6 +32,7 @@ import (
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"github.com/adamdecaf/trustprune/pkg/mobileconfig"
 	"github.com/adamdecaf/trustprune/pkg/store"
 )
 
@@ -50,6 +51,9 @@ func TestNormalizeCreateFormat(t *testing.T) {
 		{"pkcs12", "pkcs12"},
 		{"PKCS12", "pkcs12"},
 		{" Pkcs12 ", "pkcs12"},
+		{"mobileconfig", "mobileconfig"},
+		{"MOBILECONFIG", "mobileconfig"},
+		{" MobileConfig ", "mobileconfig"},
 	} {
 		got, err := NormalizeCreateFormat(tc.in)
 		if err != nil || got != tc.want {
@@ -385,6 +389,74 @@ func TestCreateForApp_Unknown(t *testing.T) {
 	err := CreateForApp("nope", CreateOptions{AllowlistPath: "unused"})
 	if err == nil || !strings.Contains(err.Error(), "unknown app") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestCreateFromStore_Mobileconfig(t *testing.T) {
+	keep := mustCreateCert(t, "Keep", "US", 11)
+	drop := mustCreateCert(t, "Drop", "DE", 12)
+	st := &fakeCreateStore{
+		info:  &store.Info{Name: "fake", Path: filepath.Join(t.TempDir(), "store.pem")},
+		certs: []*x509.Certificate{keep, drop},
+	}
+	alPath := writeCreateAllowlist(t, allowlist.Allowlist{
+		Fingerprints: []string{certutil.GetHexSHA256Fingerprint(*keep)},
+	})
+	out := filepath.Join(t.TempDir(), "roots.mobileconfig")
+	var stderr bytes.Buffer
+	err := CreateFromStore(st, CreateOptions{
+		AllowlistPath: alPath,
+		Format:        "MOBILECONFIG",
+		Out:           out,
+		Stderr:        &stderr,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.mutated {
+		t.Fatal("create called a store mutation")
+	}
+	info, err := os.Stat(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o644 {
+		t.Fatalf("mode=%o want 0644", info.Mode().Perm())
+	}
+	body, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := mobileconfig.ParseBytes(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || certutil.GetHexSHA256Fingerprint(*got[0]) != certutil.GetHexSHA256Fingerprint(*keep) {
+		t.Fatalf("profile certs=%s", fingerprints(got))
+	}
+	if !strings.Contains(stderr.String(), "NOTE:") || !strings.Contains(stderr.String(), "Certificate Trust Settings") {
+		t.Fatalf("stderr=%q", stderr.String())
+	}
+
+	var stdout, stderr2 bytes.Buffer
+	err = CreateFromStore(st, CreateOptions{
+		AllowlistPath: alPath,
+		Format:        "mobileconfig",
+		Stdout:        &stdout,
+		Stderr:        &stderr2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = mobileconfig.ParseBytes(stdout.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || certutil.GetHexSHA256Fingerprint(*got[0]) != certutil.GetHexSHA256Fingerprint(*keep) {
+		t.Fatalf("stdout certs=%s", fingerprints(got))
+	}
+	if !strings.Contains(stderr2.String(), "NOTE:") {
+		t.Fatalf("stdout path stderr=%q", stderr2.String())
 	}
 }
 

@@ -17,6 +17,7 @@ package cmd
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -32,6 +33,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/adamdecaf/trustprune/pkg/mobileconfig"
 	"github.com/adamdecaf/trustprune/pkg/store"
 	"github.com/adamdecaf/trustprune/pkg/ui"
 )
@@ -45,6 +47,48 @@ func TestCmdList__file(t *testing.T) {
 	err := ListCertsFromFile("../../testdata/example.crt", &cfg)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestListCertsFromFileMobileconfig(t *testing.T) {
+	t.Parallel()
+
+	cert := mustCreateCert(t, "Profile Root", "US", 21)
+	body, err := mobileconfig.Encode([]*x509.Certificate{cert}, mobileconfig.EncodeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "roots.mobileconfig")
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out.txt")
+	if err := ListCertsFromFile(path, &ui.Config{Count: true, Outfile: out}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "1\n" {
+		t.Fatalf("count = %q", got)
+	}
+
+	bplist := filepath.Join(t.TempDir(), "roots.mobileconfig")
+	if err := os.WriteFile(bplist, []byte("bplist00not-xml"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out2 := filepath.Join(t.TempDir(), "out.txt")
+	err = ListCertsFromFile(bplist, &ui.Config{Count: true, Outfile: out2})
+	if err == nil {
+		t.Fatal("expected binary plist error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, bplist) || !strings.Contains(msg, "plutil") {
+		t.Fatalf("error = %q", msg)
+	}
+	if _, statErr := os.Stat(out2); !os.IsNotExist(statErr) {
+		t.Fatalf("list wrote output for a binary plist: %v", statErr)
 	}
 }
 

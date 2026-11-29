@@ -1,0 +1,241 @@
+// Copyright 2026 Adam Shannon
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package mobileconfig
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"errors"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestEncodeParseRoundTrip(t *testing.T) {
+	t.Parallel()
+	a := mintTestCA(t, "Keep Root", 1)
+	b := mintTestCA(t, "Other Root", 2)
+	body, err := Encode([]*x509.Certificate{a, b}, EncodeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(body, []byte("com.apple.security.root")) {
+		t.Fatalf("missing root payload type:\n%s", body)
+	}
+	if bytes.Contains(body, []byte("PayloadRemovalDisallowed")) {
+		t.Fatal("must not set PayloadRemovalDisallowed")
+	}
+	if !LooksLike(body) {
+		t.Fatal("encoded profile should look like a mobileconfig")
+	}
+	got, err := ParseBytes(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d certs, want 2", len(got))
+	}
+	if !bytes.Equal(got[0].Raw, a.Raw) || !bytes.Equal(got[1].Raw, b.Raw) {
+		t.Fatalf("round-trip mismatch: %s then %s", got[0].Subject.CommonName, got[1].Subject.CommonName)
+	}
+}
+
+func TestEncodeStableUUIDsAndEscaping(t *testing.T) {
+	t.Parallel()
+	cert := mintTestCA(t, `Root & "CA" <test>`, 3)
+	first, err := Encode([]*x509.Certificate{cert}, EncodeOptions{DisplayName: `Allow & list`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Encode([]*x509.Certificate{cert}, EncodeOptions{DisplayName: `Allow & list`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatal("Encode should be deterministic for the same certificates")
+	}
+	if bytes.Contains(first, []byte(`Root & "CA"`)) {
+		t.Fatal("common name should be XML-escaped")
+	}
+	if !bytes.Contains(first, []byte("Root &amp;")) || !bytes.Contains(first, []byte("&lt;test&gt;")) {
+		t.Fatalf("expected escaped CN:\n%s", first)
+	}
+	got, err := ParseBytes(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Subject.CommonName != cert.Subject.CommonName {
+		t.Fatalf("escaped CN did not round-trip: %+v", got[0].Subject)
+	}
+}
+
+func TestParseSkipsPKCS12AndAcceptsAliases(t *testing.T) {
+	t.Parallel()
+	root := mintTestCA(t, "Root CA", 4)
+	pkcs1 := mintTestCA(t, "PKCS1 CA", 5)
+	pem := mintTestCA(t, "PEM CA", 6)
+	body := wrapPayloads([]payload{{
+		typ:  "com.apple.security.pkcs12",
+		der:  []byte("not-a-pkcs12"),
+		name: "identity",
+	}, {
+		typ:  payloadTypeRoot,
+		der:  root.Raw,
+		name: "Root CA",
+	}, {
+		typ:  payloadTypePKCS1,
+		der:  pkcs1.Raw,
+		name: "PKCS1 CA",
+	}, {
+		typ:  payloadTypePEM,
+		der:  pem.Raw,
+		name: "PEM CA",
+	}})
+	got, err := ParseBytes(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("got %d certs, want 3 (PKCS#12 skipped)", len(got))
+	}
+	if !bytes.Equal(got[0].Raw, root.Raw) || !bytes.Equal(got[1].Raw, pkcs1.Raw) || !bytes.Equal(got[2].Raw, pem.Raw) {
+		t.Fatal("unexpected certificate order or content")
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	t.Parallel()
+	if _, err := ParseBytes(nil); err == nil || !strings.Contains(err.Error(), "empty profile") {
+		t.Fatalf("empty: %v", err)
+	}
+	if _, err := ParseBytes([]byte("bplist00....")); !errors.Is(err, ErrBinaryPlist) {
+		t.Fatalf("binary: %v", err)
+	}
+	if !LooksLike([]byte("bplist00")) {
+		t.Fatal("bplist should look like a profile")
+	}
+	if LooksLike([]byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n")) {
+		t.Fatal("PEM should not look like a profile")
+	}
+	if _, err := ParseBytes([]byte("not xml")); err == nil || !strings.Contains(err.Error(), "not an XML") {
+		t.Fatalf("garbage: %v", err)
+	}
+	empty := wrapPayloads(nil)
+	if _, err := ParseBytes(empty); !errors.Is(err, ErrNoCertificates) {
+		t.Fatalf("no payloads: %v", err)
+	}
+	onlyP12 := wrapPayloads([]payload{{
+		typ:  "com.apple.security.pkcs12",
+		der:  []byte("secret"),
+		name: "identity",
+	}})
+	if _, err := ParseBytes(onlyP12); !errors.Is(err, ErrNoCertificates) {
+		t.Fatalf("pkcs12 only: %v", err)
+	}
+	if _, err := Encode(nil, EncodeOptions{}); err == nil || !strings.Contains(err.Error(), "no certificates") {
+		t.Fatalf("encode empty: %v", err)
+	}
+}
+
+func TestParseRespectsSizeLimit(t *testing.T) {
+	t.Parallel()
+	body := bytes.Repeat([]byte("a"), MaxProfileBytes+1)
+	if _, err := ParseBytes(body); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("size: %v", err)
+	}
+	err := func() error {
+		_, err := Parse(bytes.NewReader(body))
+		return err
+	}()
+	if err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("Parse size: %v", err)
+	}
+}
+
+func TestLooksLikeRequiresProfileMarkers(t *testing.T) {
+	t.Parallel()
+	xmlOnly := []byte(`<?xml version="1.0"?><plist version="1.0"><dict></dict></plist>`)
+	if LooksLike(xmlOnly) {
+		t.Fatal("bare plist without PayloadType should not look like a profile")
+	}
+	withType := []byte(`<?xml version="1.0"?><plist version="1.0"><dict><key>PayloadType</key><string>Configuration</string></dict></plist>`)
+	if !LooksLike(withType) {
+		t.Fatal("plist with PayloadType should look like a profile")
+	}
+}
+
+func mintTestCA(t *testing.T, cn string, serial int64) *x509.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(serial),
+		Subject:               pkix.Name{CommonName: cn, Organization: []string{"trustprune test"}},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign,
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
+
+type payload struct {
+	typ, name string
+	der       []byte
+}
+
+func wrapPayloads(payloads []payload) []byte {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
+	b.WriteString(`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n")
+	b.WriteString(`<plist version="1.0"><dict>` + "\n")
+	b.WriteString("<key>PayloadContent</key><array>\n")
+	for _, p := range payloads {
+		b.WriteString("<dict>\n")
+		b.WriteString("<key>PayloadContent</key><data>")
+		b.WriteString(base64.StdEncoding.EncodeToString(p.der))
+		b.WriteString("</data>\n")
+		b.WriteString("<key>PayloadDisplayName</key><string>")
+		b.WriteString(p.name)
+		b.WriteString("</string>\n")
+		b.WriteString("<key>PayloadType</key><string>")
+		b.WriteString(p.typ)
+		b.WriteString("</string>\n")
+		b.WriteString("<key>PayloadVersion</key><integer>1</integer>\n")
+		b.WriteString("</dict>\n")
+	}
+	b.WriteString("</array>\n")
+	b.WriteString("<key>PayloadType</key><string>Configuration</string>\n")
+	b.WriteString("<key>PayloadVersion</key><integer>1</integer>\n")
+	b.WriteString("</dict></plist>\n")
+	return []byte(b.String())
+}

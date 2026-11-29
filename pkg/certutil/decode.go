@@ -17,6 +17,8 @@ package certutil
 import (
 	"bytes"
 	"crypto/x509"
+
+	"github.com/adamdecaf/trustprune/pkg/mobileconfig"
 )
 
 type decoder func([]byte) ([]*x509.Certificate, error)
@@ -32,6 +34,12 @@ var (
 // Decode attempts to read `bs` with a few different parsers
 // to return an array of x509 Certificates
 func Decode(bs []byte) ([]*x509.Certificate, error) {
+	// XML or binary configuration profiles are distinct from PEM/DER
+	// and Mozilla certdata.txt. Surface parse errors (binary plists,
+	// empty certificate payloads) instead of falling through.
+	if mobileconfig.LooksLike(bs) {
+		return mobileconfig.ParseBytes(bs)
+	}
 	for i := range decoders {
 		certs, err := decoders[i](bs)
 		if err == nil && len(certs) > 0 {

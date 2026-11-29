@@ -242,7 +242,7 @@ func flagConnectFormat() *cli.StringFlag {
 	}
 }
 
-// flagCreateFormat is create --format pem (default), jks, or pkcs12.
+// flagCreateFormat is create --format pem (default), jks, pkcs12, or mobileconfig.
 // Do not use ui.DefaultFormat here: that is the list table format.
 func flagCreateFormat() *cli.StringFlag {
 	return &cli.StringFlag{

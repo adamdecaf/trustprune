@@ -1,97 +1,152 @@
 ---
 layout: default
-title: iOS (research)
+title: iOS trusted roots (research)
 nav_exclude: true
 ---
 
-# iOS trusted roots
-{: .no_toc }
+# iOS trusted-root management
 
-<details open markdown="block">
-  <summary>Table of contents</summary>
-  {: .text-delta }
-1. TOC
-{:toc}
-</details>
+Research note for [#364](https://github.com/adamdecaf/trustprune/issues/364). Researched November 2026 from official Apple documentation. This is a first slice: audit, a guided or profile-generated path, and a clear list of what cannot be automated. trustprune does not add, remove, or rewrite the preinstalled iOS Root Store, and it does not promise silent system-root changes.
 
-Research note for [#364](https://github.com/adamdecaf/trustprune/issues/364). Nothing on this page is implemented. Researched November 2026.
+Anything marked **unverified** was not confirmed in the Apple pages cited here. Don't build on it without checking it first.
 
-iOS keeps a preinstalled root store in the OS. On a stock iPhone, Apple documents no Settings control and no configuration-profile payload that removes or distrusts one of those roots. trustprune can compare an allowlist with the list Apple publishes, and it can print the taps that turn off a root the user installed. It cannot change the phone from the computer.
+## Summary
 
-Anything marked **unverified** was not confirmed on the Apple pages cited here.
+iOS keeps two different kinds of trust, and they are not equally reachable.
 
-## System trust store
+**Preinstalled roots** ship in Apple's Root Store. The current published shared store (Trust Store version `2025082000`, for iOS 26, iPadOS 26, macOS 26, tvOS 26, visionOS 26, watchOS 26 and later) is listed with SHA-256 fingerprints in [List of available root certificates in iOS 26…](https://support.apple.com/en-us/126047). Earlier versions are indexed from [Available root certificates for Apple operating systems](https://support.apple.com/en-us/103272). Apple can update that store over the air when a preinstalled root is compromised ([Intro to certificate management](https://support.apple.com/guide/deployment/intro-to-certificate-management-depb5eff8914/web)). There is no documented configuration-profile payload or Settings toggle that removes or distrusts one of those preinstalled roots.
 
-The [Apple Root Certificate Program](https://www.apple.com/certificateauthority/ca_program.html) page now points at the [Apple Root Program Policy](https://github.com/apple/apple-root-program/blob/main/policy.md). That policy (version 2.0, effective 2026-08-01) is what CAs have to meet to be included. Apple operating systems then ship one shared store of those roots.
+**Additional roots** are installed with a configuration profile (email, a website, Apple Configurator, or a device management service). A *manual* install is not trusted for SSL/TLS until the user enables it in Settings > General > About > Certificate Trust Settings, under "Enable full trust for root certificates" ([Trust manually installed certificate profiles](https://support.apple.com/en-us/102390)). Roots installed by Configurator, MDM, or an MDM enrollment profile are automatically trusted for SSL, and on supervised devices or MDM-installed roots the user cannot change those trust settings ([Intro to certificate management](https://support.apple.com/guide/deployment/intro-to-certificate-management-depb5eff8914/web); [Certificates payload settings](https://support.apple.com/guide/deployment/certificates-payload-settings-dep91d2eb26/web)).
 
-[Available root certificates for Apple operating systems](https://support.apple.com/en-us/103272) is the index. The roots are preinstalled. Since iOS 12, macOS 10.14, tvOS 12, and watchOS 5, those systems share one store, and Apple archives each version as it is replaced. The current article, [roots for iOS 26 and the matching releases](https://support.apple.com/en-us/126047), is trust store version **2025082000**. The [iOS 18 article](https://support.apple.com/en-us/121672) is version **2024051500**. Each article is a table of included roots with a SHA-256 fingerprint. The [iOS 16 article](https://support.apple.com/en-us/103100) (version **2022070700**) also splits the store into trusted, always ask, and blocked certificates. The iOS 18 and iOS 26 articles do not repeat those three headings.
+trustprune can help in two modest ways today: you can `list --file` an unsigned XML `.mobileconfig` to see which certificates it contains, and `create --format mobileconfig` can emit an unsigned profile that *adds* allowlisted roots. Neither path changes Apple's preinstalled store.
 
-To see which version an iPhone or iPad has, Apple's current articles say: **Settings > General > About**, scroll to the bottom, tap **Certificate Trust Settings**. They do not say which corner of that screen shows the number. On a Mac the same shared store is `TrustStore.html` at `/System/Library/Security/Certificates.bundle/Contents/Resources/TrustStore.html`, and the version is in the upper-right of that file. The Mac's version and the phone's version can differ until both have the same update.
+## Certificate Trust Settings (user-installed roots)
 
-The full-trust list on that screen is only for additional certificates. If **Enable full trust for root certificates** is absent, no additional certificate is installed ([Trust manually installed certificate profiles](https://support.apple.com/en-us/102390)). Preinstalled roots are not in that list. The [Restrictions payload](https://developer.apple.com/documentation/devicemanagement/restrictions) has no key that names a system root and turns it off. That was checked against Apple's published [`com.apple.applicationaccess` schema](https://github.com/apple/device-management/blob/release/mdm/profiles/com.apple.applicationaccess.yaml). When a preinstalled root is compromised, Apple can push a wireless trust-store update ([Intro to certificate management](https://support.apple.com/sq-al/guide/deployment/depb5eff8914/web)). That update is Apple's.
+On iPhone and iPad, the trust-settings screen is:
 
-## User-installed roots
+Settings > General > About > Certificate Trust Settings
 
-An extra root arrives in a configuration profile. A profile from the web or from Mail is installed in Settings, and iOS deletes it if it is still uninstalled after 8 minutes ([Install a configuration profile](https://support.apple.com/en-us/102400)). On an unsupervised device the install warning says the certificate is not trusted for websites until Certificate Trust Settings enables it.
+Apple documents two uses of that screen:
 
-The switch is **Settings > General > About > Certificate Trust Settings**, under **Enable full trust for root certificates**:
+1. **Root Store version.** [The iOS 26 root-store article](https://support.apple.com/en-us/126047) says: Settings > General > About, scroll to the bottom, then tap Certificate Trust Settings. That is how you learn which published list applies to the device.
+2. **Full trust for additional roots.** [Support article 102390](https://support.apple.com/en-us/102390) says that after a profile is sent by email or downloaded from a website, SSL/TLS trust is off until the user turns it on under "Enable full trust for root certificates." If that heading does not appear, no additional certificates have been installed.
 
-- It turns TLS trust on or off for that additional root. Off leaves the certificate installed and untrusted for TLS.
-- It lists additional roots only.
-- On a supervised device, and for a root a device-management service installed, Apple turns off the option to change those trust settings.
-- A root is already fully trusted when Apple Configurator installs it with the same supervision identity as the device, when a device-management service installs it, or when it is in an enrollment profile ([Certificates payload](https://support.apple.com/en-za/guide/deployment/dep91d2eb26/1/web/1.0)). The support article above states the shorter rule: Configurator, MDM, and an enrollment profile are trusted for SSL automatically.
+The same article recommends deploying certificates with Apple Configurator or MDM, because those installs are automatically trusted for SSL. The deployment guide adds that a manual install on an unsupervised device shows a warning that the certificate "won't be trusted for websites until you enable it in Certificate Trust Settings," and that "Root certificates on supervised devices, or that a device management service installs, turn off the option to change the trust settings."
 
-Removing the root means deleting its profile. Profiles are listed at **Settings > General > VPN & Device Management**. Deleting a profile deletes the settings and information that came with it ([Review and delete configuration profiles](https://support.apple.com/en-mn/guide/personal-safety/ips327569a75/web)). A profile the user installed can be deleted there. A profile from device management often cannot. The administrator removes that one.
+Turning a Certificate Trust Settings switch off, or deleting the profile that carried the certificate, is the documented way to drop trust in an *additional* root. It is not documented as a way to prune Apple's preinstalled list.
 
 ## MDM and configuration profiles
 
-The Certificates payload adds certificates and identities. On iPhone and iPad the identifiers are `com.apple.security.pem`, `com.apple.security.pkcs1`, `com.apple.security.pkcs12`, and `com.apple.security.root` ([payload list](https://support.apple.com/guide/deployment/payload-list-for-iphone-and-ipad-depdca795ebd/web)). The [root payload](https://developer.apple.com/documentation/devicemanagement/certificateroot) carries the certificate bytes in `PayloadContent`. Supervision is not required, manual install is allowed, and user enrollment may include it. The payload adds a trust anchor.
+### Installing and removing a profile
 
-No restriction can distrust a system root. `com.apple.applicationaccess` has no key for that. Nearby keys do other jobs:
+- A profile downloaded from a website or email is not installed until the user opens Settings and taps **Profile Downloaded** (or **Enroll in \[organization\]**), then **Install**. If it is not installed within 8 minutes, iOS deletes it. Only one downloaded profile is pending at a time ([Install a configuration profile](https://support.apple.com/en-us/102400)).
+- Installed profiles are listed in Settings > General > VPN & Device Management. Deleting a profile also deletes the settings, apps, and data associated with it ([Install or remove configuration profiles on iPhone](https://support.apple.com/guide/iphone/install-or-remove-configuration-profiles-iph6c493b19/ios)).
+- A device management service can install profiles without user interaction on enrolled devices ([102400](https://support.apple.com/en-us/102400)).
 
-- `allowOTAPKIUpdates` (default true). Set to false, over-the-air PKI updates stop. CRL and OCSP checks keep running. The deployment guide calls this "Allow automatic updates to certificate trust settings." The schema does not mark the key as supervised. User enrollment cannot set it.
-- `allowUntrustedTLSPrompt` (default true). Set to false, untrusted HTTPS certificates are rejected with no prompt. A root the store already trusts stays trusted.
-- `allowUIConfigurationProfileInstallation` (default true, supervised only). Set to false, the user cannot install configuration profiles or certificates from the UI.
-- `allowEnterpriseAppTrust` hides **Trust Enterprise Developer**. That is app provisioning, not CA roots.
+### Certificate payloads
 
-The [Certificate Revocation payload](https://developer.apple.com/documentation/devicemanagement/certificaterevocation) (`com.apple.security.certificaterevocation`, iOS 14.2) turns on revocation checking for certificates named by the SHA-256 hash of `subjectPublicKeyInfo`. Apple's schema says trusted roots are already included, so the payload does not ask you to list them. It does not mark a root untrusted.
+The Certificates payload identifiers Apple lists are `com.apple.security.pem`, `com.apple.security.pem1`, `com.apple.security.pem12`, and `com.apple.security.root` ([Certificates payload settings](https://support.apple.com/guide/deployment/certificates-payload-settings-dep91d2eb26/web)). Apple's device-management schema describes `com.apple.security.root` as an alias for `com.apple.security.pkcs1`: a required `PayloadContent` (the certificate bytes, base64 in the profile), and an optional file name. It is allowed as a manual install on iOS 4 and later, and more than one such payload may appear in a profile ([com.apple.security.root.yaml](https://github.com/apple/device-management/blob/release/mdm/profiles/com.apple.security.root.yaml)).
 
-Supervision decides who may install a profile and who may flip the switch. On an unsupervised device, Apple Configurator asks the person to confirm, and a root installed by hand needs the full-trust switch. On a supervised device, Configurator installs the profile with no prompt ([Add or remove configuration profiles](https://support.apple.com/guide/apple-configurator-mac/add-or-remove-configuration-profiles-cadb67fcd4f/2.16/mac/12.4)), and roots installed that way are trusted without the full-trust switch. The setting is locked there, not turned off. `allowUIConfigurationProfileInstallation` can also block the user from adding any profile.
+A certificate has automatic full trust if it is installed by an Apple Configurator instance that has the same supervision identity as the device, automatically installed from a supported device management service, or manually installed by a payload attached to an enrollment profile. Apple's stated best practice is to put the Certificates payload in the enrollment profile so users do not have to enable trust themselves ([Certificates payload settings](https://support.apple.com/guide/deployment/certificates-payload-settings-dep91d2eb26/web)).
 
-## Reading the trust state
+These payloads *add* certificates. They are not a documented way to strip a preinstalled root.
 
-On the phone, Apple's current articles send you to Certificate Trust Settings to read the store version. That screen's full-trust switches are the additional roots. **VPN & Device Management** shows installed profiles and the certificates inside them. The full-trust bit is the other screen. Neither screen is a list of the preinstalled roots.
+### Restrictions that touch certificate trust
 
-Apple Configurator can add and remove profiles. A backup taken there contains the configuration profiles. Restoring onto the same device keeps them. Restoring onto a different device puts them back and then removes them ([Back up and restore devices](https://support.apple.com/guide/apple-configurator-mac/back-up-and-restore-devices-cadbf9b61c/2.16/mac/12.4)). The backup also includes settings that can be changed on the device, including certificates ([Restore from backup](https://support.apple.com/guide/apple-configurator-mac/restore-from-backup-cad4bd2f08/mac)). Those are certificates a person or a profile set. Configurator does not document an export of the preinstalled root store.
+The Restrictions payload (`com.apple.applicationaccess`) has two relevant keys, documented under user-facing names in [Review device management restrictions](https://support.apple.com/guide/deployment/review-device-management-restrictions-dep739685973/web) and under schema names in [com.apple.applicationaccess.yaml](https://github.com/apple/device-management/blob/release/mdm/profiles/com.apple.applicationaccess.yaml):
 
-A Finder, Apple Devices, or iTunes backup holds almost all of the device's data and settings ([Backup methods](https://support.apple.com/en-us/108771)). An encrypted backup also includes saved passwords, Wi-Fi settings, website history, Health data, and call history, and encryption is what includes keychain data ([About encrypted backups](https://support.apple.com/en-us/108353)). Apple does not document the preinstalled root store as a file in that backup. The roots ship with the OS. Whether the full-trust flags sit inside an encrypted backup's keychain is **unverified**. Apple documents no way to read them back out.
+| Support article name | Schema key | What Apple says |
+|----------------------|------------|-----------------|
+| Automatic updates to certificate trust settings (iOS 7, iPadOS 13.1; not supervised-only) | `allowOTAPKIUpdates` (default true) | If false, over-the-air PKI updates are disabled. CRL and OCSP checks stay enabled. The deployment guide describes this as the "Allow automatic updates to certificate trust settings" restriction, which "prevents certificates updates over wireless or wired networks." |
+| Users accept untrusted TLS certificates (iOS 5, iPadOS 13.1, visionOS 1.1) | `allowUntrustedTLSPrompt` (default true) | If false, the system automatically rejects untrusted HTTPS certificates without prompting. The Support article says this applies to Safari, Mail, Contacts, and Calendar, and that when the restriction is on, only certificates with trusted root certificates are accepted without a prompt. |
 
-An app on the phone cannot list the store either. The system trusts the roots packaged with the OS. `SecTrustSetAnchorCertificates` changes one evaluation inside the calling app. Other evaluations on the device stay as they were ([Configuring a trust](https://developer.apple.com/documentation/security/configuring-a-trust)).
+Turning off automatic trust-store updates *freezes* Apple's own wireless repairs, including updates that distrust a compromised preinstalled root. That is a management choice, not a substitute for an allowlist, and it can leave a device without Apple's later distrusts.
 
-## What trustprune can do
+No restriction in that schema is documented as "remove this preinstalled root" or "replace the Root Store with this list."
 
-**Audit against the published list.** Take a trust-store version, the number from Certificate Trust Settings or a version the user names, and list that article's trusted roots: name and SHA-256 fingerprint. Some articles also list always-ask and blocked certificates. The audit keeps those categories separate, compares only the trusted section with an allowlist, and does not report the other rows as trusted roots. The output is Apple's published list for that version, and the command should say so. It is a description of a published article, not a dump of a phone. The articles are HTML tables. Apple does not document a machine-readable feed of the same table. Whether `Certificates.bundle` holds anything beyond the documented `TrustStore.html` is **unverified**. The version in a Mac's `TrustStore.html` is that Mac's copy of the shared store. It can be a different version from the phone.
+## Apple trust-store versions
 
-**A guide for roots the user installed.** Print the steps and do not write anything:
+Beginning with iOS 12, macOS 10.14, tvOS 12, and watchOS 5, Apple operating systems share a Root Store. As the version is updated, previous lists are archived from [Available root certificates for Apple operating systems](https://support.apple.com/en-us/103272).
 
-1. Open **Settings > General > About > Certificate Trust Settings**. Turn off **Enable full trust for root certificates** for a root you installed by hand. TLS trust drops, and the profile stays in place, so this is easy to undo.
-2. To remove the root entirely, open **Settings > General > VPN & Device Management** and delete the profile that installed it. Deleting a profile removes every certificate and setting in it, so check what else it contains first.
-3. If the full-trust section is missing, there may simply be no extra roots installed by hand. If a root you expect to see is listed under a profile you cannot delete, a supervision or device-management service likely owns that profile, and its administrator has to remove it.
+As of this research (November 2026):
 
-**What cannot be automated on a stock iPhone:**
+- The current published article is [iOS 26 / Trust Store version 2025082000](https://support.apple.com/en-us/126047). Each row includes a SHA-256 fingerprint.
+- On the device, read the installed version in Certificate Trust Settings, as that article describes.
+- On a Mac, the same article says to open `/System/Library/Security/Certificates.bundle/Contents/Resources/TrustStore.html`; the version is in the upper-right corner. That path is for macOS, not iOS.
 
-- Removing or distrusting a preinstalled root.
-- Building a profile that distrusts one. No payload does that.
-- Flipping Certificate Trust Settings, or confirming a profile install, from software on a computer.
-- Reading the live system store from a backup, from Apple Configurator, or from an app.
-- Installing or removing a profile with no prompt on an unsupervised device.
-- Holding a root out of the next store Apple ships. `allowOTAPKIUpdates` can stop over-the-air PKI updates on a managed device. It leaves the current roots in place. Whether a later full OS update still replaces the store was not checked, and is **unverified**.
+When administrators build configuration profiles, Apple says these preinstalled Root CA certificates do not need to be included ([126047](https://support.apple.com/en-us/126047)).
 
-## Proposed follow-up
+trustprune does not download or refresh those HTML lists in this slice. Compare fingerprints from the article that matches the device's advertised version.
 
-1. **Guide only.** A command such as `trustprune list --app ios` prints the two Settings paths. `add`, `allowlist`, `backup`, and `restore` print the same guide and exit non-zero. No device I/O.
-2. **Published-list audit.** Given a trust-store version, print Apple's roots for that version and the diff against an allowlist. Vendor a snapshot of the table, and record the article URL and the version string. Label the output as the published list.
-3. **Mac version string.** On Darwin, read the version out of `TrustStore.html` and print it as that Mac's shared-store version. Do not present it as the phone's version.
-4. **Out of scope.** A profile that adds a private root, speaking MDM, parsing backups, and any jailbreak path.
+## What is readable from a backup or a profile
+
+### A configuration profile you already have
+
+An XML `.mobileconfig` / `.plist` configuration profile is a file. If it contains `com.apple.security.root`, `com.apple.security.pkcs1`, or `com.apple.security.pem` payloads, `trustprune list --file <profile.mobileconfig>` will list those certificates. PKCS#12 identity payloads (`com.apple.security.pkcs12` / `com.apple.security.pem12`) are skipped: they can carry a private key, and this slice does not unpack them. Binary plists (`bplist`) are not parsed; convert them with Apple's `plutil -convert xml1` first. This is a file parse, not a live device read.
+
+### Encrypted versus unencrypted backups
+
+[About encrypted backups](https://support.apple.com/en-us/108353) says an encrypted Finder, Apple Devices, or iTunes backup can include saved passwords, Wi-Fi settings, website history, Health data, and call history, and that unencrypted backups do not include those items. Encrypted backups do not include Face ID, Touch ID, or device passcode data. A backup is not encrypted by default.
+
+[Back up managed Apple devices](https://support.apple.com/guide/deployment/back-up-managed-apple-devices-depd44f04xc3/web) repeats that unencrypted backups never include saved passwords, call history, Health data, website history, or Wi-Fi settings. Finder and Apple Configurator backups are unencrypted by default; iCloud Backup is encrypted by default.
+
+For *management* data, that same article is version-specific:
+
+- **iOS 26, iPadOS 26, visionOS 26, or earlier:** an *encrypted* backup of a device enrolled with profile-based Device Enrollment or Automated Device Enrollment includes the management configuration. That configuration "describes, among other things, whether a device is supervised or a Shared iPad. It also contains configuration profiles and their associated data."
+- **iOS 27, iPadOS 27, and visionOS 27:** "backups don't include device management information such as the enrollment profile, management configuration, and supervision status."
+
+Extracting those profiles from a backup file, and listing keychain trust records, is **unverified** here: Apple documents that the data can be present in some encrypted backups, not a supported, stable export API for third-party tools. trustprune does not read iOS backup directories in this slice.
+
+[Keychain data protection](https://support.apple.com/guide/security/keychain-data-protection-secb0694df1a/web) says that, by default, keychain items installed by configuration profiles on iOS, iPadOS, and visionOS are available after first unlock and are nonmigratory, with listed exceptions (including a certificate that is not an identity). [Keybags for data protection](https://support.apple.com/guide/security/keybags-for-data-protection-sec6483d5760/web) says nonmigratory keychain items in an encrypted backup stay wrapped with the device's UID-derived key, so they can be restored to the original device but are inaccessible on a different device. Even when a backup contains certificate material, it may not be usable for an audit on another machine.
+
+## Audit / list approach
+
+Until trustprune has a live iOS store — and this slice does not add one — audit is a comparison you can do with published data and files you already have:
+
+1. On the device, open Settings > General > About > Certificate Trust Settings and record the Root Store version and any additional roots listed under "Enable full trust for root certificates."
+2. Open Settings > General > VPN & Device Management and note installed profiles. If you can export or already have a profile file, `trustprune list --file profile.mobileconfig` lists the root/PEM certificate payloads in it (XML profiles only).
+3. Open the Apple root-store article that matches the version from step 1, starting from the [version index](https://support.apple.com/en-us/103272). Compare SHA-256 fingerprints to a trustprune allowlist, and to the built-in denylist and embedded blocklists, the same way you would for any other list of fingerprints.
+4. Treat MDM-installed and supervised roots as visible in the management service's inventory when you have access to that service. Do not assume an unencrypted backup, or a backup of an iOS 27 enrolled device, will contain those profiles.
+
+There is no supported `trustprune list --app ios` of the live system store. USB or lockdown-based inventory is **unverified** and is not used here.
+
+## Guided or profile-generated distrust path
+
+### Additional (user or MDM) roots
+
+- **Guide, unsupervised manual install:** turn off "Enable full trust for root certificates" for that root in Certificate Trust Settings, and/or delete the profile in Settings > General > VPN & Device Management. Deleting the profile removes its associated settings and data ([iPhone User Guide](https://support.apple.com/guide/iphone/install-or-remove-configuration-profiles-iph6c493b19/ios)).
+- **Guide, MDM or supervised install:** the user cannot change trust settings for those roots. Remove or replace the profile (or certificate payload) in the device management service, or delete the profile if the service and supervision state still allow it. Put replacements in the enrollment profile when you want automatic trust ([Certificates payload settings](https://support.apple.com/guide/deployment/certificates-payload-settings-dep91d2eb26/web)).
+- **Profile-generated add (not a system-root prune):** `trustprune create --file allowlist.yaml --format mobileconfig --out roots.mobileconfig` writes an *unsigned* configuration profile whose `com.apple.security.root` payloads are the certificates that matched the allowlist. Install it using the steps in [102400](https://support.apple.com/en-us/102400) or through Configurator/MDM. After a *manual* install, enable SSL/TLS trust in Certificate Trust Settings ([102390](https://support.apple.com/en-us/102390)). This only *adds* those roots. It does not remove preinstalled roots, does not sign the profile, and does not include private keys.
+
+### Preinstalled roots
+
+There is no guided Settings path, and no generated profile, that distrusts or deletes a preinstalled Root Store entry. The realistic options are:
+
+- Use the published store list as an audit (above).
+- Rely on Apple's wireless trust-store updates for compromised preinstalled roots, and be careful with the restriction that disables those updates.
+- Use the "Users accept untrusted TLS certificates" restriction to stop prompts for certificates that do not chain to a trusted root. That is not a root allowlist.
+
+## Operations iOS cannot automate (and trustprune will not pretend to)
+
+The following are out of scope for this slice and are not documented by Apple as something a third-party tool can do silently:
+
+- Add, remove, or rewrite preinstalled Root Store certificates on the device.
+- Install a profile that means "trust only this allowlist" for Apple's built-in roots.
+- Toggle Certificate Trust Settings for the user without their action (manual installs) or override the locked toggle on supervised / MDM-installed roots.
+- Run `allowlist`, `add`, `backup`, or `restore` against a live iOS system store.
+- Read the live device Root Store over USB as a supported Apple API (methods outside Apple's documentation are **unverified**).
+- Depend on an unencrypted backup, or on a backup of iOS 27+ enrolled devices, to contain configuration profiles or management configuration.
+- Use nonmigratory keychain items from a backup on a different device.
+- Sign, encrypt, or lock a generated profile, or emit PKCS#12 identity payloads. Signing keys are not generated here.
+- Disable Stolen Device Protection, or otherwise change device security settings, on the user's behalf. Apple's install article notes that Stolen Device Protection may need to be turned off temporarily, in an unfamiliar location, before a profile can be installed ([102400](https://support.apple.com/en-us/102400)); that step stays with the user.
+
+## Commands in this slice
+
+```
+trustprune list --file roots.mobileconfig
+trustprune create --file allowlist.yaml --format mobileconfig --out roots.mobileconfig
+```
+
+`list --file` also still accepts PEM bundles. `create --format pem` is unchanged. There is no `--app ios` store.
 
 [← Platforms](../platforms.md)

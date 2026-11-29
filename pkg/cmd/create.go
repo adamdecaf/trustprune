@@ -25,19 +25,23 @@ import (
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"github.com/adamdecaf/trustprune/pkg/mobileconfig"
 	"github.com/adamdecaf/trustprune/pkg/store"
 )
 
 // CreateFormats is the create --format list, in help text and errors.
 // pem writes a certificate bundle. jks and pkcs12 write a Java truststore
 // through keytool (see create_java.go). There is no pure-Go JKS or PKCS#12
-// truststore writer in this module's dependencies.
-const CreateFormats = "pem, jks, pkcs12"
+// truststore writer in this module's dependencies. mobileconfig writes an
+// unsigned Apple configuration profile that adds roots; it does not remove
+// preinstalled iOS roots and does not include private keys.
+const CreateFormats = "pem, jks, pkcs12, mobileconfig"
 
 const (
-	createFormatPEM    = "pem"
-	createFormatJKS    = "jks"
-	createFormatPKCS12 = "pkcs12"
+	createFormatPEM          = "pem"
+	createFormatJKS          = "jks"
+	createFormatPKCS12       = "pkcs12"
+	createFormatMobileconfig = "mobileconfig"
 )
 
 // createFilePerm is the mode of a PEM bundle written by create.
@@ -63,21 +67,25 @@ type CreateOptions struct {
 	// PubKey is the minisign public key for Signature (--pubkey): a
 	// local file or the key itself, not a URL.
 	PubKey string
-	// Format is pem (the default), jks, or pkcs12. Empty means pem.
+	// Format is pem (the default), jks, pkcs12, or mobileconfig. Empty means pem.
 	// Matching is case-insensitive.
 	Format string
-	// Out is the output path (--out). Empty writes a PEM bundle to Stdout.
-	// jks and pkcs12 require Out.
+	// Out is the output path (--out). Empty writes a PEM bundle or an
+	// unsigned configuration profile to Stdout. jks and pkcs12 require Out.
 	Out string
-	// Stdout receives the PEM when Out is empty and Format is pem.
-	// Nil means os.Stdout. Binary formats never write here.
+	// Stdout receives the PEM or XML profile when Out is empty and Format
+	// is pem or mobileconfig. Nil means os.Stdout. Binary formats never write here.
 	Stdout io.Writer
+	// Stderr receives the install note for mobileconfig. Nil means os.Stderr.
+	// Other formats do not write here.
+	Stderr io.Writer
 }
 
-// NormalizeCreateFormat accepts pem (the default, including ""), jks, and
-// pkcs12. Matching is case-insensitive. Any other value is an error that
-// lists the valid formats. The returned name is lowercase. The error quotes
-// format unchanged so the caller can show what was passed.
+// NormalizeCreateFormat accepts pem (the default, including ""), jks,
+// pkcs12, and mobileconfig. Matching is case-insensitive. Any other
+// value is an error that lists the valid formats. The returned name is
+// lowercase. The error quotes format unchanged so the caller can show
+// what was passed.
 func NormalizeCreateFormat(format string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "", createFormatPEM:
@@ -86,6 +94,8 @@ func NormalizeCreateFormat(format string) (string, error) {
 		return createFormatJKS, nil
 	case createFormatPKCS12:
 		return createFormatPKCS12, nil
+	case createFormatMobileconfig:
+		return createFormatMobileconfig, nil
 	default:
 		return "", fmt.Errorf("unknown format %q (formats: %s)", format, CreateFormats)
 	}
@@ -157,8 +167,9 @@ type createSource interface {
 
 // CreateFromStore lists trusted certificates from st, keeps those
 // allowlist.Matches accepts, and writes them. pem writes a PEM bundle
-// (stdout when Out is empty). jks and pkcs12 write a Java truststore to
-// Out. The store is read-only.
+// (stdout when Out is empty). mobileconfig writes an unsigned XML
+// configuration profile (stdout when Out is empty). jks and pkcs12 write
+// a Java truststore to Out. The store is read-only.
 //
 // This calls List and, when a file output path is set, GetInfo. It does
 // not call Add, Remove, Backup, Restore, or GetLatestBackup. An output
@@ -207,6 +218,8 @@ func CreateFromStore(st createSource, opts CreateOptions) error {
 	switch format {
 	case createFormatPEM:
 		return writeCreatePEM(out, opts.Stdout, kept)
+	case createFormatMobileconfig:
+		return writeCreateMobileconfig(out, opts.Stdout, opts.Stderr, kept)
 	case createFormatJKS, createFormatPKCS12:
 		return writeJavaTruststore(out, format, kept)
 	default:
@@ -231,6 +244,35 @@ func writeCreatePEM(out string, stdout io.Writer, certs []*x509.Certificate) err
 		return err
 	}
 	return writeCreateFile(out, body)
+}
+
+const createMobileconfigNote = "NOTE: this profile adds root certificates only. It does not remove Apple's preinstalled iOS roots. After a manual install, enable SSL/TLS trust in Settings > General > About > Certificate Trust Settings.\n"
+
+func writeCreateMobileconfig(out string, stdout, stderr io.Writer, certs []*x509.Certificate) error {
+	body, err := mobileconfig.Encode(certs, mobileconfig.EncodeOptions{})
+	if err != nil {
+		return err
+	}
+	if len(body) == 0 {
+		return ErrNoMatchingCerts
+	}
+	if out == "" {
+		w := stdout
+		if w == nil {
+			w = os.Stdout
+		}
+		if _, err := w.Write(body); err != nil {
+			return err
+		}
+	} else if err := writeCreateFile(out, body); err != nil {
+		return err
+	}
+	ew := stderr
+	if ew == nil {
+		ew = os.Stderr
+	}
+	_, err = io.WriteString(ew, createMobileconfigNote)
+	return err
 }
 
 // matchingCerts returns certificates Matches accepts, in store order.
