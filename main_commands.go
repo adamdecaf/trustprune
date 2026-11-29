@@ -334,7 +334,7 @@ positional argument with --file or --url. --url implies --remote. A positional
 URL still needs --remote to dial.
 
 The default table uses trusted, in-date certificates that are not on the
-offline Chromium, Mozilla, Apple, or CCADB removed-CA blocklists. Columns match connect -v:
+offline Chromium, Mozilla, OneCRL, Apple, CCADB, or Microsoft disabled blocklists. Columns match connect -v:
 INDEX, SUBJECT, ISSUER, NOT-AFTER, SHA256, LABELS. SHA256 is a 16-character prefix.
 -v, --verbose prints the full 64-character SHA-256 in that table.
 JSON always uses the full fingerprint. SUBJECT is the display name only.
@@ -905,11 +905,12 @@ FORMATTING
   DAYS (non-verbose table): "expired" when NotAfter is past; "N!" when 0 <= N < 90 days
   remain; plain N otherwise. -v and --format json keep numeric days (json also has expired).
   LABELS is "-" when none apply. Values come from the built-in denylist and the
-  Chromium, Mozilla, Apple, and CCADB blocklists: deny, distrusted (a recorded
-  Mozilla distrust-after date that has passed), and blocklist:chromium,
-  blocklist:mozilla, blocklist:apple, blocklist:ccadb. Several labels are joined
-  with a comma and no spaces. --format json adds blocklists (an array of those
-  short names) and distrust_after (UTC RFC 3339, omitted when unset).
+  Chromium, Mozilla, OneCRL, Apple, CCADB, and Microsoft disabled blocklists:
+  deny, distrusted (a recorded Mozilla distrust-after date that has passed),
+  and blocklist:chromium, blocklist:mozilla, blocklist:onecrl, blocklist:apple,
+  blocklist:ccadb, blocklist:microsoft. Several labels are joined with a comma
+  and no spaces. --format json adds blocklists (an array of those short names)
+  and distrust_after (UTC RFC 3339, omitted when unset).
 
   Only show the count of certificates found
     trustprune list --count

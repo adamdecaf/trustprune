@@ -50,6 +50,7 @@ const (
 	androidRankOneCRL
 	androidRankApple
 	androidRankCCADB
+	androidRankMicrosoft
 	androidRankAllowlist
 )
 
@@ -169,6 +170,8 @@ func androidBlocklistRank(name string) (int, bool) {
 		return androidRankApple, true
 	case allowlist.BlocklistCCADB:
 		return androidRankCCADB, true
+	case allowlist.BlocklistMicrosoft:
+		return androidRankMicrosoft, true
 	default:
 		return 0, false
 	}

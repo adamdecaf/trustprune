@@ -107,14 +107,13 @@ func opensslDirEnv(t *testing.T) (opensslStore, string, []*x509.Certificate) {
 		t.Fatalf("load lots.crt: len=%d err=%v", len(certs), err)
 	}
 	// lots.crt leads with roots Mozilla certdata.txt distrusts for server
-	// auth. A directory allowlist has to be able to keep every file it
-	// names, so the fixture is three certificates Matches would accept.
+	// auth, and other embedded blocklists may also exclude fixture roots.
+	// A directory allowlist has to be able to keep every file it names, so
+	// the fixture is three certificates Matches would accept, minting
+	// self-signed CAs when lots.crt does not have enough.
 	keep := allowlistKeepableCerts(certs)
-	if len(keep) < 3 {
-		keep = append(keep, newTestCA(t, "openssl dir keep"))
-	}
-	if len(keep) < 3 {
-		t.Fatalf("need 3 certificates an allowlist can keep, got %d", len(keep))
+	for len(keep) < 3 {
+		keep = append(keep, newTestCA(t, fmt.Sprintf("openssl dir keep %d", len(keep))))
 	}
 	keep = keep[:3]
 	dir := t.TempDir()

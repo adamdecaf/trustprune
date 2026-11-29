@@ -1079,6 +1079,12 @@ func TestTableAndJSONLabelsFromBlocklist(t *testing.T) {
 			continue
 		}
 		if strings.HasPrefix(line, "EE Certification Centre Root CA") {
+			if !strings.Contains(line, "blocklist:microsoft") {
+				t.Errorf("EE row missing microsoft label:\n%s", line)
+			}
+			continue
+		}
+		if strings.Contains(line, "73c176434f1bc6d5") {
 			if !strings.HasSuffix(strings.TrimRight(line, " "), "-") {
 				t.Errorf("plain row should be unlabeled:\n%s", line)
 			}

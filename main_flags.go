@@ -342,7 +342,7 @@ func flagChainExpired() *cli.BoolFlag {
 func flagChainRevoked() *cli.BoolFlag {
 	return &cli.BoolFlag{
 		Name:        "revoked",
-		Usage:       "include certificates on the offline Chromium, Mozilla, Apple, and CCADB removed-CA blocklists (labeled blocklisted; no OCSP or CRL)",
+		Usage:       "include certificates on the offline Chromium, Mozilla, OneCRL, Apple, CCADB, and Microsoft disabled blocklists (labeled blocklisted; no OCSP or CRL)",
 		HideDefault: true,
 		Local:       true,
 	}

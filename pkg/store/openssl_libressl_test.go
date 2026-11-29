@@ -751,8 +751,8 @@ func TestLibreSSL_RemoveDropsAliasesAndKeepsIndependentPEMs(t *testing.T) {
 	dir := t.TempDir()
 	certs := loadLotsCerts(t, 5)
 	kept := allowlistKeepableCerts(certs)
-	if len(kept) < 2 {
-		t.Fatal("need two certificates an allowlist can keep")
+	for len(kept) < 2 {
+		kept = append(kept, newTestCA(t, fmt.Sprintf("libressl keep %d", len(kept))))
 	}
 	// drop.crt is a Mozilla-blocklisted root, so it cannot be the certificate
 	// the allowlist retains. keep.pem and drop.pem are certificates Matches accepts.

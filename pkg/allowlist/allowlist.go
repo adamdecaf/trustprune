@@ -98,32 +98,34 @@ func fingerprintBlocked(list []string, fp string) bool {
 
 // Blocklisted reports whether cert is on the embedded Chromium blocklist,
 // the embedded Mozilla certdata.txt blocklist, the embedded Mozilla OneCRL
-// list, the embedded Apple blocklist, or the embedded CCADB Mozilla
-// Removed CA Certificate Report list. The match is the certificate
-// SHA-256, the same comparison Matches uses. Chromium also matches
-// SubjectPublicKeyInfo SHA-256 hashes. OneCRL matches issuer DER plus
-// serial INTEGER content octets, and subject+pubKeyHash pairs (subject
-// DER and SubjectPublicKeyInfo SHA-256). It does not use OCSP, CRLs, or
-// the network.
+// list, the embedded Apple blocklist, the embedded CCADB Mozilla
+// Removed CA Certificate Report list, or the embedded Microsoft Disabled
+// list from the CCADB Microsoft Included CA Certificate Report. The match
+// is the certificate SHA-256, the same comparison Matches uses. Chromium
+// also matches SubjectPublicKeyInfo SHA-256 hashes. OneCRL matches issuer
+// DER plus serial INTEGER content octets, and subject+pubKeyHash pairs
+// (subject DER and SubjectPublicKeyInfo SHA-256). It does not use OCSP,
+// CRLs, or the network.
 func Blocklisted(cert *x509.Certificate) bool {
 	return len(BlocklistNames(cert)) > 0
 }
 
 // Names for BlocklistNames, in the order a hit is reported.
 const (
-	BlocklistChromium = "Chromium blocklist"
-	BlocklistMozilla  = "Mozilla blocklist"
-	BlocklistOneCRL   = "Mozilla OneCRL"
-	BlocklistApple    = "Apple blocklist"
-	BlocklistCCADB    = "CCADB removed"
+	BlocklistChromium  = "Chromium blocklist"
+	BlocklistMozilla   = "Mozilla blocklist"
+	BlocklistOneCRL    = "Mozilla OneCRL"
+	BlocklistApple     = "Apple blocklist"
+	BlocklistCCADB     = "CCADB removed"
+	BlocklistMicrosoft = "Microsoft disabled"
 )
 
 // BlocklistNames reports which embedded blocklists contain cert, in a
-// stable order: Chromium, Mozilla, Mozilla OneCRL, Apple, then CCADB
-// removed. It does not include the built-in denylist; use Denied for
-// that. The match is the certificate SHA-256, the same comparison
-// Matches uses; Chromium also matches SPKI hashes, and OneCRL matches
-// issuer+serial entries and subject+pubKeyHash pairs.
+// stable order: Chromium, Mozilla, Mozilla OneCRL, Apple, CCADB
+// removed, then Microsoft disabled. It does not include the built-in
+// denylist; use Denied for that. The match is the certificate SHA-256,
+// the same comparison Matches uses; Chromium also matches SPKI hashes,
+// and OneCRL matches issuer+serial entries and subject+pubKeyHash pairs.
 func BlocklistNames(cert *x509.Certificate) []string {
 	if cert == nil || len(cert.Raw) == 0 {
 		return nil
@@ -144,6 +146,9 @@ func BlocklistNames(cert *x509.Certificate) []string {
 	}
 	if fingerprintBlocked(ccadbRemovedBlocklistedFingerprints, fp) {
 		names = append(names, BlocklistCCADB)
+	}
+	if fingerprintBlocked(microsoftDisabledBlocklistedFingerprints, fp) {
+		names = append(names, BlocklistMicrosoft)
 	}
 	return names
 }
@@ -184,11 +189,12 @@ var listBlocklistIDs = []struct {
 	{BlocklistOneCRL, "onecrl"},
 	{BlocklistApple, "apple"},
 	{BlocklistCCADB, "ccadb"},
+	{BlocklistMicrosoft, "microsoft"},
 }
 
 // BlocklistIDs returns the short names of embedded blocklists that contain
 // cert, in the same order as BlocklistNames: chromium, mozilla, onecrl,
-// apple, then ccadb. It does not include the built-in denylist.
+// apple, ccadb, then microsoft. It does not include the built-in denylist.
 func BlocklistIDs(cert *x509.Certificate) []string {
 	names := BlocklistNames(cert)
 	if len(names) == 0 {
@@ -233,7 +239,7 @@ func ListLabels(cert *x509.Certificate, now time.Time) []string {
 
 // AddBlocklistedForTest appends fingerprint to the named embedded blocklist
 // until the returned function runs. list is "chromium", "mozilla", "apple",
-// or "ccadb". It is for tests. Do not call it from parallel tests.
+// "ccadb", or "microsoft". It is for tests. Do not call it from parallel tests.
 func AddBlocklistedForTest(list, fingerprint string) func() {
 	fp := strings.ToLower(strings.TrimSpace(fingerprint))
 	switch strings.ToLower(strings.TrimSpace(list)) {
@@ -253,6 +259,10 @@ func AddBlocklistedForTest(list, fingerprint string) func() {
 		prev := ccadbRemovedBlocklistedFingerprints
 		ccadbRemovedBlocklistedFingerprints = append(append([]string{}, prev...), fp)
 		return func() { ccadbRemovedBlocklistedFingerprints = prev }
+	case "microsoft":
+		prev := microsoftDisabledBlocklistedFingerprints
+		microsoftDisabledBlocklistedFingerprints = append(append([]string{}, prev...), fp)
+		return func() { microsoftDisabledBlocklistedFingerprints = prev }
 	default:
 		panic("allowlist.AddBlocklistedForTest: unknown blocklist " + list)
 	}

@@ -281,7 +281,7 @@ func (r Report) YAML() []byte {
 	b.WriteString(`# Regenerate: make web-allowlist
 #   or: CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list <tranco.csv> -certdata testdata/certdata.txt.gz -out docs/downloads/allowlists/web.yaml
 # Fingerprints are SHA-256 of the certificate DER.
-# Applying this allowlist still honors trustprune's built-in denylist and the Chromium, Mozilla, Apple, and CCADB blocklists.
+# Applying this allowlist still honors trustprune's built-in denylist and the Chromium, Mozilla, OneCRL, Apple, CCADB, and Microsoft disabled blocklists.
 # This file has no Jekyll front matter so the docs site can serve it unchanged.
 `)
 	if len(r.Observed) > 0 {
