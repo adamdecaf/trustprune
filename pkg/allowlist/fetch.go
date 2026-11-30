@@ -386,8 +386,9 @@ func matchSHA256(body []byte, pin string) error {
 	return nil
 }
 
-// diagnosticRef is ref for error text. Userinfo passwords are masked
-// with url.URL.Redacted. The original ref is still used to fetch.
+// diagnosticRef is ref for error text. Userinfo passwords and query
+// values are masked with httputil.RedactURL. The original ref is still
+// used to fetch.
 func diagnosticRef(ref string) string {
 	u, err := url.Parse(ref)
 	if err != nil {
@@ -403,7 +404,7 @@ func diagnosticRef(ref string) string {
 	if len(u.Scheme) == 1 && u.Scheme[0] >= 'a' && u.Scheme[0] <= 'z' {
 		return ref
 	}
-	return u.Redacted()
+	return httputil.RedactURL(ref)
 }
 
 var errBodyTooLarge = errors.New("allowlist body exceeds size limit")

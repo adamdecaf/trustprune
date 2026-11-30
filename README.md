@@ -168,6 +168,7 @@ trustprune list --app okular                           # shows the NSS DB path, 
 
 # From a file, or a downloaded PEM or DER bundle (Mozilla certdata.txt also works; not a TLS site lookup).
 # Unsigned XML Apple configuration profiles (.mobileconfig) work with list --file too.
+# list --url: a non-200 is an error that names the status; the chain hint is only for a 200 HTML body.
 trustprune list --file example.crt
 trustprune list --file roots.mobileconfig
 trustprune list --url https://raw.githubusercontent.com/mozilla-firefox/firefox/main/security/nss/lib/ckfw/builtins/certdata.txt

@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -136,7 +137,8 @@ func gunzipWithLimit(path string, body []byte, limit int64) ([]byte, error) {
 func ListCertsFromURL(where string, cfg *ui.Config) (err error) {
 	req, err := http.NewRequest("GET", where, nil)
 	if err != nil {
-		return fmt.Errorf("unable to create request for %s: %w", where, err)
+		// Do not wrap the raw parse error: it quotes the original URL.
+		return fmt.Errorf("unable to create request for %s", httputil.RedactURL(where))
 	}
 	req.Close = true
 
@@ -145,26 +147,29 @@ func ListCertsFromURL(where string, cfg *ui.Config) (err error) {
 		defer func() {
 			cerr := resp.Body.Close()
 			if err == nil {
-				err = cerr
+				err = listURLClientError(where, cerr)
 			}
 		}()
 	}
 	if err != nil {
-		return err
+		return listURLClientError(where, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: response status %s", httputil.RedactURL(where), resp.Status)
 	}
 
 	// read out certs
 	r := io.LimitReader(resp.Body, maxDownloadSize)
 	bs, err := io.ReadAll(r)
 	if err != nil {
-		return err
+		return listURLClientError(where, err)
 	}
 	certs, err := certutil.Decode(bs)
 	if err != nil {
 		return err
 	}
 	if len(certs) == 0 {
-		return listURLNoCertsError(where)
+		return listURLNoCertsError(where, bs)
 	}
 	path := listURLSource(where)
 	if cfg != nil {
@@ -178,31 +183,83 @@ func ListCertsFromURL(where string, cfg *ui.Config) (err error) {
 }
 
 // listURLSource is the URL shown as JSON path and verbose PATH.
-// Userinfo passwords are masked with url.URL.Redacted, the same way
-// allowlist fetch errors redact URLs. A value that cannot be parsed
-// is replaced so the raw string is not printed.
+// Userinfo passwords and query values are masked with httputil.RedactURL,
+// the same way allowlist fetch errors redact URLs. A value that cannot
+// be parsed is replaced so the raw string is not printed.
 func listURLSource(ref string) string {
-	u, err := url.Parse(ref)
-	if err != nil {
-		return "invalid URL"
-	}
-	if u.Scheme == "" {
-		return ref
-	}
-	return u.Redacted()
+	return httputil.RedactURL(ref)
 }
 
-// listURLNoCertsError is used when --url downloaded a body with no
-// certificates. The message names that URL and points at chain for a
-// live site lookup, using the host when the URL can be parsed.
-func listURLNoCertsError(where string) error {
+// listURLClientError returns a transport or read error that does not
+// print the request URL's userinfo password or query values. For a
+// *url.Error, the URL field is replaced with the redacted URL and the
+// original Op and Err are kept so errors.Is and errors.As still work.
+// Other errors are rewritten with the redacted URL; the underlying
+// text is included only when it does not contain those secrets.
+func listURLClientError(where string, err error) error {
+	if err == nil {
+		return nil
+	}
+	redacted := httputil.RedactURL(where)
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		out := *ue
+		out.URL = redacted
+		return &out
+	}
+	if listURLErrorTextSafe(where, err.Error()) {
+		return fmt.Errorf("%s: %s", redacted, err.Error())
+	}
+	return fmt.Errorf("%s: request failed", redacted)
+}
+
+func listURLErrorTextSafe(where, msg string) bool {
+	if where != "" && strings.Contains(msg, where) {
+		return false
+	}
+	u, err := url.Parse(where)
+	if err != nil {
+		return true
+	}
+	if u.User != nil {
+		if pass, ok := u.User.Password(); ok && pass != "" && strings.Contains(msg, pass) {
+			return false
+		}
+	}
+	if u.RawQuery != "" && strings.Contains(msg, u.RawQuery) {
+		return false
+	}
+	for _, vs := range u.Query() {
+		for _, v := range vs {
+			if v != "" && strings.Contains(msg, v) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// listURLNoCertsError is used when --url downloaded a 200 body with no
+// certificates. The message names the redacted URL. The chain hint is
+// included only when the body looks like HTML, using the host when the
+// URL can be parsed.
+func listURLNoCertsError(where string, body []byte) error {
+	src := httputil.RedactURL(where)
+	if !looksLikeHTML(body) {
+		return fmt.Errorf("no PEM/DER certificates at %s", src)
+	}
 	hint := "trustprune chain <host> --remote"
 	if u, err := url.Parse(where); err == nil {
 		if host := strings.TrimSpace(u.Hostname()); host != "" {
 			hint = "trustprune chain " + host + " --remote"
 		}
 	}
-	return fmt.Errorf("no PEM/DER certificates at %s; for a site chain use: %s", where, hint)
+	return fmt.Errorf("no PEM/DER certificates at %s; for a site chain use: %s", src, hint)
+}
+
+func looksLikeHTML(body []byte) bool {
+	s := strings.ToLower(strings.TrimSpace(string(body)))
+	return strings.HasPrefix(s, "<!doctype html") || strings.Contains(s, "<html")
 }
 
 // ListCertsForPlatform finds certs for the given platform.
