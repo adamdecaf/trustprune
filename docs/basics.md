@@ -156,7 +156,7 @@ Entrust Root Certification Authority - …  =       ECDSA-384  4369  02ed0eb28c1
 ...
 ```
 
-`-v` / `--verbose` applies to that default table. It shows the full fingerprint, serial, source or store path (the URL for `list --url`, with userinfo redacted), and the dates. DAYS stays numeric. When every row has the same path, the table omits the PATH column and prints `PATH: <path>` on the line above. When paths differ, PATH stays a column. Other verbose headers are SHA256-FINGERPRINT, SERIAL, NOT-BEFORE, NOT-AFTER, and LABELS. The same flag is accepted globally (`trustprune -v list`). `--format json` adds `blocklists` and `distrust_after` (UTC RFC 3339, omitted when unset).
+`-v` / `--verbose` applies to that default table. It shows the full fingerprint, serial, source or store path (the URL for `list --url`, with userinfo and query values redacted), and the dates. DAYS stays numeric. When every row has the same path, the table omits the PATH column and prints `PATH: <path>` on the line above. When paths differ, PATH stays a column. Other verbose headers are SHA256-FINGERPRINT, SERIAL, NOT-BEFORE, NOT-AFTER, and LABELS. The same flag is accepted globally (`trustprune -v list`). `--format json` adds `blocklists` and `distrust_after` (UTC RFC 3339, omitted when unset).
 
 ```
 $ trustprune list -v
@@ -250,7 +250,7 @@ Certificate:
 
 ### URL
 
-`trustprune list --url` downloads a PEM or DER certificate bundle from the URL and lists those certificates. It does not look up a live site. Mozilla [certdata.txt](https://wiki.mozilla.org/CA/Included_Certificates) is also accepted. Output uses the same formats as any other list (table by default). To see a site's certificate chain, run `trustprune chain <host> --remote`.
+`trustprune list --url` downloads a PEM or DER certificate bundle from the URL and lists those certificates. It does not look up a live site. Mozilla [certdata.txt](https://wiki.mozilla.org/CA/Included_Certificates) is also accepted. Output uses the same formats as any other list (table by default). A non-200 response is an error that names the status (for example `response status 404 Not Found`) and the redacted URL (userinfo and query values are masked). A 200 response with no certificates is an error; `trustprune chain <host> --remote` is suggested only when that body looks like HTML.
 
 ```
 $ trustprune list --url https://raw.githubusercontent.com/mozilla-firefox/firefox/main/security/nss/lib/ckfw/builtins/certdata.txt --format long

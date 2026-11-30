@@ -427,6 +427,71 @@ func TestListCertsFromURLReturnsError(t *testing.T) {
 	}
 }
 
+func TestListCertsFromURLNewRequestDoesNotLeakSecrets(t *testing.T) {
+	t.Parallel()
+	const password, token = "s3cret-url", "s3cret-token"
+	u := &url.URL{
+		Scheme:   "https",
+		User:     url.UserPassword("alice", password),
+		Host:     "bad host",
+		Path:     "/ca.pem",
+		RawQuery: "token=" + token,
+	}
+	err := ListCertsFromURL(u.String(), &ui.Config{Count: true})
+	if err == nil {
+		t.Fatal("expected request error")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, password) || strings.Contains(msg, token) {
+		t.Fatalf("secret leaked: %q", msg)
+	}
+	if !strings.Contains(msg, "unable to create request") {
+		t.Fatalf("error = %q", msg)
+	}
+}
+
+func TestListCertsFromURLTransportRedactsEncodedQuery(t *testing.T) {
+	t.Parallel()
+	const password, token = "s3cret-url", "secret/value"
+	u, err := url.Parse("http://127.0.0.1:1/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.UserPassword("alice", password)
+	u.RawQuery = "token=" + url.QueryEscape(token)
+	if !strings.Contains(u.RawQuery, "%2F") && !strings.Contains(u.RawQuery, "%2f") {
+		t.Fatalf("expected encoded query, got %q", u.RawQuery)
+	}
+	err = ListCertsFromURL(u.String(), &ui.Config{Count: true})
+	if err == nil {
+		t.Fatal("expected dial error")
+	}
+	msg := err.Error()
+	for _, secret := range []string{password, token, "secret%2Fvalue", "secret%2fvalue"} {
+		if strings.Contains(msg, secret) {
+			t.Fatalf("secret %q leaked: %q", secret, msg)
+		}
+	}
+	if !strings.Contains(msg, "token=xxxxx") {
+		t.Fatalf("query not redacted: %q", msg)
+	}
+}
+
+func TestListCertsFromURLTransportKeepsHostWithShortQuery(t *testing.T) {
+	t.Parallel()
+	err := ListCertsFromURL("http://127.0.0.1:1/?token=1", &ui.Config{Count: true})
+	if err == nil {
+		t.Fatal("expected dial error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "127.0.0.1:1") {
+		t.Fatalf("host was rewritten: %q", msg)
+	}
+	if strings.Contains(msg, "token=1") {
+		t.Fatalf("query not redacted: %q", msg)
+	}
+}
+
 func TestListURLNoCertsError(t *testing.T) {
 	t.Parallel()
 	html := []byte("<!DOCTYPE html><html><body>not a certificate</body></html>")

@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -136,7 +137,8 @@ func gunzipWithLimit(path string, body []byte, limit int64) ([]byte, error) {
 func ListCertsFromURL(where string, cfg *ui.Config) (err error) {
 	req, err := http.NewRequest("GET", where, nil)
 	if err != nil {
-		return fmt.Errorf("unable to create request for %s: %w", httputil.RedactURL(where), err)
+		// Do not wrap the raw parse error: it quotes the original URL.
+		return fmt.Errorf("unable to create request for %s", httputil.RedactURL(where))
 	}
 	req.Close = true
 
@@ -188,35 +190,53 @@ func listURLSource(ref string) string {
 	return httputil.RedactURL(ref)
 }
 
-// listURLClientError rewrites a transport or read error so the request
-// URL's userinfo password and query values are not printed.
+// listURLClientError returns a transport or read error that does not
+// print the request URL's userinfo password or query values. For a
+// *url.Error, the URL field is replaced with the redacted URL and the
+// original Op and Err are kept so errors.Is and errors.As still work.
+// Other errors are rewritten with the redacted URL; the underlying
+// text is included only when it does not contain those secrets.
 func listURLClientError(where string, err error) error {
 	if err == nil {
 		return nil
 	}
-	msg := err.Error()
 	redacted := httputil.RedactURL(where)
-	if where != "" && where != redacted {
-		msg = strings.ReplaceAll(msg, where, redacted)
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		out := *ue
+		out.URL = redacted
+		return &out
 	}
-	if u, perr := url.Parse(where); perr == nil {
-		if u.User != nil {
-			if pass, ok := u.User.Password(); ok && pass != "" {
-				msg = strings.ReplaceAll(msg, pass, "xxxxx")
+	if listURLErrorTextSafe(where, err.Error()) {
+		return fmt.Errorf("%s: %s", redacted, err.Error())
+	}
+	return fmt.Errorf("%s: request failed", redacted)
+}
+
+func listURLErrorTextSafe(where, msg string) bool {
+	if where != "" && strings.Contains(msg, where) {
+		return false
+	}
+	u, err := url.Parse(where)
+	if err != nil {
+		return true
+	}
+	if u.User != nil {
+		if pass, ok := u.User.Password(); ok && pass != "" && strings.Contains(msg, pass) {
+			return false
+		}
+	}
+	if u.RawQuery != "" && strings.Contains(msg, u.RawQuery) {
+		return false
+	}
+	for _, vs := range u.Query() {
+		for _, v := range vs {
+			if v != "" && strings.Contains(msg, v) {
+				return false
 			}
 		}
-		for _, vs := range u.Query() {
-			for _, v := range vs {
-				if v != "" {
-					msg = strings.ReplaceAll(msg, v, "xxxxx")
-				}
-			}
-		}
 	}
-	if msg == err.Error() {
-		return err
-	}
-	return fmt.Errorf("%s", msg)
+	return true
 }
 
 // listURLNoCertsError is used when --url downloaded a 200 body with no
