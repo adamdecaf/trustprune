@@ -136,7 +136,7 @@ func gunzipWithLimit(path string, body []byte, limit int64) ([]byte, error) {
 func ListCertsFromURL(where string, cfg *ui.Config) (err error) {
 	req, err := http.NewRequest("GET", where, nil)
 	if err != nil {
-		return fmt.Errorf("unable to create request for %s: %w", where, err)
+		return fmt.Errorf("unable to create request for %s: %w", httputil.RedactURL(where), err)
 	}
 	req.Close = true
 
@@ -145,26 +145,29 @@ func ListCertsFromURL(where string, cfg *ui.Config) (err error) {
 		defer func() {
 			cerr := resp.Body.Close()
 			if err == nil {
-				err = cerr
+				err = listURLClientError(where, cerr)
 			}
 		}()
 	}
 	if err != nil {
-		return err
+		return listURLClientError(where, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: response status %s", httputil.RedactURL(where), resp.Status)
 	}
 
 	// read out certs
 	r := io.LimitReader(resp.Body, maxDownloadSize)
 	bs, err := io.ReadAll(r)
 	if err != nil {
-		return err
+		return listURLClientError(where, err)
 	}
 	certs, err := certutil.Decode(bs)
 	if err != nil {
 		return err
 	}
 	if len(certs) == 0 {
-		return listURLNoCertsError(where)
+		return listURLNoCertsError(where, bs)
 	}
 	path := listURLSource(where)
 	if cfg != nil {
@@ -178,31 +181,65 @@ func ListCertsFromURL(where string, cfg *ui.Config) (err error) {
 }
 
 // listURLSource is the URL shown as JSON path and verbose PATH.
-// Userinfo passwords are masked with url.URL.Redacted, the same way
-// allowlist fetch errors redact URLs. A value that cannot be parsed
-// is replaced so the raw string is not printed.
+// Userinfo passwords and query values are masked with httputil.RedactURL,
+// the same way allowlist fetch errors redact URLs. A value that cannot
+// be parsed is replaced so the raw string is not printed.
 func listURLSource(ref string) string {
-	u, err := url.Parse(ref)
-	if err != nil {
-		return "invalid URL"
-	}
-	if u.Scheme == "" {
-		return ref
-	}
-	return u.Redacted()
+	return httputil.RedactURL(ref)
 }
 
-// listURLNoCertsError is used when --url downloaded a body with no
-// certificates. The message names that URL and points at chain for a
-// live site lookup, using the host when the URL can be parsed.
-func listURLNoCertsError(where string) error {
+// listURLClientError rewrites a transport or read error so the request
+// URL's userinfo password and query values are not printed.
+func listURLClientError(where string, err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	redacted := httputil.RedactURL(where)
+	if where != "" && where != redacted {
+		msg = strings.ReplaceAll(msg, where, redacted)
+	}
+	if u, perr := url.Parse(where); perr == nil {
+		if u.User != nil {
+			if pass, ok := u.User.Password(); ok && pass != "" {
+				msg = strings.ReplaceAll(msg, pass, "xxxxx")
+			}
+		}
+		for _, vs := range u.Query() {
+			for _, v := range vs {
+				if v != "" {
+					msg = strings.ReplaceAll(msg, v, "xxxxx")
+				}
+			}
+		}
+	}
+	if msg == err.Error() {
+		return err
+	}
+	return fmt.Errorf("%s", msg)
+}
+
+// listURLNoCertsError is used when --url downloaded a 200 body with no
+// certificates. The message names the redacted URL. The chain hint is
+// included only when the body looks like HTML, using the host when the
+// URL can be parsed.
+func listURLNoCertsError(where string, body []byte) error {
+	src := httputil.RedactURL(where)
+	if !looksLikeHTML(body) {
+		return fmt.Errorf("no PEM/DER certificates at %s", src)
+	}
 	hint := "trustprune chain <host> --remote"
 	if u, err := url.Parse(where); err == nil {
 		if host := strings.TrimSpace(u.Hostname()); host != "" {
 			hint = "trustprune chain " + host + " --remote"
 		}
 	}
-	return fmt.Errorf("no PEM/DER certificates at %s; for a site chain use: %s", where, hint)
+	return fmt.Errorf("no PEM/DER certificates at %s; for a site chain use: %s", src, hint)
+}
+
+func looksLikeHTML(body []byte) bool {
+	s := strings.ToLower(strings.TrimSpace(string(body)))
+	return strings.HasPrefix(s, "<!doctype html") || strings.Contains(s, "<html")
 }
 
 // ListCertsForPlatform finds certs for the given platform.

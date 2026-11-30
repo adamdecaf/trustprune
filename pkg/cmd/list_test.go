@@ -398,8 +398,12 @@ func TestListCertsFromURLNotBundle(t *testing.T) {
 					t.Fatal(perr)
 				}
 				wantHint := "trustprune chain " + u.Hostname() + " --remote"
-				if !strings.Contains(msg, wantHint) {
-					t.Fatalf("error = %q, want %q", msg, wantHint)
+				if tc.name == "html" {
+					if !strings.Contains(msg, wantHint) {
+						t.Fatalf("error = %q, want %q", msg, wantHint)
+					}
+				} else if strings.Contains(msg, "for a site chain use") {
+					t.Fatalf("chain hint on non-HTML body: %q", msg)
 				}
 				if strings.Contains(msg, "no certificates to display") {
 					t.Fatalf("fell through to empty list: %q", msg)
@@ -425,7 +429,8 @@ func TestListCertsFromURLReturnsError(t *testing.T) {
 
 func TestListURLNoCertsError(t *testing.T) {
 	t.Parallel()
-	err := listURLNoCertsError("https://example.com/bundle.pem")
+	html := []byte("<!DOCTYPE html><html><body>not a certificate</body></html>")
+	err := listURLNoCertsError("https://example.com/bundle.pem", html)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -440,16 +445,123 @@ func TestListURLNoCertsError(t *testing.T) {
 		t.Fatalf("error = %q", msg)
 	}
 
-	err = listURLNoCertsError(":")
+	err = listURLNoCertsError("https://example.com/bundle.pem", []byte("not a certificate bundle"))
 	if err == nil {
 		t.Fatal("expected error")
 	}
 	msg = err.Error()
-	if !strings.Contains(msg, "no PEM/DER certificates at :") {
+	if !strings.Contains(msg, "no PEM/DER certificates at https://example.com/bundle.pem") {
 		t.Fatalf("error = %q", msg)
+	}
+	if strings.Contains(msg, "for a site chain use") {
+		t.Fatalf("chain hint on non-HTML body: %q", msg)
+	}
+
+	err = listURLNoCertsError(":", html)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	msg = err.Error()
+	if !strings.Contains(msg, "no PEM/DER certificates at") {
+		t.Fatalf("error = %q", msg)
+	}
+	if strings.Contains(msg, "no PEM/DER certificates at :") {
+		t.Fatalf("raw unparseable URL printed: %q", msg)
 	}
 	if !strings.Contains(msg, "trustprune chain <host> --remote") {
 		t.Fatalf("unparseable URL should keep the placeholder: %q", msg)
+	}
+}
+
+func TestListCertsFromURLHTTPStatus(t *testing.T) {
+	t.Parallel()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		if _, err := io.WriteString(w, "<!DOCTYPE html><html><body>404</body></html>"); err != nil {
+			t.Errorf("write: %v", err)
+		}
+	}))
+	t.Cleanup(ts.Close)
+
+	err := ListCertsFromURL(ts.URL, &ui.Config{Count: true})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "response status 404") {
+		t.Fatalf("error = %q, want HTTP 404 status", msg)
+	}
+	if strings.Contains(msg, "no PEM/DER certificates") {
+		t.Fatalf("404 reported as missing certificates: %q", msg)
+	}
+	if strings.Contains(msg, "for a site chain use") {
+		t.Fatalf("chain hint on HTTP error: %q", msg)
+	}
+}
+
+func TestListCertsFromURLRedactsErrorSecrets(t *testing.T) {
+	t.Parallel()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		if _, err := io.WriteString(w, "missing"); err != nil {
+			t.Errorf("write: %v", err)
+		}
+	}))
+	t.Cleanup(ts.Close)
+
+	u, err := url.Parse(ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const password, token = "s3cret-url", "s3cret-token"
+	u.User = url.UserPassword("alice", password)
+	q := u.Query()
+	q.Set("token", token)
+	u.RawQuery = q.Encode()
+
+	err = ListCertsFromURL(u.String(), &ui.Config{Count: true})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, password) || strings.Contains(msg, token) {
+		t.Fatalf("secret leaked: %q", msg)
+	}
+	if !strings.Contains(msg, "alice") || !strings.Contains(msg, "xxxxx") {
+		t.Fatalf("redacted URL = %q", msg)
+	}
+	if !strings.Contains(msg, "token=xxxxx") {
+		t.Fatalf("query not redacted: %q", msg)
+	}
+	if !strings.Contains(msg, "response status 404") {
+		t.Fatalf("error = %q, want HTTP 404 status", msg)
+	}
+}
+
+func TestListCertsFromURLHTMLHint(t *testing.T) {
+	t.Parallel()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := io.WriteString(w, "<!DOCTYPE html><html><body>not a certificate</body></html>"); err != nil {
+			t.Errorf("write: %v", err)
+		}
+	}))
+	t.Cleanup(ts.Close)
+
+	err := ListCertsFromURL(ts.URL, &ui.Config{})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	msg := err.Error()
+	u, perr := url.Parse(ts.URL)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if !strings.Contains(msg, "no PEM/DER certificates at "+ts.URL) {
+		t.Fatalf("error = %q", msg)
+	}
+	if !strings.Contains(msg, "trustprune chain "+u.Hostname()+" --remote") {
+		t.Fatalf("missing chain hint: %q", msg)
 	}
 }
 
@@ -529,12 +641,15 @@ func TestListCertsForAppPlatformOSName(t *testing.T) {
 
 func TestListURLSourceRedactsUserinfo(t *testing.T) {
 	t.Parallel()
-	got := listURLSource("https://alice:s3cret-url@example.com/bundle.pem")
-	if strings.Contains(got, "s3cret-url") {
-		t.Fatalf("password leaked: %q", got)
+	got := listURLSource("https://alice:s3cret-url@example.com/bundle.pem?token=s3cret-token")
+	if strings.Contains(got, "s3cret-url") || strings.Contains(got, "s3cret-token") {
+		t.Fatalf("secret leaked: %q", got)
 	}
 	if !strings.Contains(got, "xxxxx") || !strings.Contains(got, "alice") {
 		t.Fatalf("redacted URL = %q", got)
+	}
+	if !strings.Contains(got, "token=xxxxx") {
+		t.Fatalf("query not redacted: %q", got)
 	}
 }
 
