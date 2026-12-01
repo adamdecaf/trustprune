@@ -66,8 +66,10 @@ type androidDisable struct {
 // allowlist.Matches would not keep, most important first. The default
 // output is a compact table with SUBJECT, REASON, DAYS, a SHA-256
 // preview, and LABELS, plus a footer of the form "N to disable of M".
-// REASON includes a recorded Mozilla distrust-after instant when one
-// exists. LABELS and JSON blocklists/distrust_after use the same
+// REASON is a short disable reason (for example "distrust 2024-11-30"
+// or "not allowlisted"). Blocklist sources stay in LABELS. JSON
+// distrust_after keeps the full UTC RFC 3339 instant. LABELS and JSON
+// blocklists/distrust_after use the same
 // embedded denylist and blocklist data as list. Settings and adb steps
 // print only with -v, and only on the table. --format json and --count
 // are supported; other formats are rejected. It does not write to dir
@@ -125,34 +127,38 @@ func rankAndroidDisable(f certutil.AndroidFile, now time.Time) androidDisable {
 	if denied, name := allowlist.Denied(f.Cert); denied {
 		row.rank = androidRankDenylist
 		if name != "" {
-			parts = append(parts, "built-in denylist ("+name+")")
+			parts = append(parts, "denylist ("+name+")")
 		} else {
-			parts = append(parts, "built-in denylist")
+			parts = append(parts, "denylist")
 		}
 	}
+	blocklisted := false
 	for _, name := range allowlist.BlocklistNames(f.Cert) {
-		parts = append(parts, name)
+		blocklisted = true
 		if r, ok := androidBlocklistRank(name); ok && r < row.rank {
 			row.rank = r
 		}
 	}
 	expired := androidCertExpired(f.Cert, now)
+	after := allowlist.MozillaDistrustAfter(f.Cert)
+	if !after.IsZero() {
+		parts = append(parts, "distrust "+after.UTC().Format("2006-01-02"))
+	} else if blocklisted && len(parts) == 0 {
+		parts = append(parts, "blocklisted")
+	}
 	if len(parts) == 0 {
 		switch {
 		case f.UserCA() && expired:
-			parts = append(parts, "not in the allowlist (user CA, expired)")
+			parts = append(parts, "not allowlisted (user CA, expired)")
 		case f.UserCA():
-			parts = append(parts, "not in the allowlist (user CA)")
+			parts = append(parts, "not allowlisted (user CA)")
 		case expired:
-			parts = append(parts, "not in the allowlist (expired)")
+			parts = append(parts, "not allowlisted (expired)")
 		default:
-			parts = append(parts, "not in the allowlist")
+			parts = append(parts, "not allowlisted")
 		}
 	} else if expired {
 		parts[len(parts)-1] += ", expired"
-	}
-	if after := allowlist.MozillaDistrustAfter(f.Cert); !after.IsZero() {
-		parts = append(parts, "distrust after "+after.UTC().Format(time.RFC3339))
 	}
 	row.reason = strings.Join(parts, "; ")
 	return row
@@ -251,7 +257,7 @@ func androidGuideRow(row androidDisable, now time.Time, verbose bool) []string {
 		if subject == "" {
 			subject = "(no subject)"
 		}
-		subject = ui.TruncateTableColumn(subject)
+		subject = ui.FormatTableName(subject, verbose)
 		fp = certutil.GetHexSHA256Fingerprint(*cert)
 		daysLeft := certutil.DaysUntilExpiry(cert, now)
 		if verbose {

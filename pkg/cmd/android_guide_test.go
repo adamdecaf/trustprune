@@ -117,17 +117,17 @@ func TestRankAndroidDisableOrder(t *testing.T) {
 	}
 
 	wantReasons := map[string]string{
-		"Zzz Denylist":       "built-in denylist (fixture root)",
-		"Yyy Chromium":       allowlist.BlocklistChromium,
-		"Xxx Mozilla":        allowlist.BlocklistMozilla,
-		"Www OneCRL":         allowlist.BlocklistOneCRL,
-		"Www Apple":          allowlist.BlocklistApple,
-		"Vvv CCADB":          allowlist.BlocklistCCADB,
-		"Vvw Microsoft":      allowlist.BlocklistMicrosoft,
-		"Uuu User":           "not in the allowlist (user CA)",
-		"Aaa Expired System": "not in the allowlist (expired)",
-		"Mmm Soon System":    "not in the allowlist",
-		"Bbb Later System":   "not in the allowlist",
+		"Zzz Denylist":       "denylist (fixture root)",
+		"Yyy Chromium":       "blocklisted",
+		"Xxx Mozilla":        "blocklisted",
+		"Www OneCRL":         "blocklisted",
+		"Www Apple":          "blocklisted",
+		"Vvv CCADB":          "blocklisted",
+		"Vvw Microsoft":      "blocklisted",
+		"Uuu User":           "not allowlisted (user CA)",
+		"Aaa Expired System": "not allowlisted (expired)",
+		"Mmm Soon System":    "not allowlisted",
+		"Bbb Later System":   "not allowlisted",
 	}
 	for _, row := range rows {
 		cn := row.file.Cert.Subject.CommonName
@@ -147,7 +147,7 @@ func TestRankAndroidDisableUserBeforeSystem(t *testing.T) {
 		rankAndroidDisable(certutil.AndroidFile{Cert: user, Path: "/tmp/cacerts-added/aaaaaaaa.0"}, now),
 	}
 	sortAndroidDisable(rows)
-	if rows[0].file.Cert.Subject.CommonName != "Zzz User" || rows[0].reason != "not in the allowlist (user CA)" {
+	if rows[0].file.Cert.Subject.CommonName != "Zzz User" || rows[0].reason != "not allowlisted (user CA)" {
 		t.Fatalf("got %s %q", rows[0].file.Cert.Subject.CommonName, rows[0].reason)
 	}
 }
@@ -171,7 +171,7 @@ func TestWriteAndroidGuideIncludesReasons(t *testing.T) {
 	if strings.Contains(out, fp) {
 		t.Fatalf("full fingerprint in non-verbose table:\n%s", out)
 	}
-	if !strings.Contains(out, "not in the allowlist") {
+	if !strings.Contains(out, "not allowlisted") {
 		t.Fatalf("missing reason:\n%s", out)
 	}
 	if !strings.Contains(out, "1 to disable of 1") {
@@ -230,11 +230,11 @@ func TestAndroidGuideReasonIncludesMozillaDistrustAfter(t *testing.T) {
 		t.Fatal("lots.crt missing Entrust Root CA EC1")
 	}
 	row := rankAndroidDisable(certutil.AndroidFile{Cert: entrust, Path: "/tmp/cacerts/02ed0eb2.0"}, now)
-	if !strings.Contains(row.reason, allowlist.BlocklistMozilla) {
-		t.Fatalf("reason=%q, want Mozilla blocklist", row.reason)
+	if row.reason != "distrust 2024-11-30" {
+		t.Fatalf("reason=%q, want distrust 2024-11-30", row.reason)
 	}
-	if !strings.Contains(row.reason, "distrust after 2024-11-30T23:59:59Z") {
-		t.Fatalf("reason=%q, want recorded distrust-after", row.reason)
+	if strings.Contains(row.reason, allowlist.BlocklistMozilla) || strings.Contains(row.reason, "T23:59:59Z") {
+		t.Fatalf("REASON still includes blocklist name or RFC 3339 time: %q", row.reason)
 	}
 	var buf bytes.Buffer
 	if err := writeAndroidGuide(&buf, []androidDisable{row}, 1, now, false); err != nil {
@@ -244,8 +244,11 @@ func TestAndroidGuideReasonIncludesMozillaDistrustAfter(t *testing.T) {
 	if !strings.Contains(out, "distrusted,blocklist:mozilla") {
 		t.Fatalf("missing LABELS:\n%s", out)
 	}
-	if !strings.Contains(out, "distrust after 2024-11-30T23:59:59Z") {
-		t.Fatalf("missing distrust after in REASON:\n%s", out)
+	if !strings.Contains(out, "distrust 2024-11-30") {
+		t.Fatalf("missing short distrust REASON:\n%s", out)
+	}
+	if strings.Contains(out, "Mozilla blocklist") || strings.Contains(out, "T23:59:59Z") {
+		t.Fatalf("table REASON still wide:\n%s", out)
 	}
 
 	outFile := filepath.Join(t.TempDir(), "android.json")
@@ -264,6 +267,9 @@ func TestAndroidGuideReasonIncludesMozillaDistrustAfter(t *testing.T) {
 		t.Fatalf("json counts: %+v", doc)
 	}
 	got := doc.Certificates[0]
+	if got.Reason != "distrust 2024-11-30" {
+		t.Errorf("json reason=%q", got.Reason)
+	}
 	if got.DistrustAfter != "2024-11-30T23:59:59Z" {
 		t.Errorf("distrust_after=%q", got.DistrustAfter)
 	}
