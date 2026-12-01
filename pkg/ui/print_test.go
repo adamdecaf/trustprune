@@ -415,8 +415,40 @@ func TestTruncateColumn(t *testing.T) {
 	}
 	long := strings.Repeat("a", 50)
 	got := truncateColumn(long, 40)
-	if utf8.RuneCountInString(got) != 40 || !strings.HasSuffix(got, "…") {
+	if utf8.RuneCountInString(got) != 40 || !strings.Contains(got, "…") {
 		t.Errorf("got %q", got)
+	}
+	if strings.HasPrefix(got, "aaa") && strings.HasSuffix(got, "…") && !strings.Contains(got[1:], "…") {
+		t.Errorf("end-ellipsis, want mid-cut: %q", got)
+	}
+}
+
+func TestTruncateColumnKeepsSuffix(t *testing.T) {
+	g2 := "Entrust Root Certification Authority - G2"
+	ec1 := "Entrust Root Certification Authority - EC1"
+	gotG2 := truncateColumn(g2, 40)
+	gotEC1 := truncateColumn(ec1, 40)
+	if gotG2 == g2 {
+		t.Fatalf("G2 was not truncated: %q", gotG2)
+	}
+	if utf8.RuneCountInString(gotG2) != 40 || utf8.RuneCountInString(gotEC1) != 40 {
+		t.Fatalf("widths %q %q", gotG2, gotEC1)
+	}
+	if !strings.HasSuffix(gotG2, "G2") || !strings.HasSuffix(gotEC1, "EC1") {
+		t.Fatalf("suffix lost: %q %q", gotG2, gotEC1)
+	}
+	if gotG2 == gotEC1 {
+		t.Fatalf("truncated names collide: %q", gotG2)
+	}
+}
+
+func TestFormatTableNameVerboseUntruncated(t *testing.T) {
+	name := "Entrust Root Certification Authority - G2"
+	if got := FormatTableName(name, true); got != name {
+		t.Fatalf("verbose = %q", got)
+	}
+	if got := FormatTableName(name, false); got == name || !strings.HasSuffix(got, "G2") {
+		t.Fatalf("default = %q", got)
 	}
 }
 
@@ -667,10 +699,10 @@ func expectedTableRows(certs []*x509.Certificate, now time.Time, verbose bool, p
 	rows := make([][]string, len(ordered))
 	for i, cert := range ordered {
 		fp := certutil.GetHexSHA256Fingerprint(*cert)
-		subject := truncateColumn(certutil.StringifyPKIXName(cert.Subject), tableColumnWidth)
+		subject := FormatTableName(certutil.StringifyPKIXName(cert.Subject), verbose)
 		issuer := "="
 		if !bytes.Equal(cert.RawIssuer, cert.RawSubject) {
-			issuer = truncateColumn(certutil.StringifyPKIXName(cert.Issuer), tableColumnWidth)
+			issuer = FormatTableName(certutil.StringifyPKIXName(cert.Issuer), verbose)
 		}
 		key := certutil.FormatKeyLabel(cert)
 		daysLeft := certutil.DaysUntilExpiry(cert, now)
@@ -1133,5 +1165,33 @@ func TestTableAndJSONLabelsFromBlocklist(t *testing.T) {
 	}
 	if labeled == 0 {
 		t.Fatal("lots.crt had no blocklisted certs")
+	}
+}
+
+func TestTablePrinterVerbosePrintsFullSubject(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	name := "Entrust Root Certification Authority - G2"
+	cert := mustTestCertWithExpiry(t, name, now.Add(365*24*time.Hour))
+	var buf bytes.Buffer
+	p := tablePrinter{verbose: false, now: now}
+	if err := p.write(&buf, []*x509.Certificate{cert}); err != nil {
+		t.Fatal(err)
+	}
+	def := buf.String()
+	if strings.Contains(def, name) {
+		t.Fatalf("default table should mid-truncate long SUBJECT:\n%s", def)
+	}
+	if !strings.Contains(def, "G2") || !strings.Contains(def, "…") {
+		t.Fatalf("default table lost suffix or ellipsis:\n%s", def)
+	}
+
+	buf.Reset()
+	p.verbose = true
+	if err := p.write(&buf, []*x509.Certificate{cert}); err != nil {
+		t.Fatal(err)
+	}
+	verb := buf.String()
+	if !strings.Contains(verb, name) {
+		t.Fatalf("verbose table truncated SUBJECT:\n%s", verb)
 	}
 }

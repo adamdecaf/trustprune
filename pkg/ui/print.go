@@ -91,7 +91,8 @@ func UnknownFormatError(name string) error {
 	return fmt.Errorf("unknown format %q (formats: %s)", name, strings.Join(GetFormats(), ", "))
 }
 
-// tableColumnWidth caps the SUBJECT and ISSUER columns of table output.
+// tableColumnWidth caps the SUBJECT and ISSUER columns of non-verbose
+// table output. Verbose table output prints full names.
 const tableColumnWidth = 40
 
 // tableMaxLineWidth is the widest a non-verbose table line can be: two capped
@@ -123,18 +124,45 @@ func FormatTableDays(days int) string {
 	return formatTableDays(days)
 }
 
-// truncateColumn shortens s to at most n runes, ending with an ellipsis when cut.
+// truncateColumn shortens s to at most n runes. The cut is in the middle
+// so a distinguishing suffix (for example "- G2") is kept.
 func truncateColumn(s string, n int) string {
 	r := []rune(s)
-	if len(r) <= n {
+	if n <= 0 || len(r) <= n {
 		return s
 	}
-	return string(r[:n-1]) + "…"
+	if n == 1 {
+		return "…"
+	}
+	// Keep more of the suffix than the prefix so tokens like "- EC1" survive.
+	suffix := (n - 1) * 2 / 3
+	if suffix < 1 {
+		suffix = 1
+	}
+	prefix := n - 1 - suffix
+	if prefix < 1 {
+		prefix = 1
+		suffix = n - 2
+		if suffix < 1 {
+			return "…"
+		}
+	}
+	return string(r[:prefix]) + "…" + string(r[len(r)-suffix:])
 }
 
-// TruncateTableColumn caps a table cell at the list SUBJECT/ISSUER width
-// and ends with "…" when cut.
+// TruncateTableColumn caps a non-verbose table cell at the list
+// SUBJECT/ISSUER width, with a mid-ellipsis when cut.
 func TruncateTableColumn(s string) string {
+	return truncateColumn(s, tableColumnWidth)
+}
+
+// FormatTableName is the SUBJECT/ISSUER cell for list table output.
+// Verbose output is untruncated; the default table may mid-ellipsis at
+// tableColumnWidth.
+func FormatTableName(s string, verbose bool) string {
+	if verbose {
+		return s
+	}
 	return truncateColumn(s, tableColumnWidth)
 }
 
@@ -224,10 +252,10 @@ func orderCertsAndPaths(certs []*x509.Certificate, paths []string) {
 
 func (p tablePrinter) tableCells(cert *x509.Certificate, now time.Time, i int) []string {
 	fingerprint := certutil.GetHexSHA256Fingerprint(*cert)
-	subject := truncateColumn(certutil.StringifyPKIXName(cert.Subject), tableColumnWidth)
+	subject := FormatTableName(certutil.StringifyPKIXName(cert.Subject), p.verbose)
 	issuer := "="
 	if !bytes.Equal(cert.RawIssuer, cert.RawSubject) {
-		issuer = truncateColumn(certutil.StringifyPKIXName(cert.Issuer), tableColumnWidth)
+		issuer = FormatTableName(certutil.StringifyPKIXName(cert.Issuer), p.verbose)
 	}
 	key := certutil.FormatKeyLabel(cert)
 	daysLeft := certutil.DaysUntilExpiry(cert, now)

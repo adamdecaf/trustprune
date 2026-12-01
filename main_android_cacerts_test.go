@@ -437,10 +437,10 @@ func TestListAppAndroidGuideRanking(t *testing.T) {
 	if userAt >= expiredAt || expiredAt >= laterAt {
 		t.Fatalf("order user=%d expired=%d later=%d\n%s", userAt, expiredAt, laterAt, out)
 	}
-	if !strings.Contains(out, "not in the allowlist (user CA)") {
+	if !strings.Contains(out, "not allowlisted (user CA)") {
 		t.Fatalf("missing user CA reason:\n%s", out)
 	}
-	if !strings.Contains(out, "not in the allowlist (expired)") {
+	if !strings.Contains(out, "not allowlisted (expired)") {
 		t.Fatalf("missing expired reason:\n%s", out)
 	}
 	if !strings.Contains(out, "3 to disable of 4") {

@@ -894,8 +894,9 @@ func listCommand(st *runState) *cli.Command {
   Guide-only Android report: a compact ranked table of certificates in
   that directory that the allowlist (and built-in denylist) would not
   keep (SUBJECT, REASON, DAYS, SHA-256 preview, LABELS, and a footer
-  "N to disable of M"). REASON includes a recorded Mozilla distrust-after
-  date when one exists. Settings and adb steps print only with -v.
+  "N to disable of M"). REASON is short (for example "distrust 2024-11-30"
+  or "not allowlisted"); blocklist sources stay in LABELS. JSON keeps the
+  full distrust_after timestamp. Settings and adb steps print only with -v.
   --format json and --count are supported. trustprune does not write to
   the device. --allowlist is required and does not need --ui web.
     trustprune list --app android --file <dir> --allowlist <path>
@@ -922,7 +923,9 @@ FORMATTING
     trustprune list --format openssl
     trustprune list --format json
 
-  Table output (the default) adds KEY, DAYS, and LABELS; -v / --verbose adds the full fingerprint, serial, and path
+  Table output (the default) adds KEY, DAYS, and LABELS; SUBJECT and ISSUER
+  are capped at 40 characters with a mid-ellipsis when cut. -v / --verbose
+  adds the full fingerprint, serial, and path, and prints full SUBJECT and ISSUER.
     trustprune list -v
     trustprune list --verbose
 
