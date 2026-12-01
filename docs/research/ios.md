@@ -18,7 +18,7 @@ iOS keeps two different kinds of trust, and they are not equally reachable.
 
 **Additional roots** are installed with a configuration profile (email, a website, Apple Configurator, or a device management service). A *manual* install is not trusted for SSL/TLS until the user enables it in Settings > General > About > Certificate Trust Settings, under "Enable full trust for root certificates" ([Trust manually installed certificate profiles](https://support.apple.com/en-us/102390)). Roots installed by Configurator, MDM, or an MDM enrollment profile are automatically trusted for SSL, and on supervised devices or MDM-installed roots the user cannot change those trust settings ([Intro to certificate management](https://support.apple.com/guide/deployment/intro-to-certificate-management-depb5eff8914/web); [Certificates payload settings](https://support.apple.com/guide/deployment/certificates-payload-settings-dep91d2eb26/web)).
 
-trustprune can help in two modest ways today: you can `list --file` an unsigned XML `.mobileconfig` to see which certificates it contains, and `create --format mobileconfig` can emit an unsigned profile that *adds* allowlisted roots. Neither path changes Apple's preinstalled store.
+trustprune can help in two modest ways today: you can `list --file` a `.mobileconfig` (unsigned XML or a signed CMS/PKCS#7 profile) to see which certificates it contains, and `create --format mobileconfig` can emit an unsigned profile that *adds* allowlisted roots. Neither path changes Apple's preinstalled store.
 
 ## Certificate Trust Settings (user-installed roots)
 
@@ -82,7 +82,7 @@ trustprune does not download or refresh those HTML lists in this slice. Compare 
 
 ### A configuration profile you already have
 
-An XML `.mobileconfig` / `.plist` configuration profile is a file. If it contains `com.apple.security.root`, `com.apple.security.pkcs1`, or `com.apple.security.pem` payloads, `trustprune list --file <profile.mobileconfig>` will list those certificates (DER data for root/pkcs1, PEM text in the data bytes for pem, including multiple PEM certificates in one payload). PKCS#12 identity payloads (`com.apple.security.pkcs12` / `com.apple.security.pem12`) are skipped: they can carry a private key, and this slice does not unpack them. Binary plists (`bplist`) are not parsed; convert them with Apple's `plutil -convert xml1` first. This is a file parse, not a live device read.
+A `.mobileconfig` / `.plist` configuration profile is a file. If it contains `com.apple.security.root`, `com.apple.security.pkcs1`, or `com.apple.security.pem` payloads, `trustprune list --file <profile.mobileconfig>` will list those certificates (DER data for root/pkcs1, PEM text in the data bytes for pem, including multiple PEM certificates in one payload). Signed CMS/PKCS#7 profiles (the usual form of a downloaded iOS profile) are unwrapped and the inner plist is parsed; the signature is not verified. If the wrapper cannot be unwrapped, the error includes `openssl smime -verify -noverify -inform DER -in profile.mobileconfig -out profile.plist`. PKCS#12 identity payloads (`com.apple.security.pkcs12` / `com.apple.security.pem12`) are skipped: they can carry a private key, and this slice does not unpack them. Binary plists (`bplist`) are not parsed; convert them with Apple's `plutil -convert xml1` first. This is a file parse, not a live device read.
 
 ### Encrypted versus unencrypted backups
 
@@ -104,7 +104,7 @@ Extracting those profiles from a backup file, and listing keychain trust records
 Until trustprune has a live iOS store — and this slice does not add one — audit is a comparison you can do with published data and files you already have:
 
 1. On the device, open Settings > General > About > Certificate Trust Settings and record the Root Store version and any additional roots listed under "Enable full trust for root certificates."
-2. Open Settings > General > VPN & Device Management and note installed profiles. If you can export or already have a profile file, `trustprune list --file profile.mobileconfig` lists the root/PEM certificate payloads in it (XML profiles only).
+2. Open Settings > General > VPN & Device Management and note installed profiles. If you can export or already have a profile file, `trustprune list --file profile.mobileconfig` lists the root/PEM certificate payloads in it (unsigned XML or a signed CMS/PKCS#7 profile; the signature is not verified).
 3. Open the Apple root-store article that matches the version from step 1, starting from the [version index](https://support.apple.com/en-us/103272). Compare SHA-256 fingerprints to a trustprune allowlist, and to the built-in denylist and embedded blocklists, the same way you would for any other list of fingerprints.
 4. Treat MDM-installed and supervised roots as visible in the management service's inventory when you have access to that service. Do not assume an unencrypted backup, or a backup of an iOS 27 enrolled device, will contain those profiles.
 

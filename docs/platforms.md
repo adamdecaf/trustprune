@@ -33,7 +33,7 @@ Linux picks the first `cadir` whose bundle file exists, in this order: Fedora/RH
 
 There is no `--app ios` store and no silent add or remove of Apple's preinstalled roots. trustprune does not talk to a device over USB and does not read iOS backups.
 
-`list --file profile.mobileconfig` lists certificate payloads in an unsigned XML configuration profile (binary plists need `plutil -convert xml1` first). `create --format mobileconfig` writes an unsigned profile that *adds* allowlisted roots; it does not remove preinstalled roots, does not sign the profile, and does not include private keys. After a manual install, SSL/TLS trust is enabled in Settings > General > About > Certificate Trust Settings.
+`list --file profile.mobileconfig` lists certificate payloads in an unsigned XML or signed CMS/PKCS#7 configuration profile (the signature is not verified; binary plists need `plutil -convert xml1` first). `create --format mobileconfig` writes an unsigned profile that *adds* allowlisted roots; it does not remove preinstalled roots, does not sign the profile, and does not include private keys. After a manual install, SSL/TLS trust is enabled in Settings > General > About > Certificate Trust Settings.
 
 On-device audit (Certificate Trust Settings and VPN & Device Management), a guided distrust path for *additional* roots, and the list of operations iOS cannot automate are in the [research note](research/ios.md).
 

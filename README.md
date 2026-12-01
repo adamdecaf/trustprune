@@ -85,7 +85,7 @@ Honest status as of November 2026. Levels match what the code does today.
 | **Partial** | Darwin / macOS | Keychain-backed list/add/allowlist/backup/restore; system roots are SIP-protected; restore honors `--backup` for login-keychain backups |
 | **List-only** | Windows | `list` works (PowerShell export of machine stores); add, backup, allowlist, and restore are not implemented yet |
 | **Stub (CI)** | FreeBSD | Builds and runs unit/CLI tests under an empty HOME via `vmactions/freebsd-vm`; the platform store is a stub (list empty; live add/allowlist/backup/restore return "not implemented"). App stores (java/NSS/certifi/openssl) compile; no FreeBSD system CA backend yet |
-| **Documented** | iOS | No live system store and no silent add or remove of preinstalled roots. `list --file` reads unsigned XML `.mobileconfig` certificate payloads. `create --format mobileconfig` writes an unsigned profile that adds allowlisted roots. On-device audit and guided distrust steps are in the [research note](docs/research/ios.md). |
+| **Documented** | iOS | No live system store and no silent add or remove of preinstalled roots. `list --file` reads `.mobileconfig` certificate payloads, including signed CMS/PKCS#7 profiles (the signature is not verified). `create --format mobileconfig` writes an unsigned profile that adds allowlisted roots. On-device audit and guided distrust steps are in the [research note](docs/research/ios.md). |
 
 ### Applications
 
@@ -167,7 +167,7 @@ trustprune list --app poppler --store /path/to/nssdb   # pdfsig -nssdir; list sh
 trustprune list --app okular                           # shows the NSS DB path, or that the backend is GPG
 
 # From a file, or a downloaded PEM or DER bundle (Mozilla certdata.txt also works; not a TLS site lookup).
-# Unsigned XML Apple configuration profiles (.mobileconfig) work with list --file too.
+# Apple configuration profiles (.mobileconfig), including signed CMS/PKCS#7 files, work with list --file too.
 # list --url: a non-200 is an error that names the status; the chain hint is only for a 200 HTML body.
 trustprune list --file example.crt
 trustprune list --file roots.mobileconfig

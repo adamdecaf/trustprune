@@ -280,7 +280,7 @@ func TestOutHelpText(t *testing.T) {
 	if !strings.Contains(list.stdout, "--allowlist") || !strings.Contains(list.stdout, "--ui web --allowlist") {
 		t.Fatalf("list help missing web allowlist checklist:\n%s", list.stdout)
 	}
-	if !strings.Contains(list.stdout, "unsigned XML Apple configuration") || !strings.Contains(list.stdout, "list --file roots.mobileconfig") {
+	if !strings.Contains(list.stdout, "signed CMS/PKCS#7") || !strings.Contains(list.stdout, "list --file roots.mobileconfig") {
 		t.Fatalf("list help missing mobileconfig file example:\n%s", list.stdout)
 	}
 }

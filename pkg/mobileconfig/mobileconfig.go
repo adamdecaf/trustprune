@@ -12,8 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package mobileconfig reads and writes unsigned Apple configuration
-// profiles that carry root certificate payloads.
+// Package mobileconfig reads and writes Apple configuration profiles
+// that carry root certificate payloads.
+//
+// Parse accepts unsigned XML profiles and signed CMS/PKCS#7 profiles
+// (the usual form of a downloaded iOS profile). A signed wrapper is
+// unwrapped and the inner plist is parsed; the signature is not
+// verified. Encode writes unsigned XML only.
 //
 // Profiles add certificates. They do not remove Apple's preinstalled
 // iOS Root Store. PKCS#12 identity payloads are not unpacked, and
@@ -53,11 +58,15 @@ var ErrBinaryPlist = errors.New("mobileconfig: binary plist is not supported; co
 var ErrNoCertificates = errors.New("mobileconfig: no certificate payloads")
 
 // LooksLike reports whether body looks like an Apple configuration
-// profile (XML or binary plist). PEM and DER certificates return false.
+// profile (unsigned XML, binary plist, or a signed CMS/PKCS#7 wrapper).
+// PEM and DER certificates return false.
 func LooksLike(body []byte) bool {
 	b := bytes.TrimSpace(trimBOM(body))
 	if len(b) == 0 {
 		return false
+	}
+	if looksLikeCMS(b) {
+		return true
 	}
 	if bytes.HasPrefix(b, []byte("bplist")) {
 		return true
@@ -70,10 +79,12 @@ func LooksLike(body []byte) bool {
 		strings.Contains(s, "com.apple.security.")
 }
 
-// Parse reads an unsigned XML configuration profile from r and returns
-// the certificates in com.apple.security.root, com.apple.security.pkcs1,
-// and com.apple.security.pem payloads, in profile order. PKCS#12
-// identity payloads are skipped. A binary plist is an error.
+// Parse reads a configuration profile from r and returns the
+// certificates in com.apple.security.root, com.apple.security.pkcs1,
+// and com.apple.security.pem payloads, in profile order. A signed
+// CMS/PKCS#7 wrapper is unwrapped first; the signature is not
+// verified. PKCS#12 identity payloads are skipped. A binary plist
+// is an error.
 func Parse(r io.Reader) ([]*x509.Certificate, error) {
 	body, err := io.ReadAll(io.LimitReader(r, MaxProfileBytes+1))
 	if err != nil {
@@ -93,6 +104,22 @@ func ParseBytes(body []byte) ([]*x509.Certificate, error) {
 	b := bytes.TrimSpace(trimBOM(body))
 	if len(b) == 0 {
 		return nil, fmt.Errorf("mobileconfig: empty profile")
+	}
+	for i := 0; i < 3; i++ {
+		inner, ok, err := unwrapCMS(b)
+		if !ok {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		b = bytes.TrimSpace(trimBOM(inner))
+		if len(b) == 0 {
+			return nil, signedProfileError(fmt.Errorf("empty encapsulated content"))
+		}
+	}
+	if looksLikeCMS(b) {
+		return nil, ErrSignedProfile
 	}
 	if bytes.HasPrefix(b, []byte("bplist")) {
 		return nil, ErrBinaryPlist

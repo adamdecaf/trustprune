@@ -196,7 +196,7 @@ $ trustprune list --app certifi --store /path/to/venv/.../cacert.pem
 $ trustprune list --app java --store /path/to/cacerts
 ```
 
-Without `--app`, `--file` lists certificates from a PEM, DER, unsigned XML Apple configuration profile (`.mobileconfig`), Mozilla `certdata.txt`, or gzip-compressed file (`trustprune list --file lots.crt`, `trustprune list --file roots.mobileconfig`). Binary plists are not parsed (convert with `plutil -convert xml1`). A file that cannot be parsed is an error that names the path, including with `--count`. `--file` cannot be combined with `--app`; use `--store` to override a java or certifi path. iOS has no live store: see the [iOS research note](research/ios.md) for on-device audit and guided distrust steps.
+Without `--app`, `--file` lists certificates from a PEM, DER, Apple configuration profile (`.mobileconfig`: unsigned XML or a signed CMS/PKCS#7 wrapper; the signature is not verified), Mozilla `certdata.txt`, or gzip-compressed file (`trustprune list --file lots.crt`, `trustprune list --file roots.mobileconfig`). Binary plists are not parsed (convert with `plutil -convert xml1`). If a signed wrapper cannot be unwrapped, the error includes `openssl smime -verify -noverify -inform DER -in profile.mobileconfig -out profile.plist`. A file that cannot be parsed is an error that names the path, including with `--count`. `--file` cannot be combined with `--app`; use `--store` to override a java or certifi path. iOS has no live store: see the [iOS research note](research/ios.md) for on-device audit and guided distrust steps.
 
 If openssl is installed you can output certificates in that format (via `--format openssl`).
 

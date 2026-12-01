@@ -865,8 +865,8 @@ func listCommand(st *runState) *cli.Command {
     trustprune list --app acrobat
 
   List certificates from a file (no --app). --file here is not a store path.
-  A regular file may be PEM, DER, an unsigned XML Apple configuration
-  profile (.mobileconfig), Mozilla certdata.txt, or gzip compressed
+  A regular file may be PEM, DER, an Apple configuration profile
+  (.mobileconfig: unsigned XML or a signed CMS/PKCS#7 wrapper), Mozilla certdata.txt, or gzip compressed
   (.gz suffix or gzip magic). A directory is a pulled Android cacerts folder
   of <hash>.0 PEM or DER files, or .crt/.cer/.der exports of user-installed CAs.
   A file that cannot be parsed is an error that names the path, including
@@ -949,7 +949,7 @@ APPS
 		Flags: []cli.Flag{
 			flagApp(),
 			flagStore(),
-			flagFile("PEM, DER, unsigned XML .mobileconfig, Mozilla certdata.txt, or gzip-compressed certificate file, or a pulled Android cacerts directory (also with --app android)", false),
+			flagFile("PEM, DER, .mobileconfig (unsigned XML or signed CMS/PKCS#7), Mozilla certdata.txt, or gzip-compressed certificate file, or a pulled Android cacerts directory (also with --app android)", false),
 			flagBundle(),
 			flagURL("download a PEM or DER certificate bundle from the URL and list it (not a TLS site lookup)"),
 			flagCount(),
