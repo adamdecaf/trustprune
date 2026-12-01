@@ -420,6 +420,13 @@ func errNoBackupCmd(store, name, backupCmd string) error {
 	return fmt.Errorf("no backup for %s in %s/%s; run: %s", store, parent, name, backupCmd)
 }
 
+// MissingBackupHint is implemented by stores that can explain why
+// GetLatestBackup returned an empty path, for example an openssl --bundle
+// whose backups were recorded for a different PEM.
+type MissingBackupHint interface {
+	MissingBackupError() error
+}
+
 // NoBackupError is the error the allowlist command returns, before any
 // write, when no backup exists for a store. app is the --app name, or "" for
 // the platform store. It matches the wording Restore uses.

@@ -70,14 +70,17 @@ type opensslStore struct {
 	// path, when set, is an explicit store location (file or directory).
 	// Tests inject a temp path via opensslStoreAt so real system CAs are never touched.
 	path string
+	// bundle is true when the store was created for CLI --bundle (OpenSSLBundleAt).
+	bundle bool
 }
 
 var (
-	_ Store    = opensslStore{}
-	_ Lister   = opensslStore{}
-	_ Modifier = opensslStore{}
-	_ Saver    = opensslStore{}
-	_ Informer = opensslStore{}
+	_ Store             = opensslStore{}
+	_ Lister            = opensslStore{}
+	_ Modifier          = opensslStore{}
+	_ Saver             = opensslStore{}
+	_ Informer          = opensslStore{}
+	_ MissingBackupHint = opensslStore{}
 )
 
 // OpenSSLStore returns an implementation of Store for OpenSSL / curl / git CA
@@ -110,7 +113,7 @@ func OpenSSLBundleAt(path string) (Store, error) {
 	if !st.Mode().IsRegular() {
 		return nil, fmt.Errorf("openssl --bundle %s is not a regular PEM file", path)
 	}
-	return opensslStoreAt(path), nil
+	return opensslStore{path: path, bundle: true}, nil
 }
 
 func (s opensslStore) certPath() (string, error) {
@@ -497,7 +500,7 @@ func (s opensslStore) Restore(where string) error {
 			return err
 		}
 		if src == "" {
-			return errNoBackupCmd("openssl", opensslBackupDir, "trustprune backup --app openssl")
+			return s.MissingBackupError()
 		}
 	}
 
@@ -863,6 +866,81 @@ func latestOpenSSLFileBackupFor(storePath string, allowUnknown bool) (string, er
 		}
 	}
 	return best, nil
+}
+
+// MissingBackupError is the restore/allowlist hint when no openssl backup
+// matches this store. For --bundle it names the PEM, includes --bundle in
+// the suggested backup command, and, when a latest backup was recorded for
+// a different PEM, points at --backup <dir> --force.
+func (s opensslStore) MissingBackupError() error {
+	dest := s.path
+	if p, err := s.certPath(); err == nil && p != "" {
+		dest = p
+	}
+	if s.bundle && dest != "" {
+		return opensslBundleNoBackupError(dest)
+	}
+	return errNoBackupCmd("openssl", opensslBackupDir, "trustprune backup --app openssl")
+}
+
+func opensslBundleNoBackupError(dest string) error {
+	dest = opensslCanonicalPath(dest)
+	cmd := "trustprune backup --app openssl --bundle " + dest
+	latest, recorded, err := latestOpenSSLPEMBackup()
+	if err == nil && latest != "" && recorded != "" && !sameOpenSSLPath(recorded, dest) {
+		return fmt.Errorf("no backup for %s (latest openssl backup is for %s; use --backup %s --force); run: %s", dest, recorded, latest, cmd)
+	}
+	return errNoBackupCmd(dest, opensslBackupDir, cmd)
+}
+
+// latestOpenSSLPEMBackup returns the newest PEM file backup (a directory
+// containing ca-bundle.pem) and the store path recorded in its source
+// sidecar. recorded is empty for a legacy backup with no sidecar.
+func latestOpenSSLPEMBackup() (dir, recorded string, err error) {
+	uhome := file.HomeDir()
+	if uhome == "" {
+		return "", "", fmt.Errorf("home directory is unavailable")
+	}
+	dirs := []string{filepath.Join(primaryBackupParent(uhome), opensslBackupDir)}
+	if lp := legacyBackupParent(uhome); lp != "" {
+		dirs = append(dirs, filepath.Join(lp, opensslBackupDir))
+	}
+
+	best, bestRecorded, bestTS := "", "", int64(-1)
+	for _, d := range dirs {
+		ents, err := os.ReadDir(d)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", "", err
+		}
+		for _, ent := range ents {
+			if !ent.IsDir() {
+				continue
+			}
+			ts, ok := backupBasenameUnix(ent.Name())
+			if !ok {
+				continue
+			}
+			if ts < bestTS {
+				continue
+			}
+			path := filepath.Join(d, ent.Name())
+			if !file.Exists(filepath.Join(path, opensslBackupFilename)) {
+				continue
+			}
+			src, err := readOpenSSLBackupSource(path)
+			if err != nil {
+				return "", "", err
+			}
+			if ts == bestTS && best != "" {
+				continue
+			}
+			best, bestRecorded, bestTS = path, src, ts
+		}
+	}
+	return best, bestRecorded, nil
 }
 
 func opensslBackupFile(src string) (string, error) {
