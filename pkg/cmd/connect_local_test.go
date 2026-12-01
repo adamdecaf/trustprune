@@ -31,12 +31,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 	"github.com/adamdecaf/trustprune/pkg/httputil"
+	"github.com/adamdecaf/trustprune/pkg/ui"
 )
 
 func TestConnectWithLocalTLSServer(t *testing.T) {
@@ -55,6 +57,70 @@ func TestConnectWithLocalTLSServer(t *testing.T) {
 	}
 	if err := connect(u, []*x509.Certificate{cert}, ConnectOptions{Verbose: true}, "", ""); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestConnectDoesNotMutateSharedHTTPClient(t *testing.T) {
+	shared := httputil.New()
+	beforeTransport := shared.Transport
+	var beforeCFG *tls.Config
+	var beforeRoots *x509.CertPool
+	if tr, ok := beforeTransport.(*http.Transport); ok {
+		beforeCFG = tr.TLSClientConfig
+		if beforeCFG != nil {
+			beforeRoots = beforeCFG.RootCAs
+		}
+	}
+
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer ts.Close()
+	cert, err := x509.ParseCertificate(ts.TLS.Certificates[0].Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := connect(u, []*x509.Certificate{cert}, ConnectOptions{}, "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if shared.Transport != beforeTransport {
+		t.Fatal("shared client Transport pointer changed")
+	}
+	tr, ok := shared.Transport.(*http.Transport)
+	if !ok || tr.TLSClientConfig != beforeCFG {
+		t.Fatal("shared TLSClientConfig pointer changed")
+	}
+	if tr.TLSClientConfig != nil && tr.TLSClientConfig.RootCAs != beforeRoots {
+		t.Fatal("shared RootCAs pointer changed")
+	}
+	assertSkipVerifyOff(t)
+
+	pem, err := os.ReadFile(filepath.Join("..", "..", "testdata", "example.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(pem)
+	}))
+	defer listSrv.Close()
+
+	out := filepath.Join(t.TempDir(), "count.txt")
+	errCh := make(chan error, 2)
+	go func() {
+		errCh <- connect(u, []*x509.Certificate{cert}, ConnectOptions{}, "", "")
+	}()
+	go func() {
+		errCh <- ListCertsFromURL(listSrv.URL, &ui.Config{Count: true, Outfile: out})
+	}()
+	for i := 0; i < 2; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
