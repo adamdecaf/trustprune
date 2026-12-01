@@ -110,10 +110,13 @@ func FromPathOrURL(ref string, opts FetchOptions) (Allowlist, error) {
 		return Allowlist{}, err
 	}
 	al, err := FromBytes(body)
-	if err != nil && remote {
-		return Allowlist{}, fmt.Errorf("allowlist %s: %w", diagnosticRef(ref), err)
+	if err != nil {
+		if remote {
+			return Allowlist{}, fmt.Errorf("allowlist %s: %w", diagnosticRef(ref), err)
+		}
+		return Allowlist{}, fmt.Errorf("%s: %w", ref, err)
 	}
-	return al, err
+	return al, nil
 }
 
 func validateFetchOptions(opts FetchOptions) error {

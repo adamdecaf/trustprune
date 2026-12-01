@@ -17,6 +17,7 @@ package allowlist
 import (
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -363,15 +364,24 @@ func FromFile(path string) (Allowlist, error) {
 	if err != nil {
 		return Allowlist{}, err
 	}
-	return FromBytes(b)
+	al, err := FromBytes(b)
+	if err != nil {
+		return Allowlist{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return al, nil
 }
 
 // FromBytes parses allowlist bytes with the same JSON-then-YAML rules as FromFile.
+// Each fingerprints entry must be 64 hex digits after colons, spaces, and
+// case are ignored. Other values, including 40-digit SHA-1 hex, are an error.
 func FromBytes(b []byte) (Allowlist, error) {
 	al := Allowlist{}
 
 	// try reading as json
 	if err := json.Unmarshal(b, &al); err == nil {
+		if err := validateFingerprints(al.Fingerprints); err != nil {
+			return Allowlist{}, err
+		}
 		return al, nil
 	}
 
@@ -380,7 +390,25 @@ func FromBytes(b []byte) (Allowlist, error) {
 	if err := yaml.Unmarshal(b, &al); err != nil {
 		return al, fmt.Errorf("unable to read allowlist: %w", err)
 	}
+	if err := validateFingerprints(al.Fingerprints); err != nil {
+		return Allowlist{}, err
+	}
 	return al, nil
+}
+
+func validateFingerprints(fps []string) error {
+	for i, raw := range fps {
+		compact, ok := compactHex(raw)
+		if ok && len(compact) == 64 {
+			continue
+		}
+		msg := fmt.Sprintf("fingerprints[%d] %q: want 64 hex digits (SHA-256)", i, raw)
+		if ok && len(compact) == 40 {
+			msg += "; looks like SHA-1"
+		}
+		return errors.New(msg)
+	}
+	return nil
 }
 
 // ToFile encodes an Allowlist and writes it to path. The format follows the

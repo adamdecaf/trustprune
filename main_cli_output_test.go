@@ -464,3 +464,54 @@ func TestCLIAllowlistFormatJSONAndUnknown(t *testing.T) {
 	}
 	assertSameBytes(t, bundle, before)
 }
+
+func TestCLIAllowlistRejectsMalformedFingerprints(t *testing.T) {
+	bin := cliBinary(t)
+	home := t.TempDir()
+	bundle := filepath.Join(t.TempDir(), "cacert.pem")
+	src, err := os.ReadFile(filepath.Join("testdata", "example.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundle, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	valid := "05a6db389391df92e0be93fdfa4db1e3cf53903918b8d9d85a9c396cb55df030"
+	sha1 := strings.Repeat("ab", 20)
+
+	t.Run("typo", func(t *testing.T) {
+		alPath := filepath.Join(t.TempDir(), "al.yaml")
+		body := "fingerprints:\n  - \"" + valid + "\"\n  - \"" + valid + "\"\n  - \"abc\"\n"
+		if err := os.WriteFile(alPath, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res := runCLI(t, bin, home, "allowlist", "--file", alPath, "--dry-run", "--app", "certifi", "--store", bundle)
+		if res.code != 1 {
+			t.Fatalf("code=%d stdout=%s stderr=%s", res.code, res.stdout, res.stderr)
+		}
+		want := "ERROR: " + alPath + `: fingerprints[2] "abc": want 64 hex digits (SHA-256)`
+		if !strings.Contains(res.stdout, want) && !strings.Contains(res.stderr, want) {
+			t.Fatalf("missing %q\nstdout=%s\nstderr=%s", want, res.stdout, res.stderr)
+		}
+		if strings.Contains(res.stdout+res.stderr, "unmatched") {
+			t.Fatalf("malformed entry reported as unmatched:\n%s%s", res.stdout, res.stderr)
+		}
+	})
+
+	t.Run("sha1", func(t *testing.T) {
+		alPath := filepath.Join(t.TempDir(), "al.yaml")
+		body := "fingerprints:\n  - " + sha1 + "\n"
+		if err := os.WriteFile(alPath, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res := runCLI(t, bin, home, "allowlist", "--file", alPath, "--dry-run", "--app", "certifi", "--store", bundle)
+		if res.code != 1 {
+			t.Fatalf("code=%d stdout=%s stderr=%s", res.code, res.stdout, res.stderr)
+		}
+		want := "ERROR: " + alPath + ": fingerprints[0] \"" + sha1 + "\": want 64 hex digits (SHA-256); looks like SHA-1"
+		if !strings.Contains(res.stdout, want) && !strings.Contains(res.stderr, want) {
+			t.Fatalf("missing %q\nstdout=%s\nstderr=%s", want, res.stdout, res.stderr)
+		}
+	})
+}

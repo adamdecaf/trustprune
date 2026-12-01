@@ -229,11 +229,13 @@ func assertFingerprints(t *testing.T, got allowlist.Allowlist, want []string) {
 }
 
 func TestChecklistAllowlistJSONRoundTrip(t *testing.T) {
-	one, err := checklistAllowlistJSON([]string{"abc"})
+	const fpA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const fpB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	one, err := checklistAllowlistJSON([]string{fpA})
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wantOne = "{\n  \"fingerprints\": [\n    \"abc\"\n  ]\n}\n"
+	wantOne := "{\n  \"fingerprints\": [\n    \"" + fpA + "\"\n  ]\n}\n"
 	if string(one) != wantOne {
 		t.Fatalf("one fingerprint =\n%s", one)
 	}
@@ -245,7 +247,7 @@ func TestChecklistAllowlistJSONRoundTrip(t *testing.T) {
 		t.Fatalf("empty = %q", empty)
 	}
 
-	cases := [][]string{nil, {}, {"abc"}, {"bbb", "aaa"}}
+	cases := [][]string{nil, {}, {fpA}, {fpB, fpA}}
 	for _, fps := range cases {
 		got, err := checklistAllowlistJSON(fps)
 		if err != nil {

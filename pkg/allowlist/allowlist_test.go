@@ -131,7 +131,7 @@ func TestAllowlist__jsonFile(t *testing.T) {
 		t.Errorf("Wrong number of parsed fingerprints in allowlist, found=%d", len(al.Fingerprints))
 	}
 
-	if !reflect.DeepEqual(al.Fingerprints, []string{"a"}) {
+	if !reflect.DeepEqual(al.Fingerprints, []string{"05a6db389391df92e0be93fdfa4db1e3cf53903918b8d9d85a9c396cb55df030"}) {
 		t.Errorf("got %q", al.Fingerprints)
 	}
 
@@ -162,7 +162,7 @@ func TestAllowlist__yamlFile(t *testing.T) {
 		t.Errorf("Wrong number of parsed fingerprints in allowlist, found=%d", len(al.Fingerprints))
 	}
 
-	if !reflect.DeepEqual(al.Fingerprints, []string{"a"}) {
+	if !reflect.DeepEqual(al.Fingerprints, []string{"05a6db389391df92e0be93fdfa4db1e3cf53903918b8d9d85a9c396cb55df030"}) {
 		t.Errorf("got %q", al.Fingerprints)
 	}
 
@@ -521,7 +521,7 @@ func TestAllowlist_ccadbRemovedBlocklistRejectsMatch(t *testing.T) {
 }
 
 func TestAllowlist_ToFileFormat(t *testing.T) {
-	al := Allowlist{Fingerprints: []string{"abc"}}
+	al := Allowlist{Fingerprints: []string{"05a6db389391df92e0be93fdfa4db1e3cf53903918b8d9d85a9c396cb55df030"}}
 	dir := t.TempDir()
 
 	jsonPath := filepath.Join(dir, "out.json")
@@ -539,7 +539,7 @@ func TestAllowlist_ToFileFormat(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("json decode: %v\n%s", err, raw)
 	}
-	if len(decoded.Fingerprints) != 1 || decoded.Fingerprints[0] != "abc" {
+	if len(decoded.Fingerprints) != 1 || decoded.Fingerprints[0] != "05a6db389391df92e0be93fdfa4db1e3cf53903918b8d9d85a9c396cb55df030" {
 		t.Fatalf("decoded=%+v", decoded)
 	}
 
@@ -593,12 +593,12 @@ func TestAllowlist_JSONFingerprintsKey(t *testing.T) {
 }
 
 func TestAllowlist_LegacyFingerprintsKey(t *testing.T) {
-	const old = `{"Fingerprints":["abc"],"Countries":["US"]}`
+	const old = `{"Fingerprints":["05a6db389391df92e0be93fdfa4db1e3cf53903918b8d9d85a9c396cb55df030"],"Countries":["US"]}`
 	var decoded Allowlist
 	if err := json.Unmarshal([]byte(old), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(decoded.Fingerprints, []string{"abc"}) {
+	if !reflect.DeepEqual(decoded.Fingerprints, []string{"05a6db389391df92e0be93fdfa4db1e3cf53903918b8d9d85a9c396cb55df030"}) {
 		t.Fatalf("unmarshal = %+v", decoded)
 	}
 	if !reflect.DeepEqual(decoded.Countries, []string{"US"}) {
@@ -639,5 +639,78 @@ func TestAllowlist_LegacyFingerprintsKey(t *testing.T) {
 	}
 	if !reflect.DeepEqual(onlyNew.Fingerprints, []string{"def"}) {
 		t.Fatalf("got %#v", onlyNew.Fingerprints)
+	}
+}
+
+func TestFromBytesRejectsMalformedFingerprints(t *testing.T) {
+	valid := "05a6db389391df92e0be93fdfa4db1e3cf53903918b8d9d85a9c396cb55df030"
+	colon := colonSeparatedHex(valid)
+	sha1 := strings.Repeat("ab", 20)
+	sha1Colon := colonSeparatedHex(sha1)
+
+	if _, err := FromBytes([]byte("fingerprints:\n")); err != nil {
+		t.Fatalf("empty fingerprints: %v", err)
+	}
+	if _, err := FromBytes([]byte("countries:\n  - US\n")); err != nil {
+		t.Fatalf("countries only: %v", err)
+	}
+	for _, form := range []string{valid, strings.ToUpper(valid), colon, "  " + valid + "  "} {
+		body := "fingerprints:\n  - \"" + form + "\"\n"
+		if _, err := FromBytes([]byte(body)); err != nil {
+			t.Fatalf("accepted form %q should parse: %v", form, err)
+		}
+	}
+
+	cases := []struct {
+		name, body, want string
+	}{
+		{
+			name: "typo",
+			body: "fingerprints:\n  - " + valid + "\n  - " + valid + "\n  - abc\n",
+			want: `fingerprints[2] "abc": want 64 hex digits (SHA-256)`,
+		},
+		{
+			name: "sha1",
+			body: "fingerprints:\n  - " + sha1 + "\n",
+			want: "fingerprints[0] \"" + sha1 + "\": want 64 hex digits (SHA-256); looks like SHA-1",
+		},
+		{
+			name: "sha1 colons",
+			body: "fingerprints:\n  - " + sha1Colon + "\n",
+			want: "fingerprints[0] \"" + sha1Colon + "\": want 64 hex digits (SHA-256); looks like SHA-1",
+		},
+		{
+			name: "short hex",
+			body: "fingerprints:\n  - 05a6db38939\n",
+			want: `fingerprints[0] "05a6db38939": want 64 hex digits (SHA-256)`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := FromBytes([]byte(tc.body))
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if err.Error() != tc.want {
+				t.Fatalf("err=%q want %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "looks like SHA-1") != strings.Contains(tc.want, "looks like SHA-1") {
+				t.Fatalf("SHA-1 hint mismatch: %v", err)
+			}
+		})
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "al.yaml")
+	if err := os.WriteFile(path, []byte("fingerprints:\n  - abc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := FromFile(path)
+	if err == nil {
+		t.Fatal("FromFile expected error")
+	}
+	want := path + `: fingerprints[0] "abc": want 64 hex digits (SHA-256)`
+	if err.Error() != want {
+		t.Fatalf("FromFile err=%q want %q", err, want)
 	}
 }

@@ -414,8 +414,11 @@ func TestFromPathOrURL_InvalidBodyMatchesFile(t *testing.T) {
 	if !strings.Contains(fileErr.Error(), "unable to read allowlist") {
 		t.Fatalf("err = %v", fileErr)
 	}
-	if !strings.Contains(urlErr.Error(), fileErr.Error()) {
-		t.Fatalf("file %q\nurl  %q", fileErr.Error(), urlErr.Error())
+	if !strings.Contains(fileErr.Error(), path) {
+		t.Fatalf("file error missing path %q: %v", path, fileErr)
+	}
+	if !strings.Contains(urlErr.Error(), "unable to read allowlist") {
+		t.Fatalf("url err = %v", urlErr)
 	}
 	if !strings.Contains(urlErr.Error(), src) {
 		t.Fatalf("url error missing source %q: %v", src, urlErr)

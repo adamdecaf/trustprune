@@ -425,6 +425,16 @@ func sameHex(a, b string) bool {
 }
 
 func normHex(s string) string {
+	out, ok := compactHex(s)
+	if !ok || len(out) != sha256.Size*2 {
+		return ""
+	}
+	return out
+}
+
+// compactHex lowercases s and drops colons, spaces, and tabs. ok is false
+// when any other character is present.
+func compactHex(s string) (string, bool) {
 	out := make([]byte, 0, len(s))
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -436,11 +446,8 @@ func normHex(s string) string {
 		case c >= 'A' && c <= 'F':
 			out = append(out, c-'A'+'a')
 		default:
-			return ""
+			return "", false
 		}
 	}
-	if len(out) != sha256.Size*2 {
-		return ""
-	}
-	return string(out)
+	return string(out), true
 }
