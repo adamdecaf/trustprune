@@ -94,7 +94,7 @@ The on-disk Trusted Certificates list is **unverified**. Paths, the admin policy
 
 ## list
 
-Show trusted certificates from the platform store, an app store, a local file, or a PEM or DER certificate bundle downloaded from a URL. `--url` downloads that bundle. It does not look up a live site.
+Show trusted certificates from the platform store, an app store, a local file, or a certificate bundle downloaded from a URL. `--url` downloads that bundle (PEM, DER, an Apple configuration profile, Mozilla `certdata.txt`, or a gzip-compressed form of those). It does not look up a live site.
 
 ```bash
 trustprune list
@@ -111,8 +111,9 @@ trustprune list --file testdata/certdata.txt.gz
 trustprune list --file roots.mobileconfig
 trustprune list --file /tmp/android-cacerts
 trustprune list --app android --file /tmp/android-cacerts --allowlist allowlist.yaml
-# Downloads a PEM or DER bundle (Mozilla certdata.txt also works). Not a live TLS lookup.
+# Downloads a PEM, DER, .mobileconfig, or Mozilla certdata.txt bundle, including gzip. Not a live TLS lookup.
 trustprune list --url https://raw.githubusercontent.com/mozilla-firefox/firefox/main/security/nss/lib/ckfw/builtins/certdata.txt
+trustprune list --url https://raw.githubusercontent.com/adamdecaf/trustprune/master/testdata/certdata.txt.gz
 trustprune list --ui web --allowlist allowlist.json
 trustprune list --ui web --allowlist https://trustprune.com/downloads/allowlists/mozilla-included.yaml
 ```
@@ -123,7 +124,7 @@ trustprune list --ui web --allowlist https://trustprune.com/downloads/allowlists
 | `--store <path>` | With `--app java`, `--app certifi`, or `--app poppler`: read that keystore, `cacert.pem`, or NSS directory instead of discovery. `list` output shows the chosen path |
 | `--file <path>` | Without `--app`: list certificates from a local file (PEM, DER, an Apple configuration profile (`.mobileconfig`: unsigned XML or a signed CMS/PKCS#7 wrapper; the signature is not verified), Mozilla `certdata.txt`, or a gzip-compressed `.gz` of those; a gzip magic header is also accepted), or from a pulled Android cacerts directory of `<hash>.0` PEM or DER files, including `.crt`/`.cer`/`.der` exports of user-installed CAs. Binary plists are not parsed (convert with `plutil -convert xml1`). If a signed wrapper cannot be unwrapped, the error includes `openssl smime -verify -noverify -inform DER -in profile.mobileconfig -out profile.plist`. A file that cannot be parsed is an error that names the path (exit 1), including with `--count`, and does not print `0`. Cannot be combined with `--app`, except `list --app android --file <dir> --allowlist <path>`. Use `--store` to override a java, certifi, or poppler path |
 | `--bundle <path>` | With `--app openssl`: list that PEM CA bundle instead of discovery |
-| `--url <endpoint>` | Download a PEM or DER certificate bundle and list it (not a TLS site lookup). Mozilla `certdata.txt` is also accepted. JSON sets `store` to `url` and `path` to that URL, with userinfo and query values redacted. A non-200 response is an error that names the redacted URL and the status (for example `response status 404 Not Found`). A 200 response with no certificates is an error that names the redacted URL; `trustprune chain <host> --remote` is suggested only when that body looks like HTML |
+| `--url <endpoint>` | Download a certificate bundle and list it (not a TLS site lookup). PEM, DER, an Apple configuration profile, and Mozilla `certdata.txt` are accepted, including a gzip-compressed body (gzip magic or a `.gz` URL path). Decompressed size is capped the same way as `--file`. JSON sets `store` to `url` and `path` to that URL, with userinfo and query values redacted. A non-200 response is an error that names the redacted URL and the status (for example `response status 404 Not Found`). A 200 response with no certificates is an error that names the redacted URL; `trustprune chain <host> --remote` is suggested only when that body looks like HTML |
 | `--count` | Print only the number of certificates |
 | `--format <fmt>` | Output format: `table` (default), `long`, `json`, `openssl`, `observatory`. `long` is the multi-line dump. An unknown name is a usage error (exit 2) whose message lists the valid formats |
 | `--out <path>` | Write the formatted output to `<path>` instead of stdout for every `--format` and for `--count`. Stdout stays empty |

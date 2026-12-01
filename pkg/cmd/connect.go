@@ -143,12 +143,22 @@ func connect(uri *url.URL, roots []*x509.Certificate, opts ConnectOptions, app, 
 		pool.AddCert(roots[i])
 	}
 
-	client := httputil.New()
-	tr, ok := client.Transport.(*http.Transport)
-	if ok {
+	// Clone the shared httputil client. Setting RootCAs or Transport on
+	// httputil.Client would race with list --url and other callers, and
+	// would leave those callers with this handshake's roots.
+	client := *httputil.New()
+	if tr, ok := client.Transport.(*http.Transport); ok {
+		tr = tr.Clone()
+		if tr.TLSClientConfig == nil {
+			tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		}
 		tr.TLSClientConfig.RootCAs = pool
+		client.Transport = tr
+	} else {
+		client.Transport = &http.Transport{
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool},
+		}
 	}
-	client.Transport = tr
 
 	resp, err := client.Do(req)
 	if err != nil {

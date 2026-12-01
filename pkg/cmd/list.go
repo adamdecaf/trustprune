@@ -35,9 +35,9 @@ import (
 var (
 	maxDownloadSize int64 = 10 * 1024 * 1024 // bytes
 
-	// maxGunzipSize is the decompressed-size cap for list --file gzip
-	// input. testdata/certdata.txt.gz is about 1.3 MiB uncompressed;
-	// 32 MiB leaves room for that file to grow.
+	// maxGunzipSize is the decompressed-size cap for list --file and
+	// list --url gzip input. testdata/certdata.txt.gz is about 1.3 MiB
+	// uncompressed; 32 MiB leaves room for that file to grow.
 	maxGunzipSize int64 = 32 * 1024 * 1024
 )
 
@@ -95,45 +95,83 @@ func listFileNoCertsError(where string) error {
 	return fmt.Errorf("no certificates in %s", where)
 }
 
-// gunzipIfNeeded decompresses body when path ends in .gz or the bytes
-// start with a gzip magic header. Other files are returned unchanged.
-// Decompression stops and returns an error naming path when the
-// uncompressed size would exceed maxGunzipSize.
+// gunzipIfNeeded decompresses body when the source name ends in .gz or
+// the bytes start with a gzip magic header. For a URL, the parsed path
+// (not the query or fragment) is used for the suffix check. Other
+// bodies are returned unchanged. Decompression stops and returns an
+// error naming path when the uncompressed size would exceed
+// maxGunzipSize. File paths are kept as given in errors; URL sources
+// are redacted.
 func gunzipIfNeeded(path string, body []byte) ([]byte, error) {
 	return gunzipWithLimit(path, body, maxGunzipSize)
 }
 
+// gunzipURLBody is gunzipIfNeeded for a list --url body. When
+// alreadyUncompressed is true, Go already decoded Content-Encoding:
+// gzip, so only a gzip magic header triggers a second decompress;
+// a .gz URL path is not enough.
+func gunzipURLBody(path string, body []byte, alreadyUncompressed bool) ([]byte, error) {
+	return gunzipBody(path, body, maxGunzipSize, !alreadyUncompressed)
+}
+
+func gunzipSuffixName(path string) string {
+	if strings.Contains(path, "://") {
+		if u, err := url.Parse(path); err == nil {
+			return u.Path
+		}
+	}
+	return path
+}
+
+func gunzipDisplayName(path string) string {
+	if strings.Contains(path, "://") {
+		return httputil.RedactURL(path)
+	}
+	return path
+}
+
 func gunzipWithLimit(path string, body []byte, limit int64) ([]byte, error) {
-	gzipName := strings.HasSuffix(strings.ToLower(path), ".gz")
+	return gunzipBody(path, body, limit, true)
+}
+
+func gunzipBody(path string, body []byte, limit int64, useSuffix bool) ([]byte, error) {
+	display := gunzipDisplayName(path)
+	gzipName := useSuffix && strings.HasSuffix(strings.ToLower(gunzipSuffixName(path)), ".gz")
 	gzipMagic := len(body) >= 2 && body[0] == 0x1f && body[1] == 0x8b
 	if !gzipName && !gzipMagic {
 		return body, nil
 	}
 	r, err := gzip.NewReader(bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("gzip %s: %w", path, err)
+		return nil, fmt.Errorf("gzip %s: %w", display, err)
 	}
 	out, err := io.ReadAll(io.LimitReader(r, limit+1))
 	cerr := r.Close()
 	if int64(len(out)) > limit {
-		return nil, fmt.Errorf("gzip %s: decompressed size exceeds %d byte limit", path, limit)
+		return nil, fmt.Errorf("gzip %s: decompressed size exceeds %d byte limit", display, limit)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("gzip %s: %w", path, err)
+		return nil, fmt.Errorf("gzip %s: %w", display, err)
 	}
 	if cerr != nil {
-		return nil, fmt.Errorf("gzip %s: %w", path, cerr)
+		return nil, fmt.Errorf("gzip %s: %w", display, cerr)
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("gzip %s is empty", path)
+		return nil, fmt.Errorf("gzip %s is empty", display)
 	}
 	return out, nil
 }
 
-// ListCertsFromURL downloads a PEM or DER certificate bundle and lists the
-// certificates. Mozilla certdata.txt is also accepted. This does not dial
-// the host for a TLS handshake. A response that parses to zero certificates
-// is an error, including when --count is set.
+// ListCertsFromURL downloads a certificate bundle and lists the
+// certificates. The body is decoded the same way as list --file: PEM,
+// DER, an Apple configuration profile, or Mozilla certdata.txt, and
+// gzip is decompressed when the body has a gzip magic header or the
+// URL path ends in .gz. If the transport already decoded
+// Content-Encoding: gzip, only the magic header is used. The
+// decompressed size is capped at maxGunzipSize. This does not dial
+// the host for a TLS handshake. A
+// response that parses to zero certificates is an error, including
+// when --count is set.
 func ListCertsFromURL(where string, cfg *ui.Config) (err error) {
 	req, err := http.NewRequest("GET", where, nil)
 	if err != nil {
@@ -163,6 +201,10 @@ func ListCertsFromURL(where string, cfg *ui.Config) (err error) {
 	bs, err := io.ReadAll(r)
 	if err != nil {
 		return listURLClientError(where, err)
+	}
+	bs, err = gunzipURLBody(where, bs, resp.Uncompressed)
+	if err != nil {
+		return err
 	}
 	certs, err := certutil.Decode(bs)
 	if err != nil {

@@ -917,8 +917,10 @@ func listCommand(st *runState) *cli.Command {
   List certificates in an explicit OpenSSL PEM CA bundle
     trustprune list --app openssl --bundle /path/to/ca-bundle.pem
 
-  Download a PEM or DER certificate bundle from a URL and list it (not a TLS site lookup).
-  Mozilla certdata.txt is also accepted.
+  Download a certificate bundle from a URL and list it (not a TLS site lookup).
+  PEM, DER, an Apple configuration profile, and Mozilla certdata.txt are
+  accepted, including gzip-compressed bodies (.gz URL path or gzip magic).
+  Decompressed size is capped the same way as list --file.
     trustprune list --url <endpoint>
 
 FORMATTING
@@ -976,7 +978,7 @@ APPS
 			flagStore(),
 			flagFile("PEM, DER, .mobileconfig (unsigned XML or signed CMS/PKCS#7), Mozilla certdata.txt, or gzip-compressed certificate file, or a pulled Android cacerts directory (also with --app android)", false),
 			flagBundle(),
-			flagURL("download a PEM or DER certificate bundle from the URL and list it (not a TLS site lookup)"),
+			flagURL("download a certificate bundle from the URL and list it (PEM, DER, .mobileconfig, Mozilla certdata.txt, or gzip; not a TLS site lookup)"),
 			flagCount(),
 			flagListFormat(),
 			flagOut("write formatted output to a file instead of stdout (every --format and --count)", false),

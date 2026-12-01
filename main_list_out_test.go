@@ -271,8 +271,8 @@ func TestOutHelpText(t *testing.T) {
 	if !strings.Contains(list.stdout, "--format long") {
 		t.Fatalf("list help should mention --format long:\n%s", list.stdout)
 	}
-	if !strings.Contains(list.stdout, "PEM or DER certificate bundle") {
-		t.Fatalf("list help should say --url downloads a PEM or DER certificate bundle:\n%s", list.stdout)
+	if !strings.Contains(list.stdout, "PEM") || !strings.Contains(list.stdout, "DER") || !strings.Contains(list.stdout, "gzip") {
+		t.Fatalf("list help should say --url accepts PEM, DER, and gzip:\n%s", list.stdout)
 	}
 	if !strings.Contains(list.stdout, "not a TLS site lookup") {
 		t.Fatalf("list help should say --url is not a TLS site lookup:\n%s", list.stdout)
@@ -359,6 +359,33 @@ func TestListURLBundleCLI(t *testing.T) {
 		}
 		if strings.TrimSpace(res.stdout) != "1" {
 			t.Fatalf("stdout=%q stderr=%q", res.stdout, res.stderr)
+		}
+	})
+
+	t.Run("gzip certdata", func(t *testing.T) {
+		// #nosec G304 -- testdata fixture
+		raw, err := os.ReadFile(filepath.Join("testdata", "certdata.txt.gz"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/gzip")
+			if _, err := w.Write(raw); err != nil {
+				t.Errorf("write: %v", err)
+			}
+		}))
+		defer ts.Close()
+
+		file := runCLI(t, bin, home, "list", "--file", filepath.Join("testdata", "certdata.txt.gz"), "--count")
+		if file.code != 0 {
+			t.Fatalf("file code=%d stdout=%q stderr=%q", file.code, file.stdout, file.stderr)
+		}
+		res := runCLI(t, bin, home, "list", "--url", ts.URL+"/certdata.txt.gz", "--count")
+		if res.code != 0 {
+			t.Fatalf("url code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
+		}
+		if strings.TrimSpace(res.stdout) != strings.TrimSpace(file.stdout) || strings.TrimSpace(res.stdout) == "0" {
+			t.Fatalf("url count=%q file count=%q stderr=%q", res.stdout, file.stdout, res.stderr)
 		}
 	})
 }
