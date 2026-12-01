@@ -82,7 +82,7 @@ func allowlistCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "allowlist",
 		Usage: "Remove trust from certificates which do not match the allowlist in <path>",
-		UsageText: `trustprune allowlist --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--dry-run] [--force] [--count] [-v]
+		UsageText: `trustprune allowlist --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--dry-run] [--force] [--count] [--format table|json] [-v]
 
   Remove untrusted certificates from a store for the platform
     trustprune allowlist --file allowlist.json
@@ -118,10 +118,18 @@ func allowlistCommand(st *runState) *cli.Command {
     trustprune allowlist --file allowlist.yaml --count
     trustprune allowlist --file allowlist.yaml --dry-run --count
 
-  With --dry-run, -v / --verbose adds per-certificate remove and keep details
-  and lists unmatched allowlist fingerprints. The unmatched count is in the
-  summary line even without -v.
+  With --dry-run, kept certificates are an aligned SUBJECT/SHA256 table,
+  sorted by subject then SHA-256, the same way as list. -v / --verbose adds
+  per-certificate remove and keep details and lists unmatched allowlist
+  fingerprints. The unmatched count is in the summary line even without -v.
     trustprune allowlist --file allowlist.yaml --dry-run -v
+
+  --format table (default) prints the text plan. json writes a pretty-printed
+  plan with kept, removed, unmatched, and blocked certificates. Reasons are
+  always included in JSON; -v has no effect with --format json. --count
+  --format json prints {"count": N}. An unknown format is a usage error.
+    trustprune allowlist --file allowlist.yaml --dry-run --format json
+    trustprune allowlist --file allowlist.yaml --count --format json
 
   Remove untrusted certificates in an explicit OpenSSL PEM CA bundle
     trustprune allowlist --app openssl --file allowlist.json --bundle /path/to/ca-bundle.pem
@@ -139,6 +147,7 @@ APPS
 			flagAllowlistForce(),
 			flagDryRun(),
 			flagAllowlistCount(),
+			flagAllowlistFormat(),
 		},
 		ArgValidator: rejectPositionalArgs,
 		Before:       allowlistBefore,
@@ -147,6 +156,9 @@ APPS
 }
 
 func allowlistBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
+	if _, err := cmd.NormalizeAllowlistFormat(c.String("format")); err != nil {
+		return ctx, usageExit(c, err.Error())
+	}
 	if err := checkAllowlistSource(c, "file"); err != nil {
 		return ctx, err
 	}
@@ -164,6 +176,11 @@ func allowlistAction(_ context.Context, c *cli.Command) error {
 	store.SetDryRunVerbose(isVerbose(c))
 	store.SetForceRestore(c.Bool("force"))
 	store.SetAllowlistCountOnly(c.Bool("count"))
+	format, err := cmd.NormalizeAllowlistFormat(c.String("format"))
+	if err != nil {
+		return usageExit(c, err.Error())
+	}
+	store.SetAllowlistFormat(format)
 	file := flagString(c, "file")
 	opts := allowlistFetchOpts(c)
 	app := flagString(c, "app")

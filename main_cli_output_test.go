@@ -16,6 +16,7 @@ package main
 
 import (
 	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -140,6 +141,9 @@ func TestCLIAllowlistDryRunDefaultAndVerbose(t *testing.T) {
 	if !strings.Contains(helpBody, "unmatched") {
 		t.Fatalf("allowlist help missing unmatched dry-run usage:\n%s", helpBody)
 	}
+	if !strings.Contains(helpBody, "--format") || !strings.Contains(helpBody, "json") {
+		t.Fatalf("allowlist help missing --format json:\n%s", helpBody)
+	}
 
 	bundle := filepath.Join(t.TempDir(), "cacert.pem")
 	src, err := os.ReadFile(filepath.Join("testdata", "lots.crt"))
@@ -197,8 +201,12 @@ func TestCLIAllowlistDryRunDefaultAndVerbose(t *testing.T) {
 	if !strings.HasSuffix(def.stdout, closing) {
 		t.Fatalf("default stdout does not end with %q\n%s", closing, def.stdout)
 	}
-	if !strings.Contains(def.stdout, "dry-run: would remove certificates from certifi at ") || !strings.Contains(def.stdout, "Kept:\n") || !strings.Contains(def.stdout, "  "+keptLine+"\n") {
-		t.Fatalf("default plan missing kept certificate:\n%s", def.stdout)
+	keptTable := store.FormatKeptTable([]*x509.Certificate{keptCert})
+	if !strings.Contains(def.stdout, "dry-run: would remove certificates from certifi at ") || !strings.Contains(def.stdout, "Kept:\n"+keptTable) {
+		t.Fatalf("default plan missing kept table:\n%s", def.stdout)
+	}
+	if strings.Contains(def.stdout, keptLine) {
+		t.Fatalf("default plan still used unaligned kept lines:\n%s", def.stdout)
 	}
 	if strings.Contains(def.stdout, "\n  remove ") {
 		t.Fatalf("default plan included remove details:\n%s", def.stdout)
@@ -382,4 +390,77 @@ func soleCertifiBackup(t *testing.T, home string) string {
 		t.Fatalf("certifi backups under %s: %v", root, dirs)
 	}
 	return dirs[0]
+}
+
+func TestCLIAllowlistFormatJSONAndUnknown(t *testing.T) {
+	bin := cliBinary(t)
+	home := t.TempDir()
+
+	unknown := runCLI(t, bin, home, "allowlist", "--file", "allowlist.yaml", "--format", "nope")
+	assertUsageError(t, unknown, `unknown format "nope" (formats: json, table)`)
+
+	unknown = runCLI(t, bin, home, "allowlist", "--file", "allowlist.yaml", "--format", "text")
+	assertUsageError(t, unknown, `unknown format "text" (formats: json, table)`)
+
+	bundle := filepath.Join(t.TempDir(), "cacert.pem")
+	src, err := os.ReadFile(filepath.Join("testdata", "lots.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundle, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	backup := runCLI(t, bin, home, "backup", "-app", "certifi", "-store", bundle)
+	if backup.code != 0 {
+		t.Fatalf("backup code=%d stdout=%s stderr=%s", backup.code, backup.stdout, backup.stderr)
+	}
+	certs, err := certutil.FromFile(bundle)
+	if err != nil || len(certs) < 2 {
+		t.Fatalf("bundle certs: %d %v", len(certs), err)
+	}
+	keptCert := firstAllowlistedCert(t, certs)
+	fp := certutil.GetHexSHA256Fingerprint(*keptCert)
+	alPath := filepath.Join(t.TempDir(), "allowlist.yaml")
+	if err := os.WriteFile(alPath, []byte("fingerprints:\n  - \""+fp+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dry := runCLI(t, bin, home, "allowlist", "-app", "certifi", "-store", bundle, "-file", alPath, "-dry-run", "--format", "JSON", "-v")
+	if dry.code != 0 {
+		t.Fatalf("dry-run json code=%d stdout=%s stderr=%s", dry.code, dry.stdout, dry.stderr)
+	}
+	if strings.Contains(dry.stdout, "Kept:") || strings.Contains(dry.stdout, "Allowlist completed successfully") {
+		t.Fatalf("dry-run json included text plan:\n%s", dry.stdout)
+	}
+	var plan map[string]any
+	if err := json.Unmarshal([]byte(dry.stdout), &plan); err != nil {
+		t.Fatalf("dry-run json: %v\n%s", err, dry.stdout)
+	}
+	if plan["store"] != "certifi" || plan["dry_run"] != true {
+		t.Fatalf("plan header %v", plan)
+	}
+	kept, ok := plan["kept"].([]any)
+	removed, rok := plan["removed"].([]any)
+	if !ok || !rok || len(kept) != 1 || len(removed) == 0 {
+		t.Fatalf("kept/removed %v %v", plan["kept"], plan["removed"])
+	}
+	keptRow, _ := kept[0].(map[string]any)
+	if keptRow["sha256"] != fp {
+		t.Fatalf("kept row %v", keptRow)
+	}
+	before := readTestFile(t, bundle)
+	counted := runCLI(t, bin, home, "allowlist", "-app", "certifi", "-store", bundle, "-file", alPath, "--dry-run", "--count", "--format", "json")
+	if counted.code != 0 {
+		t.Fatalf("count json code=%d stdout=%s stderr=%s", counted.code, counted.stdout, counted.stderr)
+	}
+	var count struct {
+		Count int `json:"count"`
+	}
+	if err := json.Unmarshal([]byte(counted.stdout), &count); err != nil {
+		t.Fatalf("count json: %v\n%s", err, counted.stdout)
+	}
+	if count.Count != len(removed) {
+		t.Fatalf("count=%d want %d\n%s", count.Count, len(removed), counted.stdout)
+	}
+	assertSameBytes(t, bundle, before)
 }

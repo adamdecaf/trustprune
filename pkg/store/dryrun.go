@@ -20,9 +20,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -35,7 +37,14 @@ var (
 	dryRunOut          io.Writer = os.Stdout
 	forceRestore       bool
 	allowlistCountOnly bool
+	allowlistFormat    string
 	allowlistStats     *AllowlistStats
+)
+
+// Allowlist output formats for --format.
+const (
+	AllowlistFormatTable = "table"
+	AllowlistFormatJSON  = "json"
 )
 
 // AllowlistStats is the classification recorded by the latest allowlist Remove
@@ -110,6 +119,22 @@ func SetAllowlistCountOnly(v bool) {
 }
 
 // AllowlistCountOnly reports whether allowlist output is only the removed count.
+// SetAllowlistFormat selects the allowlist dry-run and --count output
+// format. "" and "table" are the default text plan. "json" writes a
+// pretty-printed plan (or {"count": N} with --count).
+func SetAllowlistFormat(format string) {
+	dryRunMu.Lock()
+	allowlistFormat = format
+	dryRunMu.Unlock()
+}
+
+// AllowlistFormat is the format last set by SetAllowlistFormat.
+func AllowlistFormat() string {
+	dryRunMu.Lock()
+	defer dryRunMu.Unlock()
+	return allowlistFormat
+}
+
 func AllowlistCountOnly() bool {
 	dryRunMu.Lock()
 	defer dryRunMu.Unlock()
@@ -235,15 +260,24 @@ func AllowlistedButBlocked(al allowlist.Allowlist, removed []*x509.Certificate) 
 // Certificates not named in the allowlist are labeled "not in allowlist".
 // Denylist and blocklist hits use the same labels as list (deny,
 // distrusted, blocklist:<id>).
-func RemoveReasonSuffix(c *x509.Certificate, al allowlist.Allowlist) string {
+// RemoveReasons are the dry-run / verbose labels for why a certificate was
+// removed or distrusted: "not in allowlist" when it is not named, then the
+// same list labels as list (deny, distrusted, blocklist:<id>).
+func RemoveReasons(c *x509.Certificate, al allowlist.Allowlist) []string {
 	if c == nil {
-		return ""
+		return nil
 	}
 	var parts []string
 	if !al.Named(c) {
 		parts = append(parts, "not in allowlist")
 	}
 	parts = append(parts, allowlist.ListLabels(c, time.Time{})...)
+	return parts
+}
+
+// RemoveReasonSuffix is appended to a verbose remove/distrust line.
+func RemoveReasonSuffix(c *x509.Certificate, al allowlist.Allowlist) string {
+	parts := RemoveReasons(c, al)
 	if len(parts) == 0 {
 		return ""
 	}
@@ -431,6 +465,10 @@ func reportDryRunCerts(prefix string, certs []*x509.Certificate) []string {
 // to list.
 func reportAllowlistDryRun(storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras []string, details []dryRunDetail, unmatched []string, blocked int, blockedSources []string, al allowlist.Allowlist) {
 	w := dryRunWriter()
+	if AllowlistFormat() == AllowlistFormatJSON {
+		writeAllowlistDryRunJSON(w, storeName, path, kept, removed, rawKeep, extras, unmatched, blocked, blockedSources, al)
+		return
+	}
 	if path != "" {
 		fmt.Fprintf(w, "dry-run: would remove certificates from %s at %s\n", storeName, path)
 	} else {
@@ -439,23 +477,109 @@ func reportAllowlistDryRun(storeName, path string, kept, removed []*x509.Certifi
 	for _, line := range extras {
 		fmt.Fprintf(w, "  %s\n", line)
 	}
-	if len(kept) > 0 || len(rawKeep) > 0 {
-		fmt.Fprintln(w, "Kept:")
-		for i := range kept {
-			fmt.Fprintf(w, "  %s\n", formatCertLine(kept[i]))
-		}
-		for _, line := range rawKeep {
-			fmt.Fprintf(w, "  %s\n", line)
-		}
-	}
+	writeKeptBlock(w, kept, rawKeep)
 	if DryRunVerbose() {
-		for _, line := range withRemoveReasons(details, al) {
+		for _, line := range withRemoveReasons(sortDryRunDetails(details), al) {
 			fmt.Fprintf(w, "  %s\n", line)
 		}
 		WriteUnmatchedAllowlist(w, unmatched)
 	}
 	fmt.Fprintln(w, "dry-run: no changes made")
 	fmt.Fprintln(w, AllowlistDryRunSummaryLine(len(kept), len(removed), len(unmatched), blocked, blockedSources))
+}
+
+// writeKeptBlock prints the Kept section: certificates as an aligned
+// SUBJECT/SHA256 table sorted like list (case-insensitive subject, then
+// SHA-256), then unparsable PEM keep lines in the given order.
+func writeKeptBlock(w io.Writer, kept []*x509.Certificate, rawKeep []string) {
+	if len(kept) == 0 && len(rawKeep) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "Kept:")
+	if len(kept) > 0 {
+		fmt.Fprint(w, FormatKeptTable(kept))
+	}
+	for _, line := range rawKeep {
+		fmt.Fprintf(w, "  %s\n", line)
+	}
+}
+
+// FormatKeptTable is the aligned SUBJECT/SHA256 table used under Kept:
+// in an allowlist dry-run plan. Certificates are sorted with certutil.Sort.
+func FormatKeptTable(kept []*x509.Certificate) string {
+	certs := append([]*x509.Certificate(nil), kept...)
+	certutil.Sort(certs)
+	rows := make([][]string, 0, len(certs))
+	for _, c := range certs {
+		if c == nil {
+			rows = append(rows, []string{"(nil certificate)", ""})
+			continue
+		}
+		rows = append(rows, []string{
+			certutil.StringifyPKIXName(c.Subject),
+			certutil.GetHexSHA256Fingerprint(*c),
+		})
+	}
+	return alignColumns([]string{"SUBJECT", "SHA256"}, rows)
+}
+
+func sortDryRunDetails(details []dryRunDetail) []dryRunDetail {
+	if len(details) < 2 {
+		return details
+	}
+	out := append([]dryRunDetail(nil), details...)
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i].cert, out[j].cert
+		if a == nil && b == nil {
+			return false
+		}
+		if a == nil {
+			return false
+		}
+		if b == nil {
+			return true
+		}
+		return certutil.Less(a, b)
+	})
+	return out
+}
+
+func alignColumns(headers []string, rows [][]string) string {
+	widths := make([]int, len(headers))
+	for i, h := range headers {
+		widths[i] = utf8.RuneCountInString(h)
+	}
+	for _, row := range rows {
+		for i, cell := range row {
+			if i >= len(widths) {
+				break
+			}
+			if n := utf8.RuneCountInString(cell); n > widths[i] {
+				widths[i] = n
+			}
+		}
+	}
+	var b strings.Builder
+	writeRow := func(cells []string) {
+		for i, cell := range cells {
+			if i > 0 {
+				b.WriteString("  ")
+			}
+			b.WriteString(cell)
+			if i == len(cells)-1 || i >= len(widths) {
+				continue
+			}
+			if pad := widths[i] - utf8.RuneCountInString(cell); pad > 0 {
+				b.WriteString(strings.Repeat(" ", pad))
+			}
+		}
+		b.WriteByte('\n')
+	}
+	writeRow(headers)
+	for _, row := range rows {
+		writeRow(row)
+	}
+	return b.String()
 }
 
 func reportKeptRawPEM(entries []certutil.PEMEntry) []string {
