@@ -91,7 +91,9 @@ func allowlistCommand(st *runState) *cli.Command {
     trustprune allowlist --file allowlist.json --app java
 
   --file is a local YAML or JSON allowlist, or an https URL. http:// and any other
-  scheme are rejected. --sha256 is the SHA-256 of those file bytes (64 hex digits,
+  scheme are rejected. Each fingerprints entry must be 64 hex digits after colons,
+  spaces, and case are ignored. Other values are an error (40 hex digits add
+  "looks like SHA-1"). --sha256 is the SHA-256 of those file bytes (64 hex digits,
   or sha256sum output). It is checked before the allowlist is parsed. A mismatch
   is "<source>: sha256 mismatch: want <expected> got <actual>" (the allowlist path or the redacted URL). --signature is a detached minisign
   signature of those same bytes (a local path or https URL) and requires --pubkey,

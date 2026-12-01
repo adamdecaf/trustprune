@@ -402,6 +402,8 @@ countries:
   - "JP"
 ```
 
+Each fingerprint must be 64 hex digits after colons, spaces, and case are ignored. A typo or a SHA-1 value is an error (`<file>: fingerprints[N] "<value>": want 64 hex digits (SHA-256)`; 40 hex digits add `; looks like SHA-1`), not an unmatched entry.
+
 ## gen-allowlist
 
 Build an allowlist from hostnames, platform presets, browser history, and/or a URL list file. When generation runs, the default platform preset for this OS is included unless you pass `--no-presets` or an explicit `--presets` list. Target another OS with `--presets linux` (or `darwin` / `windows`). Apply the result with `trustprune allowlist --file …` (optionally `--app openssl --bundle` for a PEM bundle). To write a PEM bundle, Java truststore, or unsigned Apple configuration profile from a store and leave that store unchanged, use [`trustprune create`](#create). Generation verifies chains against the system trust store, not roots from a target PEM bundle; CAs present only in that bundle are not discovered.
