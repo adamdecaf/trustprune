@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -198,7 +199,7 @@ func TestOpenSSLBundleCmd_ListBackupRestoreAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = AllowlistForBundle("openssl", alPath, unbacked, allowlist.FetchOptions{}, nil)
-	if err == nil || !strings.Contains(err.Error(), "no backup for openssl") {
+	if err == nil || !strings.Contains(err.Error(), "no backup for ") || !strings.Contains(err.Error(), "trustprune backup --app openssl --bundle ") {
 		t.Fatalf("allowlist without backup: %v", err)
 	}
 	unbackedAfter, err := os.ReadFile(unbacked)
@@ -273,4 +274,98 @@ func TestListCertsForBundle_ReturnsError(t *testing.T) {
 	if strings.Contains(err.Error(), "exit status") {
 		t.Fatalf("library list returned a process exit: %v", err)
 	}
+}
+
+func TestOpenSSLBundleNoBackupHintNamesBundleAndCommand(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	store.SetDryRun(false)
+	store.SetForceRestore(false)
+	t.Cleanup(func() {
+		store.SetDryRun(false)
+		store.SetForceRestore(false)
+	})
+
+	certs, err := certutil.FromFile(filepath.Join("..", "..", "testdata", "lots.crt"))
+	if err != nil || len(certs) < 1 {
+		t.Fatalf("lots.crt: len=%d err=%v", len(certs), err)
+	}
+	dir := t.TempDir()
+	big := filepath.Join(dir, "big.pem")
+	other := filepath.Join(dir, "other.pem")
+	if err := certutil.ToFile(big, certs); err != nil {
+		t.Fatal(err)
+	}
+	if err := certutil.ToFile(other, certs); err != nil {
+		t.Fatal(err)
+	}
+
+	// No openssl backups at all: hint names the bundle and includes --bundle.
+	err = RestoreForBundle("openssl", "", other)
+	if err == nil {
+		t.Fatal("expected restore error with no backup")
+	}
+	otherPath := opensslBundlePath(t, other)
+	parent := "~/.trustprune/openssl"
+	if runtime.GOOS == "darwin" {
+		parent = "~/Library/trustprune/openssl"
+	}
+	wantEmpty := "no backup for " + otherPath + " in " + parent + "; run: trustprune backup --app openssl --bundle " + otherPath
+	if err.Error() != wantEmpty {
+		t.Fatalf("restore, no backups:\n got %q\nwant %q", err.Error(), wantEmpty)
+	}
+
+	if err := BackupForBundle(big); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.OpenSSLBundleAt(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err := st.GetLatestBackup()
+	if err != nil || latest == "" {
+		t.Fatalf("latest backup: %q err=%v", latest, err)
+	}
+	bigPath := opensslBundlePath(t, big)
+	wantMismatch := "no backup for " + otherPath + " (latest openssl backup is for " + bigPath + "; use --backup " + latest + " --force); run: trustprune backup --app openssl --bundle " + otherPath
+
+	err = RestoreForBundle("openssl", "", other)
+	if err == nil || err.Error() != wantMismatch {
+		t.Fatalf("restore, other-bundle backup:\n got %v\nwant %s", err, wantMismatch)
+	}
+	otherBefore, err := os.ReadFile(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fp := certutil.GetHexSHA256Fingerprint(*firstAllowlistedCert(t, certs))
+	alPath := filepath.Join(dir, "allowlist.json")
+	if err := os.WriteFile(alPath, []byte(fmt.Sprintf("{\"Fingerprints\":[%q]}\n", fp)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = AllowlistForBundle("openssl", alPath, other, allowlist.FetchOptions{}, nil)
+	if err == nil || err.Error() != wantMismatch {
+		t.Fatalf("allowlist, other-bundle backup:\n got %v\nwant %s", err, wantMismatch)
+	}
+	otherAfter, err := os.ReadFile(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(otherBefore, otherAfter) {
+		t.Fatal("refused allowlist mutated the unbacked PEM")
+	}
+}
+
+func opensslBundlePath(t *testing.T, bundle string) string {
+	t.Helper()
+	st, err := store.OpenSSLBundleAt(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := st.GetInfo()
+	if info == nil || strings.TrimSpace(info.Path) == "" {
+		t.Fatalf("no path for %s", bundle)
+	}
+	return info.Path
 }

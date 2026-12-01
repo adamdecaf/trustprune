@@ -82,6 +82,11 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 		return fmt.Errorf("can't check for a %s backup: %w", label, err)
 	}
 	if latest == "" {
+		if hint, ok := s.(store.MissingBackupHint); ok {
+			if err := hint.MissingBackupError(); err != nil {
+				return err
+			}
+		}
 		return store.NoBackupError(app)
 	}
 	// An NSS backup recorded for a different directory does not authorize
