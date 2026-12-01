@@ -48,6 +48,7 @@ func TestMozillaIncludedAllowlistMatchesFixture(t *testing.T) {
 		"SHA-256 of the certificate DER",
 		"built-in denylist",
 		"Chromium and Mozilla blocklists",
+		"Roots on a built-in denylist or blocklist are omitted.",
 		"MPL-2.0",
 		"NOTICE",
 	} {
@@ -97,6 +98,9 @@ func TestMozillaIncludedAllowlistMatchesFixture(t *testing.T) {
 		c := certs[i].Cert
 		if c == nil || len(c.Raw) == 0 {
 			t.Fatalf("cert %d has empty DER", i)
+		}
+		if OmitFromShippedAllowlist(c) {
+			continue
 		}
 		want = append(want, certutil.GetHexSHA256Fingerprint(*c))
 	}

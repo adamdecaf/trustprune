@@ -48,6 +48,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 )
 
@@ -95,6 +96,9 @@ func main() {
 			}
 			log.Fatalf("certificate %d has empty DER (%s)", i, subj)
 		}
+		if allowlist.OmitFromShippedAllowlist(c) {
+			continue
+		}
 		if !certs[i].ServerDistrustAfter.IsZero() {
 			dated++
 		}
@@ -115,6 +119,7 @@ func main() {
 #   or: CGO_ENABLED=0 go run pkg/allowlist/mozilla_allowlist_gen.go -file testdata/certdata.txt.gz
 # Fingerprints are SHA-256 of the certificate DER.
 # Applying this allowlist still honors trustprune's built-in denylist and the Chromium and Mozilla blocklists.
+# Roots on a built-in denylist or blocklist are omitted.
 # certdata.txt is MPL-2.0. NOTICE already credits it.
 # This file has no Jekyll front matter so the docs site can serve it unchanged.
 fingerprints:
