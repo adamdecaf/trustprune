@@ -434,8 +434,11 @@ func TestCreateFromStore_Mobileconfig(t *testing.T) {
 	if len(got) != 1 || certutil.GetHexSHA256Fingerprint(*got[0]) != certutil.GetHexSHA256Fingerprint(*keep) {
 		t.Fatalf("profile certs=%s", fingerprints(got))
 	}
-	if !strings.Contains(stderr.String(), "NOTE:") || !strings.Contains(stderr.String(), "Certificate Trust Settings") {
-		t.Fatalf("stderr=%q", stderr.String())
+	if stderr.String() != createMobileconfigNote {
+		t.Fatalf("stderr=%q want %q", stderr.String(), createMobileconfigNote)
+	}
+	if strings.Contains(stderr.String(), "Certificate Trust Settings") || strings.Contains(stderr.String(), "preinstalled") {
+		t.Fatalf("stderr still has the long install note: %q", stderr.String())
 	}
 
 	var stdout, stderr2 bytes.Buffer
@@ -455,8 +458,8 @@ func TestCreateFromStore_Mobileconfig(t *testing.T) {
 	if len(got) != 1 || certutil.GetHexSHA256Fingerprint(*got[0]) != certutil.GetHexSHA256Fingerprint(*keep) {
 		t.Fatalf("stdout certs=%s", fingerprints(got))
 	}
-	if !strings.Contains(stderr2.String(), "NOTE:") {
-		t.Fatalf("stdout path stderr=%q", stderr2.String())
+	if stderr2.String() != createMobileconfigNote {
+		t.Fatalf("stdout path stderr=%q want %q", stderr2.String(), createMobileconfigNote)
 	}
 }
 

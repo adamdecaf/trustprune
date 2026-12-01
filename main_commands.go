@@ -562,8 +562,11 @@ func createCommand(st *runState) *cli.Command {
   pem (the default) is a PEM bundle. jks and pkcs12 are Java truststores.
   mobileconfig is an unsigned Apple configuration profile that adds those
   roots. It does not remove Apple's preinstalled iOS roots and does not
-  include private keys. The store is only read. Nothing is removed, added,
-  or backed up.
+  include private keys. A successful write prints a one-line note on
+  stderr: "NOTE: adds roots only; enable full trust after install." After
+  a manual install, enable SSL/TLS trust in Settings > General > About >
+  Certificate Trust Settings. The store is only read. Nothing is removed,
+  added, or backed up.
 
   Platform store, PEM on stdout. --file is a local YAML or JSON allowlist, or an
   https URL. --sha256 is the SHA-256 of those file bytes (64 hex digits, or
