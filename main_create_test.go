@@ -186,8 +186,11 @@ func TestCreateCLI(t *testing.T) {
 		if res.stdout != "" {
 			t.Fatalf("stdout=%q", res.stdout)
 		}
-		if !strings.Contains(res.stderr, "NOTE:") || !strings.Contains(res.stderr, "Certificate Trust Settings") {
+		if !strings.Contains(res.stderr, "NOTE: adds roots only; enable full trust after install.") {
 			t.Fatalf("stderr=%q", res.stderr)
+		}
+		if strings.Contains(res.stderr, "Certificate Trust Settings") || strings.Contains(res.stderr, "preinstalled") {
+			t.Fatalf("stderr still has the long install note: %q", res.stderr)
 		}
 		assertSameBytes(t, bundle, before)
 		assertNoBackupRoot(t, home)
@@ -210,7 +213,7 @@ func TestCreateCLI(t *testing.T) {
 		if len(parsed) != 1 || certutil.GetHexSHA256Fingerprint(*parsed[0]) != keepFP {
 			t.Fatalf("stdout kept %d certs", len(parsed))
 		}
-		if !strings.Contains(stdoutRes.stderr, "NOTE:") {
+		if !strings.Contains(stdoutRes.stderr, "NOTE: adds roots only; enable full trust after install.") {
 			t.Fatalf("stdout stderr=%q", stdoutRes.stderr)
 		}
 		assertSameBytes(t, bundle, before)

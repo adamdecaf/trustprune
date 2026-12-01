@@ -246,7 +246,7 @@ func writeCreatePEM(out string, stdout io.Writer, certs []*x509.Certificate) err
 	return writeCreateFile(out, body)
 }
 
-const createMobileconfigNote = "NOTE: this profile adds root certificates only. It does not remove Apple's preinstalled iOS roots. After a manual install, enable SSL/TLS trust in Settings > General > About > Certificate Trust Settings.\n"
+const createMobileconfigNote = "NOTE: adds roots only; enable full trust after install.\n"
 
 func writeCreateMobileconfig(out string, stdout, stderr io.Writer, certs []*x509.Certificate) error {
 	body, err := mobileconfig.Encode(certs, mobileconfig.EncodeOptions{})
