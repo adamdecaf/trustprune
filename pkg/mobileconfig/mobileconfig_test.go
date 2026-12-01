@@ -21,6 +21,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
@@ -329,4 +330,106 @@ func wrapPayloads(payloads []payload) []byte {
 	b.WriteString("<key>PayloadVersion</key><integer>1</integer>\n")
 	b.WriteString("</dict></plist>\n")
 	return []byte(b.String())
+}
+
+func TestParseSignedCMSProfile(t *testing.T) {
+	t.Parallel()
+	cert := mintTestCA(t, "Signed Root", 20)
+	plist, err := Encode([]*x509.Certificate{cert}, EncodeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	der := wrapTestCMS(t, plist)
+	if !LooksLike(der) {
+		t.Fatal("signed DER profile should look like a mobileconfig")
+	}
+	// The wrapper still contains the inner <plist, which used to be
+	// misread as XML and fail with invalid UTF-8.
+	if !bytes.Contains(der, []byte("<plist")) {
+		t.Fatal("fixture must embed the inner plist, like a real signed profile")
+	}
+	got, err := ParseBytes(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !bytes.Equal(got[0].Raw, cert.Raw) {
+		t.Fatalf("signed parse got %d certs, err=%v", len(got), err)
+	}
+
+	pemBody := pem.EncodeToMemory(&pem.Block{Type: "PKCS7", Bytes: der})
+	if !LooksLike(pemBody) {
+		t.Fatal("PEM PKCS7 profile should look like a mobileconfig")
+	}
+	got, err = ParseBytes(pemBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !bytes.Equal(got[0].Raw, cert.Raw) {
+		t.Fatalf("PEM PKCS7 parse got %d certs", len(got))
+	}
+}
+
+func TestParseSignedCMSProfileUnwrapError(t *testing.T) {
+	t.Parallel()
+	// DER SEQUENCE that still contains <plist, but is not a parseable
+	// SignedData wrapper — the previous XML path failed with invalid UTF-8.
+	junk := []byte{0x30, 0x0c, 0xff, 0xfe}
+	junk = append(junk, []byte("<plist version=\"1.0\">")...)
+	if !LooksLike(junk) {
+		t.Fatal("DER wrapper with an embedded plist should look like a mobileconfig")
+	}
+	_, err := ParseBytes(junk)
+	if !errors.Is(err, ErrSignedProfile) {
+		t.Fatalf("got %v, want ErrSignedProfile", err)
+	}
+	if !strings.Contains(err.Error(), "openssl smime -verify -noverify -inform DER") {
+		t.Fatalf("missing openssl hint: %v", err)
+	}
+	if strings.Contains(err.Error(), "invalid UTF-8") {
+		t.Fatalf("should not fall through to the XML parser: %v", err)
+	}
+}
+
+// wrapTestCMS builds a minimal CMS SignedData around inner. The
+// signature is empty; Parse unwraps encapsulated content and does not
+// verify signers.
+func wrapTestCMS(t *testing.T, inner []byte) []byte {
+	t.Helper()
+	eci, err := asn1.Marshal(cmsEncapsulatedContent{
+		EContentType: asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 1},
+		EContent:     asn1.RawValue{Class: 2, Tag: 0, IsCompound: true, Bytes: octetString(t, inner)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Re-marshal through the typed struct so tags match the parser.
+	var encap cmsEncapsulatedContent
+	if _, err := asn1.Unmarshal(eci, &encap); err != nil {
+		t.Fatal(err)
+	}
+	sd, err := asn1.Marshal(cmsSignedData{
+		Version:          1,
+		DigestAlgorithms: asn1.RawValue{FullBytes: []byte{0x31, 0x00}},
+		EncapContentInfo: encap,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci, err := asn1.Marshal(cmsContentInfo{
+		ContentType: oidSignedData,
+		Content:     asn1.RawValue{Class: 2, Tag: 0, IsCompound: true, Bytes: sd},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ci
+}
+
+func octetString(t *testing.T, b []byte) []byte {
+	t.Helper()
+	der, err := asn1.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
 }

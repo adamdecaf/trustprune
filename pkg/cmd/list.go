@@ -45,8 +45,8 @@ var (
 // and lists them according to the ui/format options. A directory is
 // treated as a pulled Android cacerts folder of <hash>.0 PEM or DER
 // files, including .crt, .cer, or .der exports of user-installed CAs.
-// A regular file may be PEM, DER, an unsigned XML Apple configuration
-// profile (.mobileconfig), Mozilla certdata.txt, or gzip compressed
+// A regular file may be PEM, DER, an Apple configuration profile
+// (.mobileconfig: unsigned XML or a signed CMS/PKCS#7 wrapper), Mozilla certdata.txt, or gzip compressed
 // (a .gz suffix or a gzip magic header). A file that
 // cannot be parsed is an error that names the path, including when
 // --count is set.
