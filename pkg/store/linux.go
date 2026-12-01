@@ -266,7 +266,7 @@ func (s linuxStore) Remove(al allowlist.Allowlist) error {
 	var keptCerts []*x509.Certificate
 	var removedCerts []*x509.Certificate
 	var rawKeep []string
-	var details []string
+	var details []dryRunDetail
 	// Read every file before writing so a parse error leaves the directory unchanged.
 	err := filepath.Walk(s.ca.dir, func(path string, info os.FileInfo, err error) error {
 		if (err != nil && !errors.Is(err, filepath.SkipDir)) || info.IsDir() {
@@ -281,10 +281,10 @@ func (s linuxStore) Remove(al allowlist.Allowlist) error {
 		keptCerts = append(keptCerts, kept.Certs...)
 		removedCerts = append(removedCerts, removed...)
 		for i := range removed {
-			details = append(details, fmt.Sprintf("remove %s from %s", formatCertLine(removed[i]), path))
+			details = append(details, dryRunCertLine(fmt.Sprintf("remove %s from %s", formatCertLine(removed[i]), path), removed[i]))
 		}
 		rawKeep = append(rawKeep, unparsablePEMLines(path, kept.Entries)...)
-		details = append(details, reportKeptRawPEMIn(path, kept.Entries)...)
+		details = appendDryRunTexts(details, reportKeptRawPEMIn(path, kept.Entries)...)
 		return nil
 	})
 	if err != nil {
@@ -321,7 +321,7 @@ func (s linuxStore) removeWithBlocklist(al allowlist.Allowlist) error {
 		fmt.Sprintf("blocklist directory %s", s.ca.blocklist),
 		fmt.Sprintf("then run %s", s.ca.refresh),
 	}
-	if finishAllowlist(al, "linux", s.ca.dir, keptCerts, removed, nil, extras, reportDryRunCerts("remove", removed)) {
+	if finishAllowlist(al, "linux", s.ca.dir, keptCerts, removed, nil, extras, reportDryRunCertDetails("remove", removed)) {
 		return nil
 	}
 

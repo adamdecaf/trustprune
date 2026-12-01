@@ -581,7 +581,7 @@ func (s nssStore) Remove(al allowlist.Allowlist) error {
 
 	var kept []*x509.Certificate
 	var removed []*x509.Certificate
-	var details []string
+	var details []dryRunDetail
 	var extras []string
 	for i := range items {
 		if al.MatchesAll(items[i].certs) {
@@ -593,7 +593,7 @@ func (s nssStore) Remove(al allowlist.Allowlist) error {
 		}
 		for j := range items[i].certs {
 			removed = append(removed, items[i].certs[j])
-			details = append(details, fmt.Sprintf("distrust %s (nick %s)", formatCertLine(items[i].certs[j]), items[i].nick))
+			details = append(details, dryRunCertLine(fmt.Sprintf("distrust %s (nick %s)", formatCertLine(items[i].certs[j]), items[i].nick), items[i].certs[j]))
 		}
 	}
 	if finishAllowlist(al, s.nssType, s.foundCertdbLocation, kept, removed, nil, extras, details) {

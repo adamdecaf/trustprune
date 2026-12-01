@@ -250,31 +250,51 @@ func RemoveReasonSuffix(c *x509.Certificate, al allowlist.Allowlist) string {
 	return " [" + strings.Join(parts, ", ") + "]"
 }
 
-func withRemoveReasons(details []string, removed []*x509.Certificate, al allowlist.Allowlist) []string {
-	if len(details) == 0 || len(removed) == 0 {
-		return details
+// dryRunDetail is one verbose dry-run line. cert, when set, is the
+// certificate the line describes, so remove reasons are applied by
+// identity rather than by searching the text for a fingerprint.
+type dryRunDetail struct {
+	text string
+	cert *x509.Certificate
+}
+
+func dryRunText(text string) dryRunDetail {
+	return dryRunDetail{text: text}
+}
+
+func dryRunCertLine(text string, cert *x509.Certificate) dryRunDetail {
+	return dryRunDetail{text: text, cert: cert}
+}
+
+func dryRunTexts(lines ...string) []dryRunDetail {
+	out := make([]dryRunDetail, len(lines))
+	for i, line := range lines {
+		out[i] = dryRunText(line)
 	}
-	suffix := make(map[string]string, len(removed))
-	for _, c := range removed {
-		if c == nil {
+	return out
+}
+
+func appendDryRunTexts(details []dryRunDetail, lines ...string) []dryRunDetail {
+	return append(details, dryRunTexts(lines...)...)
+}
+
+func reportDryRunCertDetails(prefix string, certs []*x509.Certificate) []dryRunDetail {
+	out := make([]dryRunDetail, 0, len(certs))
+	for i := range certs {
+		out = append(out, dryRunCertLine(fmt.Sprintf("%s %s", prefix, formatCertLine(certs[i])), certs[i]))
+	}
+	return out
+}
+
+func withRemoveReasons(details []dryRunDetail, al allowlist.Allowlist) []string {
+	out := make([]string, len(details))
+	for i, d := range details {
+		out[i] = d.text
+		if d.cert == nil {
 			continue
 		}
-		fp := certutil.GetHexSHA256Fingerprint(*c)
-		if s := RemoveReasonSuffix(c, al); s != "" {
-			suffix[fp] = s
-		}
-	}
-	if len(suffix) == 0 {
-		return details
-	}
-	out := make([]string, len(details))
-	for i, line := range details {
-		out[i] = line
-		for fp, s := range suffix {
-			if strings.Contains(line, fp) && !strings.Contains(line, s) {
-				out[i] = line + s
-				break
-			}
+		if s := RemoveReasonSuffix(d.cert, al); s != "" && !strings.HasSuffix(d.text, s) {
+			out[i] = d.text + s
 		}
 	}
 	return out
@@ -333,7 +353,7 @@ func unmatchedAllowlistFingerprints(fingerprints []string, groups ...[]*x509.Cer
 // finishAllowlist records kept and removed counts and the unmatched
 // fingerprints. On a dry-run that is not count-only, it prints the plan.
 // It returns true when the caller must not write.
-func finishAllowlist(al allowlist.Allowlist, storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras, details []string) bool {
+func finishAllowlist(al allowlist.Allowlist, storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras []string, details []dryRunDetail) bool {
 	unmatched := unmatchedAllowlistFingerprints(al.Fingerprints, kept, removed)
 	blocked, blockedSources := AllowlistedButBlocked(al, removed)
 	recordAllowlistStats(len(kept), len(removed), unmatched, blocked, blockedSources)
@@ -409,7 +429,7 @@ func reportDryRunCerts(prefix string, certs []*x509.Certificate) []string {
 // the summary stays last. The unmatched count is always in the summary
 // when it is greater than zero. Kept is omitted when there is nothing
 // to list.
-func reportAllowlistDryRun(storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras, details, unmatched []string, blocked int, blockedSources []string, al allowlist.Allowlist) {
+func reportAllowlistDryRun(storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras []string, details []dryRunDetail, unmatched []string, blocked int, blockedSources []string, al allowlist.Allowlist) {
 	w := dryRunWriter()
 	if path != "" {
 		fmt.Fprintf(w, "dry-run: would remove certificates from %s at %s\n", storeName, path)
@@ -429,7 +449,7 @@ func reportAllowlistDryRun(storeName, path string, kept, removed []*x509.Certifi
 		}
 	}
 	if DryRunVerbose() {
-		for _, line := range withRemoveReasons(details, removed, al) {
+		for _, line := range withRemoveReasons(details, al) {
 			fmt.Fprintf(w, "  %s\n", line)
 		}
 		WriteUnmatchedAllowlist(w, unmatched)

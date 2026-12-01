@@ -540,7 +540,7 @@ func (s javaStore) version() string {
 // classifyJavaAllowlist pairs keytool aliases with full certificates and
 // splits them into kept and removed. A short certificate with no fingerprint
 // is an error before any alias is deleted.
-func classifyJavaAllowlist(al allowlist.Allowlist, certs []*x509.Certificate, shortCerts []*cert) (kept, removed []*x509.Certificate, details []string, err error) {
+func classifyJavaAllowlist(al allowlist.Allowlist, certs []*x509.Certificate, shortCerts []*cert) (kept, removed []*x509.Certificate, details []dryRunDetail, err error) {
 	for i := range shortCerts {
 		if !shortCerts[i].hasFingerprints() {
 			return nil, nil, nil, fmt.Errorf("no fingerprints found for certificate %s", shortCerts[i])
@@ -553,7 +553,7 @@ func classifyJavaAllowlist(al allowlist.Allowlist, certs []*x509.Certificate, sh
 				kept = append(kept, certs[j])
 			} else {
 				removed = append(removed, certs[j])
-				details = append(details, fmt.Sprintf("remove %s (alias %s)", formatCertLine(certs[j]), shortCerts[i].alias))
+				details = append(details, dryRunCertLine(fmt.Sprintf("remove %s (alias %s)", formatCertLine(certs[j]), shortCerts[i].alias), certs[j]))
 			}
 			break
 		}

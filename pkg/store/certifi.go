@@ -229,8 +229,7 @@ func (s certifiStore) Remove(al allowlist.Allowlist) error {
 	if len(kept.Certs) == 0 {
 		return fmt.Errorf("allowlist would leave %s empty; refusing to write an empty bundle. Adjust the allowlist or restore from backup", path)
 	}
-	details := reportDryRunCerts("remove", removed)
-	details = append(details, reportKeptRawPEM(kept.Entries)...)
+	details := appendDryRunTexts(reportDryRunCertDetails("remove", removed), reportKeptRawPEM(kept.Entries)...)
 	if finishAllowlist(al, "certifi", path, kept.Certs, removed, unparsablePEMLines("", kept.Entries), nil, details) {
 		return nil
 	}

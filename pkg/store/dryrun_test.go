@@ -43,7 +43,7 @@ func TestReportAllowlistDryRun_Format(t *testing.T) {
 		SetDryRunVerbose(false)
 	})
 
-	reportAllowlistDryRun("empty", "", nil, nil, nil, nil, []string{"remove hidden"}, nil, 0, nil, allowlist.Allowlist{})
+	reportAllowlistDryRun("empty", "", nil, nil, nil, nil, dryRunTexts("remove hidden"), nil, 0, nil, allowlist.Allowlist{})
 	want := "dry-run: would remove certificates from empty\ndry-run: no changes made\ndry-run: 0 kept, 0 removed\n"
 	if buf.String() != want {
 		t.Fatalf("stub plan:\n%q", buf.String())
@@ -53,7 +53,7 @@ func TestReportAllowlistDryRun_Format(t *testing.T) {
 	reportAllowlistDryRun("linux", "/ca", nil, nil,
 		[]string{"unparsable PEM block (4 bytes) in /ca/mixed.crt"},
 		[]string{"then run /bin/true"},
-		[]string{"remove CN=Nope (SHA256 aa) from /ca/mixed.crt", "keep unparsable PEM block (4 bytes) in /ca/mixed.crt"},
+		dryRunTexts("remove CN=Nope (SHA256 aa) from /ca/mixed.crt", "keep unparsable PEM block (4 bytes) in /ca/mixed.crt"),
 		nil, 0, nil, allowlist.Allowlist{},
 	)
 	want = "dry-run: would remove certificates from linux at /ca\n  then run /bin/true\nKept:\n  unparsable PEM block (4 bytes) in /ca/mixed.crt\ndry-run: no changes made\ndry-run: 0 kept, 0 removed\n"
@@ -66,7 +66,7 @@ func TestReportAllowlistDryRun_Format(t *testing.T) {
 	reportAllowlistDryRun("linux", "/ca", nil, nil,
 		[]string{"unparsable PEM block (4 bytes) in /ca/mixed.crt"},
 		[]string{"then run /bin/true"},
-		[]string{"remove CN=Nope (SHA256 aa) from /ca/mixed.crt", "keep unparsable PEM block (4 bytes) in /ca/mixed.crt"},
+		dryRunTexts("remove CN=Nope (SHA256 aa) from /ca/mixed.crt", "keep unparsable PEM block (4 bytes) in /ca/mixed.crt"),
 		nil, 0, nil, allowlist.Allowlist{},
 	)
 	want = "dry-run: would remove certificates from linux at /ca\n  then run /bin/true\nKept:\n  unparsable PEM block (4 bytes) in /ca/mixed.crt\n  remove CN=Nope (SHA256 aa) from /ca/mixed.crt\n  keep unparsable PEM block (4 bytes) in /ca/mixed.crt\ndry-run: no changes made\ndry-run: 0 kept, 0 removed\n"
@@ -76,7 +76,7 @@ func TestReportAllowlistDryRun_Format(t *testing.T) {
 
 	buf.Reset()
 	SetDryRunVerbose(false)
-	reportAllowlistDryRun("certifi", "/b", nil, nil, nil, nil, []string{"remove hidden"}, []string{"aa", "bb"}, 0, nil, allowlist.Allowlist{})
+	reportAllowlistDryRun("certifi", "/b", nil, nil, nil, nil, dryRunTexts("remove hidden"), []string{"aa", "bb"}, 0, nil, allowlist.Allowlist{})
 	want = "dry-run: would remove certificates from certifi at /b\ndry-run: no changes made\ndry-run: 0 kept, 0 removed, 2 unmatched\n"
 	if buf.String() != want {
 		t.Fatalf("unmatched plan:\n%q", buf.String())
@@ -87,7 +87,7 @@ func TestReportAllowlistDryRun_Format(t *testing.T) {
 
 	buf.Reset()
 	SetDryRunVerbose(true)
-	reportAllowlistDryRun("certifi", "/b", nil, nil, nil, nil, []string{"remove CN=Nope"}, []string{"aa"}, 0, nil, allowlist.Allowlist{})
+	reportAllowlistDryRun("certifi", "/b", nil, nil, nil, nil, dryRunTexts("remove CN=Nope"), []string{"aa"}, 0, nil, allowlist.Allowlist{})
 	want = "dry-run: would remove certificates from certifi at /b\n  remove CN=Nope\nUnmatched allowlist entries:\n  aa\ndry-run: no changes made\ndry-run: 0 kept, 0 removed, 1 unmatched\n"
 	if buf.String() != want {
 		t.Fatalf("verbose plan:\n%q", buf.String())
@@ -170,7 +170,7 @@ func TestFinishAllowlistReportsAllowlistedButBlocked(t *testing.T) {
 	})
 
 	removed := []*x509.Certificate{blockedCert, extraCert}
-	details := reportDryRunCerts("remove", removed)
+	details := reportDryRunCertDetails("remove", removed)
 	if !finishAllowlist(al, "certifi", "/tmp/ca.pem", []*x509.Certificate{keptCert}, removed, nil, nil, details) {
 		t.Fatal("dry-run finishAllowlist should skip the write")
 	}
@@ -231,6 +231,40 @@ func TestAllowlistedButBlockedDenylistSource(t *testing.T) {
 	}
 	if !strings.Contains(RemoveReasonSuffix(cert, al), "deny") {
 		t.Fatalf("reason %q", RemoveReasonSuffix(cert, al))
+	}
+}
+
+func TestWithRemoveReasonsUsesCertIdentity(t *testing.T) {
+	blocked := mintAllowlistTestCA(t, "blocked.test", 10)
+	blockedFP := certutil.GetHexSHA256Fingerprint(*blocked)
+	// Subject contains the other removed certificate's fingerprint.
+	extra := mintAllowlistTestCA(t, blockedFP, 11)
+	cleanup := allowlist.AddBlocklistedForTest("mozilla", blockedFP)
+	t.Cleanup(cleanup)
+
+	al := allowlist.Allowlist{Fingerprints: []string{blockedFP}}
+	details := []dryRunDetail{
+		dryRunCertLine("remove "+formatCertLine(extra)+" from /tmp/ca.pem", extra),
+		dryRunCertLine("remove "+formatCertLine(blocked), blocked),
+	}
+	got := withRemoveReasons(details, al)
+	if len(got) != 2 {
+		t.Fatalf("len=%d", len(got))
+	}
+	if !strings.Contains(got[0], formatCertLine(extra)) {
+		t.Fatalf("extra line missing subject: %q", got[0])
+	}
+	if !strings.Contains(got[0], "[not in allowlist]") {
+		t.Fatalf("extra line missing own reason: %q", got[0])
+	}
+	if strings.Contains(got[0], "blocklist:mozilla") {
+		t.Fatalf("extra line took the other cert's reason: %q", got[0])
+	}
+	if !strings.Contains(got[1], "[blocklist:mozilla]") {
+		t.Fatalf("blocked line missing reason: %q", got[1])
+	}
+	if strings.Contains(got[1], "not in allowlist") {
+		t.Fatalf("blocked line labeled not in allowlist: %q", got[1])
 	}
 }
 
