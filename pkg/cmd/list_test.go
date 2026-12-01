@@ -373,7 +373,59 @@ func gzipBytes(t *testing.T, body []byte) []byte {
 	return buf.Bytes()
 }
 
+func TestGunzipSuffixName(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in, want string
+	}{
+		{in: "/tmp/bundle.gz", want: "/tmp/bundle.gz"},
+		{in: "https://example.com/bundle.gz", want: "/bundle.gz"},
+		{in: "https://example.com/bundle.gz?token=1", want: "/bundle.gz"},
+		{in: "https://example.com#bundle.gz", want: ""},
+		{in: "https://example.com/#bundle.gz", want: "/"},
+		{in: "https://example.com/certs.pem#bundle.gz", want: "/certs.pem"},
+		{in: "https://example.com/bundle.gz#frag", want: "/bundle.gz"},
+	}
+	for _, tc := range cases {
+		if got := gunzipSuffixName(tc.in); got != tc.want {
+			t.Errorf("gunzipSuffixName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestGunzipErrorKeepsPercentFileName(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "100%.gz")
+	if err := os.WriteFile(path, []byte("not gzip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := gunzipIfNeeded(path, []byte("not gzip"))
+	if err == nil {
+		t.Fatal("expected gzip error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, path) || !strings.Contains(msg, "gzip") {
+		t.Fatalf("error = %q", msg)
+	}
+	if strings.Contains(msg, "invalid URL") {
+		t.Fatalf("file path was redacted as a URL: %q", msg)
+	}
+
+	out := filepath.Join(t.TempDir(), "count.txt")
+	err = ListCertsFromFile(path, &ui.Config{Count: true, Outfile: out})
+	if err == nil {
+		t.Fatal("expected ListCertsFromFile gzip error")
+	}
+	msg = err.Error()
+	if !strings.Contains(msg, path) || strings.Contains(msg, "invalid URL") {
+		t.Fatalf("ListCertsFromFile error = %q", msg)
+	}
+}
+
 func TestListCertsFromURLGzip(t *testing.T) {
+
 	t.Parallel()
 
 	pem, err := os.ReadFile("../../testdata/example.crt")
@@ -484,6 +536,72 @@ func TestListCertsFromURLGzip(t *testing.T) {
 		}
 		if strings.Contains(msg, "secret") {
 			t.Fatalf("error leaked query: %q", msg)
+		}
+	})
+
+	t.Run("fragment is not a .gz suffix", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if _, err := w.Write(pem); err != nil {
+				t.Errorf("write: %v", err)
+			}
+		}))
+		defer ts.Close()
+
+		out := filepath.Join(t.TempDir(), "count.txt")
+		if err := ListCertsFromURL(ts.URL+"#bundle.gz", &ui.Config{Count: true, Outfile: out}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "1\n" {
+			t.Fatalf("count = %q", got)
+		}
+	})
+
+	t.Run("content-encoding gzip plain pem at .gz path", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Encoding", "gzip")
+			if _, err := w.Write(gzPEM); err != nil {
+				t.Errorf("write: %v", err)
+			}
+		}))
+		defer ts.Close()
+
+		out := filepath.Join(t.TempDir(), "count.txt")
+		if err := ListCertsFromURL(ts.URL+"/bundle.gz", &ui.Config{Count: true, Outfile: out}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "1\n" {
+			t.Fatalf("count = %q", got)
+		}
+	})
+
+	t.Run("content-encoding gzip of a gzip file", func(t *testing.T) {
+		double := gzipBytes(t, gzPEM)
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Encoding", "gzip")
+			if _, err := w.Write(double); err != nil {
+				t.Errorf("write: %v", err)
+			}
+		}))
+		defer ts.Close()
+
+		out := filepath.Join(t.TempDir(), "count.txt")
+		if err := ListCertsFromURL(ts.URL+"/bundle.gz", &ui.Config{Count: true, Outfile: out}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "1\n" {
+			t.Fatalf("count = %q", got)
 		}
 	})
 }
