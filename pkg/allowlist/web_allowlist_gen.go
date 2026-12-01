@@ -41,6 +41,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/allowlist/webscan"
 )
 
@@ -105,6 +106,8 @@ func main() {
 		len(known), certdataPath, len(hosts), *workersFlag, *timeoutFlag, threshold)
 
 	counts, success, dialFail, verifyFail, distrusted := scanHosts(hosts, pool, known, *workersFlag, *timeoutFlag)
+	roots := omitBlockedRootCounts(counts.Above(threshold), known)
+	observed := omitBlockedRootCounts(counts.All(), known)
 	rep := webscan.Report{
 		ListName:       strings.TrimSpace(*listNameFlag),
 		ListID:         strings.TrimSpace(*listIDFlag),
@@ -115,8 +118,8 @@ func main() {
 		Success:        success,
 		Distrusted:     distrusted,
 		Threshold:      threshold,
-		Roots:          counts.Above(threshold),
-		Observed:       counts.All(),
+		Roots:          roots,
+		Observed:       observed,
 	}
 	body, err := rep.EncodeYAML()
 	if err != nil {
@@ -258,4 +261,15 @@ func scanHost(host string, pool *x509.CertPool, known map[string]*webscan.Root, 
 		return nil, resultVerifyFail
 	}
 	return root, resultSuccess
+}
+
+func omitBlockedRootCounts(in []webscan.RootCount, known map[string]*webscan.Root) []webscan.RootCount {
+	out := make([]webscan.RootCount, 0, len(in))
+	for _, rc := range in {
+		if root, ok := known[rc.SHA256]; ok && allowlist.OmitFromShippedAllowlist(root.Cert) {
+			continue
+		}
+		out = append(out, rc)
+	}
+	return out
 }

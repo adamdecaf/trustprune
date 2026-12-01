@@ -52,6 +52,7 @@ func TestWebAllowlistIsSubsetOfMozillaRoots(t *testing.T) {
 		"make web-allowlist",
 		"SHA-256 of the certificate DER",
 		"built-in denylist",
+		"Roots on a built-in denylist or blocklist are omitted.",
 		"Per-root site counts",
 		"This file has no Jekyll front matter",
 	} {

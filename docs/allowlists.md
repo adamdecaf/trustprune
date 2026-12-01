@@ -85,7 +85,7 @@ trustprune ships two starting baselines, both as SHA-256 fingerprints of Mozilla
 
 ### Mozilla included roots
 
-The included-root baseline is every certdata.txt root trusted for server authentication.
+The included-root baseline is every certdata.txt root trusted for server authentication, except roots on a built-in denylist or blocklist (those entries would never apply).
 
 Download it from the docs site: <https://trustprune.com/downloads/allowlists/mozilla-included.yaml>
 
@@ -102,7 +102,7 @@ $ trustprune allowlist --file mozilla-included.yaml --dry-run
 
 ### Web (top sites)
 
-The web baseline is the subset of those Mozilla roots that actually anchored TLS chains of popular websites. The checked-in file was generated from a [Tranco](https://tranco-list.eu/) daily list (list ID, date window, sample size, success count, and per-root site counts are in the file header). It includes every Mozilla root that anchored at least one successful site in that sample. It is a large sample, not a full top-1-million scan.
+The web baseline is the subset of those Mozilla roots that actually anchored TLS chains of popular websites. The checked-in file was generated from a [Tranco](https://tranco-list.eu/) daily list (list ID, date window, sample size, success count, and per-root site counts are in the file header). It includes every Mozilla root that anchored at least one successful site in that sample, except roots on a built-in denylist or blocklist. It is a large sample, not a full top-1-million scan.
 
 Download it from the docs site: <https://trustprune.com/downloads/allowlists/web.yaml>
 

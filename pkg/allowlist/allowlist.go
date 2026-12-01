@@ -118,6 +118,19 @@ func Blocklisted(cert *x509.Certificate) bool {
 	return len(BlocklistNames(cert)) > 0
 }
 
+// OmitFromShippedAllowlist reports whether a published baseline allowlist
+// should leave cert out because a built-in denylist or blocklist would
+// still reject it.
+func OmitFromShippedAllowlist(cert *x509.Certificate) bool {
+	if cert == nil {
+		return true
+	}
+	if denied, _ := Denied(cert); denied {
+		return true
+	}
+	return Blocklisted(cert)
+}
+
 // Names for BlocklistNames, in the order a hit is reported.
 const (
 	BlocklistChromium  = "Chromium blocklist"
