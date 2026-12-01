@@ -378,6 +378,18 @@ func countAllowlistSplit(certs []*x509.Certificate, al allowlist.Allowlist) (kep
 	return kept, removed
 }
 
+func allowlistSummaryLines(al allowlist.Allowlist, certs []*x509.Certificate, unmatched int) (real, dry string) {
+	kept, removed := countAllowlistSplit(certs, al)
+	var removedCerts []*x509.Certificate
+	for _, c := range certs {
+		if c != nil && !al.Matches(c) {
+			removedCerts = append(removedCerts, c)
+		}
+	}
+	blocked, sources := store.AllowlistedButBlocked(al, removedCerts)
+	return store.AllowlistSummaryLine(removed, kept, unmatched, blocked, sources), store.AllowlistDryRunSummaryLine(kept, removed, unmatched, blocked, sources)
+}
+
 func certifiAllowlistEnv(t *testing.T) (bundle string, certs []*x509.Certificate) {
 	t.Helper()
 	home := t.TempDir()
@@ -456,7 +468,8 @@ func TestAllowlist_SummaryUnmatchedAndCount(t *testing.T) {
 			t.Fatal(err)
 		}
 		unmatched := "Unmatched allowlist entries:\n  " + stale1 + "\n  " + stale2 + "\n"
-		closing := fmt.Sprintf("dry-run: no changes made\ndry-run: %d kept, %d removed, 2 unmatched\n", keptN, removedN)
+		_, dry := allowlistSummaryLines(al, certs, 2)
+		closing := "dry-run: no changes made\n" + dry + "\n"
 
 		store.SetDryRun(true)
 		var plan bytes.Buffer
@@ -525,7 +538,8 @@ func TestAllowlist_SummaryUnmatchedAndCount(t *testing.T) {
 		store.SetAllowlistCountOnly(false)
 		store.SetDryRun(false)
 		store.SetDryRunOutput(nil)
-		want := "Allowlist completed successfully\n" + fmt.Sprintf("%d removed, %d kept, 2 unmatched\n", removedN, keptN)
+		real, _ := allowlistSummaryLines(al, certs, 2)
+		want := "Allowlist completed successfully\n" + real + "\n"
 		stdout = captureStdout(t, func() error {
 			return AllowlistForAppWithStore("certifi", bundle, alPath, allowlist.FetchOptions{}, nil)
 		})
@@ -554,7 +568,7 @@ func TestAllowlist_SummaryUnmatchedAndCount(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		keptN, removedN := countAllowlistSplit(certs, al)
+		_, removedN := countAllowlistSplit(certs, al)
 
 		store.SetDryRun(true)
 		store.SetAllowlistCountOnly(true)
@@ -570,7 +584,8 @@ func TestAllowlist_SummaryUnmatchedAndCount(t *testing.T) {
 		store.SetAllowlistCountOnly(false)
 		store.SetDryRun(false)
 		store.SetDryRunOutput(nil)
-		want := fmt.Sprintf("Allowlist completed successfully\n%d removed, %d kept\n", removedN, keptN)
+		real, _ := allowlistSummaryLines(al, certs, 0)
+		want := "Allowlist completed successfully\n" + real + "\n"
 		stdout = captureStdout(t, func() error {
 			return AllowlistForAppWithStore("certifi", bundle, alPath, allowlist.FetchOptions{}, nil)
 		})

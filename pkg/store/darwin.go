@@ -436,14 +436,14 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 
 	var kept []*x509.Certificate
 	var removed []*x509.Certificate
-	var details []string
+	var details []dryRunDetail
 	for i := range roots {
 		if al.Matches(roots[i]) {
 			kept = append(kept, roots[i])
 			continue
 		}
 		removed = append(removed, roots[i])
-		details = append(details, fmt.Sprintf("distrust %s", formatCertLine(roots[i])))
+		details = append(details, dryRunCertLine(fmt.Sprintf("distrust %s", formatCertLine(roots[i])), roots[i]))
 	}
 	if finishAllowlist(al, "darwin", systemRootCertificates, kept, removed, nil, nil, details) {
 		return nil

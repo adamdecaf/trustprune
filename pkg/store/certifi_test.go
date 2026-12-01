@@ -188,13 +188,15 @@ func TestCertifiAllowlistDryRun_DefaultAndVerbose(t *testing.T) {
 
 	var keptLines []string
 	var removeLines []string
+	var removedCerts []*x509.Certificate
 	for _, c := range parsed.Certs {
 		line := formatCertLine(c)
 		if keep.Matches(c) {
 			keptLines = append(keptLines, line)
 			continue
 		}
-		removeLines = append(removeLines, "remove "+line)
+		removeLines = append(removeLines, "remove "+line+RemoveReasonSuffix(c, keep))
+		removedCerts = append(removedCerts, c)
 	}
 	if len(keptLines) == 0 || len(removeLines) == 0 {
 		t.Fatalf("need both kept (%d) and removed (%d) certificates", len(keptLines), len(removeLines))
@@ -205,7 +207,8 @@ func TestCertifiAllowlistDryRun_DefaultAndVerbose(t *testing.T) {
 	for _, line := range keptLines {
 		fmt.Fprintf(&keptBlock, "  %s\n", line)
 	}
-	closing := fmt.Sprintf("dry-run: no changes made\ndry-run: %d kept, %d removed\n", len(keptLines), len(removeLines))
+	blocked, sources := AllowlistedButBlocked(keep, removedCerts)
+	closing := "dry-run: no changes made\n" + AllowlistDryRunSummaryLine(len(keptLines), len(removeLines), 0, blocked, sources) + "\n"
 	defaultWant := header + keptBlock.String() + closing
 	var verboseBlock strings.Builder
 	verboseBlock.WriteString(header)

@@ -162,6 +162,7 @@ func TestCLIAllowlistDryRunDefaultAndVerbose(t *testing.T) {
 	keep := allowlist.FromCertificates([]*x509.Certificate{keptCert})
 	var keptN, removedN int
 	var keptLine, removeDetail string
+	var removedCerts []*x509.Certificate
 	for _, c := range certs {
 		line := fmt.Sprintf("%s (SHA256 %s)", certutil.StringifyPKIXName(c.Subject), certutil.GetHexSHA256Fingerprint(*c))
 		if keep.Matches(c) {
@@ -172,8 +173,9 @@ func TestCLIAllowlistDryRunDefaultAndVerbose(t *testing.T) {
 			continue
 		}
 		removedN++
+		removedCerts = append(removedCerts, c)
 		if removeDetail == "" {
-			removeDetail = "remove " + line
+			removeDetail = "remove " + line + store.RemoveReasonSuffix(c, keep)
 		}
 	}
 	if keptN == 0 || removedN == 0 || keptLine == "" || removeDetail == "" {
@@ -184,7 +186,8 @@ func TestCLIAllowlistDryRunDefaultAndVerbose(t *testing.T) {
 	if err := os.WriteFile(alPath, []byte("fingerprints:\n  - \""+fp+"\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	closing := fmt.Sprintf("dry-run: no changes made\ndry-run: %d kept, %d removed\n", keptN, removedN)
+	blocked, sources := store.AllowlistedButBlocked(keep, removedCerts)
+	closing := "dry-run: no changes made\n" + store.AllowlistDryRunSummaryLine(keptN, removedN, 0, blocked, sources) + "\n"
 
 	before := readTestFile(t, bundle)
 	def := runCLI(t, bin, home, "allowlist", "-app", "certifi", "-store", bundle, "-file", alPath, "-dry-run")
@@ -309,7 +312,14 @@ func TestCLIAllowlistCountAndSummary(t *testing.T) {
 		t.Fatalf("dry-run code=%d stdout=%s stderr=%s", dry.code, dry.stdout, dry.stderr)
 	}
 	unmatched := "Unmatched allowlist entries:\n  " + stale1 + "\n  " + stale2 + "\n"
-	closing := fmt.Sprintf("dry-run: no changes made\ndry-run: %d kept, %d removed, 2 unmatched\n", keptN, removedN)
+	var removedCerts []*x509.Certificate
+	for _, c := range certs {
+		if c != nil && !al.Matches(c) {
+			removedCerts = append(removedCerts, c)
+		}
+	}
+	blocked, sources := store.AllowlistedButBlocked(al, removedCerts)
+	closing := "dry-run: no changes made\n" + store.AllowlistDryRunSummaryLine(keptN, removedN, 2, blocked, sources) + "\n"
 	if strings.Contains(dry.stdout, "Unmatched allowlist entries:") || !strings.HasSuffix(dry.stdout, closing) || strings.Contains(dry.stdout, "Allowlist completed successfully") {
 		t.Fatalf("dry-run stdout:\n%s", dry.stdout)
 	}
@@ -325,7 +335,7 @@ func TestCLIAllowlistCountAndSummary(t *testing.T) {
 	assertSameBytes(t, bundle, before)
 
 	real := runCLI(t, bin, home, "allowlist", "-app", "certifi", "-store", bundle, "-file", alPath)
-	want := "Allowlist completed successfully\n" + fmt.Sprintf("%d removed, %d kept, 2 unmatched\n", removedN, keptN)
+	want := "Allowlist completed successfully\n" + store.AllowlistSummaryLine(removedN, keptN, 2, blocked, sources) + "\n"
 	if real.code != 0 || real.stdout != want {
 		t.Fatalf("real code=%d stdout:\n%s\nwant:\n%s\nstderr=%s", real.code, real.stdout, want, real.stderr)
 	}

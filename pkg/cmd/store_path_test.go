@@ -16,7 +16,6 @@ package cmd
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -271,8 +270,11 @@ func TestAllowlistForAppWithStoreCertifiDryRun(t *testing.T) {
 			removedN++
 		}
 	}
-	// Naming every fingerprint still drops Mozilla blocklist entries.
-	wantSummary := fmt.Sprintf("dry-run: %d kept, %d removed\n", keptN, removedN)
+	_, dry := allowlistSummaryLines(parsedAL, certs, 0)
+	wantSummary := dry + "\n"
+	if keptN+removedN == 0 {
+		t.Fatal("expected certificates in the bundle")
+	}
 	if summary != wantSummary {
 		t.Fatalf("plan summary %q, want %q\nplan=%q", summary, wantSummary, planText)
 	}
