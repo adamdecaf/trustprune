@@ -308,6 +308,18 @@ func flagAllowlistCount() *cli.BoolFlag {
 	}
 }
 
+// flagAllowlistFormat is allowlist --format table (default) or json.
+// Do not use ui.DefaultFormat here: that is the list table format.
+func flagAllowlistFormat() *cli.StringFlag {
+	return &cli.StringFlag{
+		Name:        "format",
+		Usage:       "output format (default: table, options: " + cmd.AllowlistFormats + ")",
+		Value:       "table",
+		HideDefault: true,
+		Local:       true,
+	}
+}
+
 // flagVersion is the root --version alias of the version command.
 // -version and -V select it. There is no -v alias: -v/--verbose is
 // flagVerbose on every command.

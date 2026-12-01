@@ -533,10 +533,11 @@ func listConfig(c *cli.Command) *ui.Config {
 
 func applyDryRun(c *cli.Command) {
 	store.SetDryRun(c.Bool("dry-run"))
-	// Allowlist is the only command that turns verbose dry-run details on.
-	// Clear it here so add, backup, and restore cannot inherit a previous
-	// in-process allowlist -v.
+	// Allowlist is the only command that turns verbose dry-run details on
+	// or selects an allowlist --format. Clear both here so add, backup,
+	// and restore cannot inherit a previous in-process allowlist setting.
 	store.SetDryRunVerbose(false)
+	store.SetAllowlistFormat("")
 }
 
 func flagString(c *cli.Command, name string) string {

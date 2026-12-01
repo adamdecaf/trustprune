@@ -23,6 +23,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
+	"encoding/json"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -41,6 +42,7 @@ func TestReportAllowlistDryRun_Format(t *testing.T) {
 	t.Cleanup(func() {
 		SetDryRunOutput(nil)
 		SetDryRunVerbose(false)
+		SetAllowlistFormat("")
 	})
 
 	reportAllowlistDryRun("empty", "", nil, nil, nil, nil, dryRunTexts("remove hidden"), nil, 0, nil, allowlist.Allowlist{})
@@ -167,6 +169,7 @@ func TestFinishAllowlistReportsAllowlistedButBlocked(t *testing.T) {
 		SetDryRun(false)
 		SetDryRunVerbose(false)
 		SetDryRunOutput(nil)
+		SetAllowlistFormat("")
 	})
 
 	removed := []*x509.Certificate{blockedCert, extraCert}
@@ -599,4 +602,174 @@ func colonSeparatedHex(fp string) string {
 		b.WriteString(fp[i : i+2])
 	}
 	return b.String()
+}
+
+func TestFormatKeptTableSortsAndAligns(t *testing.T) {
+	long := mintAllowlistTestCA(t, "ZZ Long Subject Name", 1)
+	short := mintAllowlistTestCA(t, "aa short", 2)
+	table := FormatKeptTable([]*x509.Certificate{long, short})
+	lines := strings.Split(strings.TrimSuffix(table, "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("table lines = %d, want 3\n%s", len(lines), table)
+	}
+	shaCol := strings.Index(lines[0], "SHA256")
+	if !strings.HasPrefix(lines[0], "SUBJECT") || shaCol < 0 {
+		t.Fatalf("header %q", lines[0])
+	}
+	shortSubj := certutil.StringifyPKIXName(short.Subject)
+	longSubj := certutil.StringifyPKIXName(long.Subject)
+	shortFP := certutil.GetHexSHA256Fingerprint(*short)
+	longFP := certutil.GetHexSHA256Fingerprint(*long)
+	if !strings.HasPrefix(lines[1], shortSubj) || !strings.HasSuffix(lines[1], shortFP) {
+		t.Fatalf("first row should be the case-insensitive earlier subject:\n%s", table)
+	}
+	if !strings.HasPrefix(lines[2], longSubj) || !strings.HasSuffix(lines[2], longFP) {
+		t.Fatalf("second row should be the later subject:\n%s", table)
+	}
+	if strings.Index(lines[1], shortFP) != shaCol || strings.Index(lines[2], longFP) != shaCol {
+		t.Fatalf("SHA256 column unaligned:\n%s", table)
+	}
+}
+
+func TestSortDryRunDetailsPutsCertsFirst(t *testing.T) {
+	late := mintAllowlistTestCA(t, "zz late", 1)
+	early := mintAllowlistTestCA(t, "aa early", 2)
+	details := []dryRunDetail{
+		dryRunText("keep unparsable PEM block (4 bytes)"),
+		dryRunCertLine("remove "+formatCertLine(late), late),
+		dryRunCertLine("remove "+formatCertLine(early), early),
+	}
+	got := sortDryRunDetails(details)
+	if len(got) != 3 {
+		t.Fatalf("len=%d", len(got))
+	}
+	if got[0].cert != early || got[1].cert != late || got[2].cert != nil {
+		t.Fatalf("order: certs=%v nil=%v", []bool{got[0].cert == early, got[1].cert == late}, got[2].cert == nil)
+	}
+}
+
+func TestReportAllowlistDryRunJSON(t *testing.T) {
+	kept := mintAllowlistTestCA(t, "kept.test", 1)
+	removed := mintAllowlistTestCA(t, "removed.test", 2)
+	blocked := mintAllowlistTestCA(t, "blocked.test", 3)
+	blockedFP := certutil.GetHexSHA256Fingerprint(*blocked)
+	t.Cleanup(allowlist.AddBlocklistedForTest("mozilla", blockedFP))
+
+	al := allowlist.Allowlist{Fingerprints: []string{
+		certutil.GetHexSHA256Fingerprint(*kept),
+		blockedFP,
+	}}
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRunVerbose(false)
+	SetAllowlistFormat(AllowlistFormatJSON)
+	t.Cleanup(func() {
+		SetDryRunOutput(nil)
+		SetDryRunVerbose(false)
+		SetAllowlistFormat("")
+	})
+
+	details := reportDryRunCertDetails("remove", []*x509.Certificate{removed, blocked})
+	reportAllowlistDryRun("certifi", "/tmp/ca.pem",
+		[]*x509.Certificate{kept},
+		[]*x509.Certificate{removed, blocked},
+		[]string{"unparsable PEM block (8 bytes)"},
+		[]string{"then run /bin/true"},
+		details,
+		[]string{"deadbeef"},
+		1, []string{"mozilla"}, al,
+	)
+	out := buf.String()
+	if strings.Contains(out, "Kept:") || strings.Contains(out, "dry-run: would remove") || strings.Contains(out, "no changes made") {
+		t.Fatalf("JSON plan included text plan lines:\n%s", out)
+	}
+	var plan jsonAllowlistPlan
+	if err := json.Unmarshal([]byte(out), &plan); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, out)
+	}
+	if plan.Store != "certifi" || plan.Path != "/tmp/ca.pem" || !plan.DryRun {
+		t.Fatalf("header %+v", plan)
+	}
+	if len(plan.Kept) != 1 || plan.Kept[0].SHA256 != certutil.GetHexSHA256Fingerprint(*kept) {
+		t.Fatalf("kept %+v", plan.Kept)
+	}
+	if plan.Kept[0].Reason != "" {
+		t.Fatalf("kept should omit reason: %+v", plan.Kept[0])
+	}
+	if len(plan.Removed) != 2 {
+		t.Fatalf("removed %+v", plan.Removed)
+	}
+	byFP := map[string]jsonAllowlistCert{}
+	for _, row := range plan.Removed {
+		byFP[row.SHA256] = row
+	}
+	if row, ok := byFP[certutil.GetHexSHA256Fingerprint(*removed)]; !ok || !strings.Contains(row.Reason, "not in allowlist") {
+		t.Fatalf("removed cert missing not-in-allowlist reason: %+v", plan.Removed)
+	}
+	if row, ok := byFP[blockedFP]; !ok || !strings.Contains(row.Reason, "blocklist:mozilla") || len(row.Blocklists) != 1 || row.Blocklists[0] != "mozilla" {
+		t.Fatalf("blocked cert %+v", plan.Removed)
+	}
+	if len(plan.Blocked) != 1 || plan.Blocked[0].SHA256 != blockedFP {
+		t.Fatalf("blocked %+v", plan.Blocked)
+	}
+	if len(plan.Unmatched) != 1 || plan.Unmatched[0] != "deadbeef" {
+		t.Fatalf("unmatched %v", plan.Unmatched)
+	}
+	if len(plan.UnparsableKept) != 1 || len(plan.Extras) != 1 || len(plan.BlockedSources) != 1 {
+		t.Fatalf("optional fields %+v", plan)
+	}
+
+	// -v must not change JSON
+	buf.Reset()
+	SetDryRunVerbose(true)
+	reportAllowlistDryRun("certifi", "/tmp/ca.pem",
+		[]*x509.Certificate{kept},
+		[]*x509.Certificate{removed, blocked},
+		[]string{"unparsable PEM block (8 bytes)"},
+		[]string{"then run /bin/true"},
+		details,
+		[]string{"deadbeef"},
+		1, []string{"mozilla"}, al,
+	)
+	if buf.String() != out {
+		t.Fatalf("verbose JSON differed\n%s\n---\n%s", out, buf.String())
+	}
+	if !strings.Contains(out, "\n  ") {
+		t.Fatalf("JSON was not pretty-printed:\n%s", out)
+	}
+}
+
+func TestWriteAllowlistCountAndResultJSON(t *testing.T) {
+	t.Cleanup(func() {
+		ResetAllowlistStats()
+		SetAllowlistFormat("")
+	})
+	recordAllowlistStats(2, 3, []string{"abcd"}, 1, []string{"mozilla"})
+
+	var buf bytes.Buffer
+	if err := WriteAllowlistCountJSON(&buf, 3); err != nil {
+		t.Fatal(err)
+	}
+	var count jsonAllowlistCount
+	if err := json.Unmarshal(buf.Bytes(), &count); err != nil {
+		t.Fatal(err)
+	}
+	if count.Count != 3 {
+		t.Fatalf("count=%d", count.Count)
+	}
+
+	buf.Reset()
+	if err := WriteAllowlistResultJSON(&buf); err != nil {
+		t.Fatal(err)
+	}
+	var result jsonAllowlistResult
+	if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.DryRun || result.Removed != 3 || result.Kept != 2 || result.Blocked != 1 {
+		t.Fatalf("result %+v", result)
+	}
+	if len(result.Unmatched) != 1 || result.Unmatched[0] != "abcd" || len(result.BlockedSources) != 1 {
+		t.Fatalf("result extras %+v", result)
+	}
 }

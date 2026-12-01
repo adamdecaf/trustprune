@@ -186,33 +186,30 @@ func TestCertifiAllowlistDryRun_DefaultAndVerbose(t *testing.T) {
 	keptCert := firstAllowlistedCert(t, parsed.Certs)
 	keep := allowlist.FromCertificates([]*x509.Certificate{keptCert})
 
-	var keptLines []string
-	var removeLines []string
+	var keptCerts []*x509.Certificate
+	var details []dryRunDetail
 	var removedCerts []*x509.Certificate
 	for _, c := range parsed.Certs {
-		line := formatCertLine(c)
 		if keep.Matches(c) {
-			keptLines = append(keptLines, line)
+			keptCerts = append(keptCerts, c)
 			continue
 		}
-		removeLines = append(removeLines, "remove "+line+RemoveReasonSuffix(c, keep))
+		details = append(details, dryRunCertLine("remove "+formatCertLine(c), c))
 		removedCerts = append(removedCerts, c)
 	}
-	if len(keptLines) == 0 || len(removeLines) == 0 {
-		t.Fatalf("need both kept (%d) and removed (%d) certificates", len(keptLines), len(removeLines))
+	if len(keptCerts) == 0 || len(details) == 0 {
+		t.Fatalf("need both kept (%d) and removed (%d) certificates", len(keptCerts), len(details))
 	}
+	removeLines := withRemoveReasons(sortDryRunDetails(details), keep)
 
 	header := fmt.Sprintf("dry-run: would remove certificates from certifi at %s\nKept:\n", resolveCertifiCertPath(path))
-	var keptBlock strings.Builder
-	for _, line := range keptLines {
-		fmt.Fprintf(&keptBlock, "  %s\n", line)
-	}
+	keptBlock := FormatKeptTable(keptCerts)
 	blocked, sources := AllowlistedButBlocked(keep, removedCerts)
-	closing := "dry-run: no changes made\n" + AllowlistDryRunSummaryLine(len(keptLines), len(removeLines), 0, blocked, sources) + "\n"
-	defaultWant := header + keptBlock.String() + closing
+	closing := "dry-run: no changes made\n" + AllowlistDryRunSummaryLine(len(keptCerts), len(details), 0, blocked, sources) + "\n"
+	defaultWant := header + keptBlock + closing
 	var verboseBlock strings.Builder
 	verboseBlock.WriteString(header)
-	verboseBlock.WriteString(keptBlock.String())
+	verboseBlock.WriteString(keptBlock)
 	for _, line := range removeLines {
 		fmt.Fprintf(&verboseBlock, "  %s\n", line)
 	}
@@ -229,6 +226,7 @@ func TestCertifiAllowlistDryRun_DefaultAndVerbose(t *testing.T) {
 		SetDryRun(false)
 		SetDryRunOutput(nil)
 		SetDryRunVerbose(false)
+		SetAllowlistFormat("")
 	})
 
 	var buf bytes.Buffer

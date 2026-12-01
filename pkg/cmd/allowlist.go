@@ -20,6 +20,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"strings"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/store"
@@ -99,13 +100,44 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 	return printAllowlistOutcome(stdout)
 }
 
+// AllowlistFormats is the allowlist --format list, in help text and errors.
+const AllowlistFormats = "json, table"
+
+// NormalizeAllowlistFormat accepts table (the default) or json,
+// case-insensitively. An empty value is table. Any other value is an error.
+func NormalizeAllowlistFormat(format string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", store.AllowlistFormatTable:
+		return store.AllowlistFormatTable, nil
+	case store.AllowlistFormatJSON:
+		return store.AllowlistFormatJSON, nil
+	default:
+		return "", fmt.Errorf("unknown format %q (formats: %s)", format, AllowlistFormats)
+	}
+}
+
 // printAllowlistOutcome prints the real-run summary, or only the removed
 // count when --count is set. Dry-run plans, including the kept/removed
 // (and unmatched) summary, are printed by the store so that line stays last.
 // Unmatched fingerprints are listed only when -v / --verbose is set.
+// --format json writes {"count": N} with --count, the dry-run plan from
+// the store, or a compact real-run object; -v has no effect on JSON.
 func printAllowlistOutcome(stdout io.Writer) error {
 	if stdout == nil {
 		stdout = os.Stdout
+	}
+	if store.AllowlistFormat() == store.AllowlistFormatJSON {
+		if store.AllowlistCountOnly() {
+			stats, ok := store.LastAllowlistStats()
+			if !ok {
+				return errors.New("allowlist did not report how many certificates were removed")
+			}
+			return store.WriteAllowlistCountJSON(stdout, stats.Removed)
+		}
+		if store.DryRun() {
+			return nil
+		}
+		return store.WriteAllowlistResultJSON(stdout)
 	}
 	if store.AllowlistCountOnly() {
 		stats, ok := store.LastAllowlistStats()

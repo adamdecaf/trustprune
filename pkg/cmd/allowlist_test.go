@@ -688,3 +688,31 @@ func TestNoBackupError_Platform(t *testing.T) {
 		t.Fatalf("unexpected message %q", err)
 	}
 }
+
+func TestNormalizeAllowlistFormat(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    string
+		wantErr string
+	}{
+		{in: "", want: store.AllowlistFormatTable},
+		{in: "table", want: store.AllowlistFormatTable},
+		{in: "TABLE", want: store.AllowlistFormatTable},
+		{in: " json ", want: store.AllowlistFormatJSON},
+		{in: "JSON", want: store.AllowlistFormatJSON},
+		{in: "text", wantErr: `unknown format "text" (formats: json, table)`},
+		{in: "nope", wantErr: `unknown format "nope" (formats: json, table)`},
+	}
+	for _, tc := range cases {
+		got, err := NormalizeAllowlistFormat(tc.in)
+		if tc.wantErr != "" {
+			if err == nil || err.Error() != tc.wantErr {
+				t.Errorf("%q error = %v, want %s", tc.in, err, tc.wantErr)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%q = %q, %v, want %q", tc.in, got, err, tc.want)
+		}
+	}
+}
