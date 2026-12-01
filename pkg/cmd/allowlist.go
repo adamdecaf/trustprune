@@ -126,6 +126,6 @@ func printAllowlistOutcome(stdout io.Writer) error {
 	if store.DryRunVerbose() {
 		store.WriteUnmatchedAllowlist(stdout, stats.Unmatched)
 	}
-	fmt.Fprintln(stdout, store.AllowlistSummaryLine(stats.Removed, stats.Kept, len(stats.Unmatched)))
+	fmt.Fprintln(stdout, store.AllowlistSummaryLine(stats.Removed, stats.Kept, len(stats.Unmatched), stats.Blocked, stats.BlockedSources))
 	return nil
 }

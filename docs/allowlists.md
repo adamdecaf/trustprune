@@ -57,7 +57,7 @@ Allowlist completed successfully
 128 removed, 40 kept
 ```
 
-The last line is how many certificates were removed or distrusted, and how many were kept. Counts depend on the store. Fingerprints in the file that matched no certificate add `, K unmatched` to that line. `-v` / `--verbose` also lists them under `Unmatched allowlist entries:`. `--count` prints only the removed count.
+The last line is how many certificates were removed or distrusted, and how many were kept. Counts depend on the store. Fingerprints in the file that matched no certificate add `, K unmatched` to that line. Certificates the allowlist named but a built-in denylist or blocklist still removed add `, P allowlisted but blocked (<source>)`. `-v` / `--verbose` also lists unmatched fingerprints under `Unmatched allowlist entries:` and adds a reason to each remove line (`[not in allowlist]`, `[blocklist:mozilla]`, `[deny]`). `--count` prints only the removed count.
 
 You can also apply an allowlist against an application's certificate store:
 

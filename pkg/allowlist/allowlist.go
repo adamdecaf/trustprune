@@ -62,10 +62,18 @@ func (a Allowlist) Matches(inc *x509.Certificate) bool {
 	if Blocklisted(inc) {
 		return false
 	}
+	return a.Named(inc)
+}
 
-	fp := certutil.GetHexSHA256Fingerprint(*inc)
+// Named reports whether cert is listed by this allowlist's fingerprints
+// or countries, ignoring the denylist and blocklists. Matches is false
+// for a named certificate that is denylisted or blocklisted.
+func (a Allowlist) Named(cert *x509.Certificate) bool {
+	if cert == nil {
+		return false
+	}
+	fp := certutil.GetHexSHA256Fingerprint(*cert)
 
-	// check if our allowlist's fingerprints include this certificate.
 	// Comparison ignores case, colons, and spaces (same as Denied).
 	for i := range a.Fingerprints {
 		if sameHex(a.Fingerprints[i], fp) {
@@ -75,16 +83,15 @@ func (a Allowlist) Matches(inc *x509.Certificate) bool {
 
 	// check Country in Subject (ASCII ISO codes only; EqualFold
 	// would otherwise treat Uſ as matching US)
-	for i := range inc.Subject.Country {
+	for i := range cert.Subject.Country {
 		for j := range a.Countries {
-			if isASCIICountryCode(inc.Subject.Country[i]) &&
+			if isASCIICountryCode(cert.Subject.Country[i]) &&
 				isASCIICountryCode(a.Countries[j]) &&
-				strings.EqualFold(inc.Subject.Country[i], a.Countries[j]) {
+				strings.EqualFold(cert.Subject.Country[i], a.Countries[j]) {
 				return true
 			}
 		}
 	}
-
 	return false
 }
 

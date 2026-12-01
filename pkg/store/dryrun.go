@@ -20,7 +20,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -41,9 +43,11 @@ var (
 // fingerprints that equaled no certificate the store considered, in file
 // order, without duplicates.
 type AllowlistStats struct {
-	Kept      int
-	Removed   int
-	Unmatched []string
+	Kept           int
+	Removed        int
+	Unmatched      []string
+	Blocked        int
+	BlockedSources []string
 }
 
 // SetDryRun enables or disables dry-run mode for store mutations.
@@ -131,37 +135,149 @@ func LastAllowlistStats() (AllowlistStats, bool) {
 	if len(out.Unmatched) > 0 {
 		out.Unmatched = append([]string(nil), out.Unmatched...)
 	}
+	if len(out.BlockedSources) > 0 {
+		out.BlockedSources = append([]string(nil), out.BlockedSources...)
+	}
 	return out, true
 }
 
-func recordAllowlistStats(kept, removed int, unmatched []string) {
-	var copied []string
+func recordAllowlistStats(kept, removed int, unmatched []string, blocked int, blockedSources []string) {
+	var copied, sources []string
 	if len(unmatched) > 0 {
 		copied = append([]string(nil), unmatched...)
 	}
+	if len(blockedSources) > 0 {
+		sources = append([]string(nil), blockedSources...)
+	}
 	dryRunMu.Lock()
-	allowlistStats = &AllowlistStats{Kept: kept, Removed: removed, Unmatched: copied}
+	allowlistStats = &AllowlistStats{
+		Kept:           kept,
+		Removed:        removed,
+		Unmatched:      copied,
+		Blocked:        blocked,
+		BlockedSources: sources,
+	}
 	dryRunMu.Unlock()
 }
 
 // AllowlistSummaryLine is the final line of a real allowlist run.
 // When unmatched is greater than zero, the count is appended so a
 // non-verbose run still reports fingerprints that matched nothing.
-func AllowlistSummaryLine(removed, kept, unmatched int) string {
+// When blocked is greater than zero, the count of allowlisted
+// certificates a built-in denylist or blocklist still removed is
+// appended, with the short source names in parentheses.
+func AllowlistSummaryLine(removed, kept, unmatched, blocked int, blockedSources []string) string {
 	s := fmt.Sprintf("%d removed, %d kept", removed, kept)
 	if unmatched > 0 {
 		s += fmt.Sprintf(", %d unmatched", unmatched)
 	}
+	s += allowlistBlockedClause(blocked, blockedSources)
 	return s
 }
 
-// allowlistDryRunSummaryLine is the final line of an allowlist dry-run plan.
-func allowlistDryRunSummaryLine(kept, removed, unmatched int) string {
+// AllowlistDryRunSummaryLine is the final line of an allowlist dry-run plan.
+func AllowlistDryRunSummaryLine(kept, removed, unmatched, blocked int, blockedSources []string) string {
 	s := fmt.Sprintf("dry-run: %d kept, %d removed", kept, removed)
 	if unmatched > 0 {
 		s += fmt.Sprintf(", %d unmatched", unmatched)
 	}
+	s += allowlistBlockedClause(blocked, blockedSources)
 	return s
+}
+
+func allowlistBlockedClause(blocked int, sources []string) string {
+	if blocked <= 0 {
+		return ""
+	}
+	src := strings.Join(sources, ", ")
+	if src == "" {
+		src = "blocklist"
+	}
+	return fmt.Sprintf(", %d allowlisted but blocked (%s)", blocked, src)
+}
+
+// AllowlistedButBlocked counts certificates that the allowlist names
+// but a built-in denylist or blocklist still caused to be removed.
+// Sources are unique short names in a stable order: deny, then the
+// BlocklistIDs order (chromium, mozilla, onecrl, apple, ccadb, microsoft).
+func AllowlistedButBlocked(al allowlist.Allowlist, removed []*x509.Certificate) (int, []string) {
+	var n int
+	seen := make(map[string]struct{})
+	var sources []string
+	add := func(id string) {
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		sources = append(sources, id)
+	}
+	for _, c := range removed {
+		if c == nil || !al.Named(c) {
+			continue
+		}
+		blocked := false
+		if denied, _ := allowlist.Denied(c); denied {
+			blocked = true
+			add("deny")
+		}
+		for _, id := range allowlist.BlocklistIDs(c) {
+			blocked = true
+			add(id)
+		}
+		if blocked {
+			n++
+		}
+	}
+	return n, sources
+}
+
+// RemoveReasonSuffix is appended to a verbose remove/distrust line.
+// Certificates not named in the allowlist are labeled "not in allowlist".
+// Denylist and blocklist hits use the same labels as list (deny,
+// distrusted, blocklist:<id>).
+func RemoveReasonSuffix(c *x509.Certificate, al allowlist.Allowlist) string {
+	if c == nil {
+		return ""
+	}
+	var parts []string
+	if !al.Named(c) {
+		parts = append(parts, "not in allowlist")
+	}
+	parts = append(parts, allowlist.ListLabels(c, time.Time{})...)
+	if len(parts) == 0 {
+		return ""
+	}
+	return " [" + strings.Join(parts, ", ") + "]"
+}
+
+func withRemoveReasons(details []string, removed []*x509.Certificate, al allowlist.Allowlist) []string {
+	if len(details) == 0 || len(removed) == 0 {
+		return details
+	}
+	suffix := make(map[string]string, len(removed))
+	for _, c := range removed {
+		if c == nil {
+			continue
+		}
+		fp := certutil.GetHexSHA256Fingerprint(*c)
+		if s := RemoveReasonSuffix(c, al); s != "" {
+			suffix[fp] = s
+		}
+	}
+	if len(suffix) == 0 {
+		return details
+	}
+	out := make([]string, len(details))
+	for i, line := range details {
+		out[i] = line
+		for fp, s := range suffix {
+			if strings.Contains(line, fp) && !strings.Contains(line, s) {
+				out[i] = line + s
+				break
+			}
+		}
+	}
+	return out
 }
 
 // WriteUnmatchedAllowlist lists fingerprints that matched no certificate.
@@ -219,12 +335,13 @@ func unmatchedAllowlistFingerprints(fingerprints []string, groups ...[]*x509.Cer
 // It returns true when the caller must not write.
 func finishAllowlist(al allowlist.Allowlist, storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras, details []string) bool {
 	unmatched := unmatchedAllowlistFingerprints(al.Fingerprints, kept, removed)
-	recordAllowlistStats(len(kept), len(removed), unmatched)
+	blocked, blockedSources := AllowlistedButBlocked(al, removed)
+	recordAllowlistStats(len(kept), len(removed), unmatched, blocked, blockedSources)
 	if !DryRun() {
 		return false
 	}
 	if !AllowlistCountOnly() {
-		reportAllowlistDryRun(storeName, path, kept, removed, rawKeep, extras, details, unmatched)
+		reportAllowlistDryRun(storeName, path, kept, removed, rawKeep, extras, details, unmatched, blocked, blockedSources, al)
 	}
 	return true
 }
@@ -292,7 +409,7 @@ func reportDryRunCerts(prefix string, certs []*x509.Certificate) []string {
 // the summary stays last. The unmatched count is always in the summary
 // when it is greater than zero. Kept is omitted when there is nothing
 // to list.
-func reportAllowlistDryRun(storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras, details, unmatched []string) {
+func reportAllowlistDryRun(storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras, details, unmatched []string, blocked int, blockedSources []string, al allowlist.Allowlist) {
 	w := dryRunWriter()
 	if path != "" {
 		fmt.Fprintf(w, "dry-run: would remove certificates from %s at %s\n", storeName, path)
@@ -312,13 +429,13 @@ func reportAllowlistDryRun(storeName, path string, kept, removed []*x509.Certifi
 		}
 	}
 	if DryRunVerbose() {
-		for _, line := range details {
+		for _, line := range withRemoveReasons(details, removed, al) {
 			fmt.Fprintf(w, "  %s\n", line)
 		}
 		WriteUnmatchedAllowlist(w, unmatched)
 	}
 	fmt.Fprintln(w, "dry-run: no changes made")
-	fmt.Fprintln(w, allowlistDryRunSummaryLine(len(kept), len(removed), len(unmatched)))
+	fmt.Fprintln(w, AllowlistDryRunSummaryLine(len(kept), len(removed), len(unmatched), blocked, blockedSources))
 }
 
 func reportKeptRawPEM(entries []certutil.PEMEntry) []string {
