@@ -239,7 +239,7 @@ func writeFirefoxCertDB(t *testing.T, dir, name string, mtime time.Time) {
 
 func TestStoreFirefix__info(t *testing.T) {
 	st := FirefoxStore()
-	if _, ok := st.(emptyStore); ok {
+	if _, ok := st.(missingStore); ok {
 		t.Skip("no firefox profile")
 	}
 

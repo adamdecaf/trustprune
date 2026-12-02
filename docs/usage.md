@@ -42,6 +42,8 @@ trustprune apps
 trustprune apps --format json
 ```
 
+An app that is not found is reported as `not-found`. Running `list`, `backup`, `restore`, `add`, or `allowlist` with `--app` for that app exits 1 with an `ERROR:` that names the app and what was looked for, for example `ERROR: firefox: store not found: no Firefox profile with a cert9.db or cert8.db`. Nothing is written. Commands that sweep several browsers, such as `gen-allowlist --from browsers`, skip a browser that is not installed and print nothing about it.
+
 | Flag | Meaning |
 |------|---------|
 | `--format json` | Emit a JSON array of `{name, found, path}` objects (default is a header row then one aligned line per store). An installed guide-only app adds `guide_only: true` (Foxit). |

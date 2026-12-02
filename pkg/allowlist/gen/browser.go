@@ -74,9 +74,15 @@ func FromAllBrowsers() ([]*url.URL, error) {
 }
 
 func BrowserCAs() ([]*x509.Certificate, error) {
+	return browserCAs(store.ForApp)
+}
+
+// browserCAs lists the trusted roots of each browser store forApp returns.
+// A browser with no store on this machine is skipped.
+func browserCAs(forApp func(string) (store.Store, error)) ([]*x509.Certificate, error) {
 	pool := certutil.Pool{}
 	for i := range browserNames {
-		st, err := store.ForApp(browserNames[i])
+		st, err := forApp(browserNames[i])
 		if err != nil {
 			if debug {
 				fmt.Printf("DEBUG: error getting hard-coded browser %s, err=%v\n", browserNames[i], err)
@@ -86,9 +92,15 @@ func BrowserCAs() ([]*x509.Certificate, error) {
 		certs, err := st.List(&store.ListOptions{
 			Trusted: true,
 		})
-		if err == nil {
-			pool.AddCertificates(certs)
+		if err != nil {
+			// A browser that is not installed has no store to read. Skip it
+			// without a message unless DEBUG is set.
+			if debug {
+				fmt.Printf("DEBUG: skipping %s trust store, err=%v\n", browserNames[i], err)
+			}
+			continue
 		}
+		pool.AddCertificates(certs)
 	}
 	return pool.GetCertificates(), nil
 }
