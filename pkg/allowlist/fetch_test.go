@@ -575,8 +575,14 @@ func TestFromPathOrURL_ErrorsDoNotLeakPassword(t *testing.T) {
 			want:    "timeout",
 			timeout: true,
 			setup: func(t *testing.T) (string, FetchOptions) {
+				// Block until the test ends, not until the request
+				// context is canceled. Waiting on r.Context().Done()
+				// lets the handler return after Client.Timeout, and
+				// net/http may still write a 200 with an empty body.
+				// FromBytes accepts empty YAML, so FromPathOrURL can
+				// succeed and the test fails with "expected error".
 				srv := tlsAllowlistServer(t, func(w http.ResponseWriter, r *http.Request) {
-					<-r.Context().Done()
+					<-t.Context().Done()
 				})
 				client := srv.Client()
 				client.Timeout = 50 * time.Millisecond
