@@ -30,11 +30,15 @@ import (
 type getter func() ([]*url.URL, error)
 
 var (
+	// browserGetters read history from every browser. Chrome and the other
+	// Chromium-family browsers are added in init.
 	browserGetters = []getter{
-		chrome,
 		firefox,
 		safari,
 	}
+	// browserNames are the browsers with a certificate store to list in
+	// BrowserCAs. Chromium-family browsers share the platform trust store
+	// that chrome reports.
 	browserNames = []string{"chrome", "firefox", "safari"}
 
 	// Don't collect history items older than this threshold
@@ -42,6 +46,9 @@ var (
 )
 
 func init() {
+	for _, b := range chromiumBrowsers {
+		browserGetters = append(browserGetters, chromiumGetter(b))
+	}
 	t, err := time.ParseDuration(fmt.Sprintf("-%dh", 90*24)) // 90 days * 24 hours
 	if err != nil {
 		panic(err) //nolint:forbidigo
@@ -106,9 +113,11 @@ func browserCAs(forApp func(string) (store.Store, error)) ([]*x509.Certificate, 
 }
 
 func FromBrowser(name string) (urls []*url.URL, err error) {
+	if b, ok := chromiumBrowserByName(name); ok {
+		urls, err = chromiumGetter(b)()
+		return distinct(urls), err
+	}
 	switch strings.ToLower(name) {
-	case "chrome":
-		urls, err = chrome()
 	case "firefox":
 		urls, err = firefox()
 	case "safari":

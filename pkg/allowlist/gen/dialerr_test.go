@@ -77,7 +77,9 @@ func TestScanHTTPSHost__untrustedIssuer(t *testing.T) {
 	if ok {
 		t.Fatal("an untrusted chain recorded a CA")
 	}
-	if !strings.HasPrefix(out, "NOTE: skipping 127.0.0.1: certificate issuer ") || !strings.Contains(out, "is not in the trust store") {
+	// The reason depends on the platform verifier: an unknown issuer, or a
+	// certificate it rejects another way. It always starts with "certificate".
+	if !strings.HasPrefix(out, "NOTE: skipping 127.0.0.1: certificate ") {
 		t.Fatalf("output %q", out)
 	}
 	if strings.Contains(out, "Unable to get certificates") {

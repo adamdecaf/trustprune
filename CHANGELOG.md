@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- `gen-allowlist --from browsers` reads history from Brave, Edge, Arc, Vivaldi, Opera, Chromium, and Chrome Beta as well as Chrome, on macOS, Linux, and Windows, from every profile. Each can be selected on its own, for example `--from brave`. The `History` file is copied before it is read because the browser keeps it locked.
+
 ### Fixed
 
 - `gen-allowlist` no longer prints a bare `Unable to get certificates for <host>` for every host it cannot read. A host whose certificate does not verify (for example `gg.apple.com`, which presents a certificate from a private Apple root with no subject alternative names) prints a note that says why. A refused connection, a timeout, or a TLS error names the reason. A name that does not resolve prints nothing, and `--stats` counts failures by reason.
-
 - A browser store that is not installed no longer prints "This implementation is currently stubbed". `gen-allowlist --from browsers` skips it silently. `list`, `backup`, `restore`, `add`, and `allowlist` with `--app chrome` or `--app firefox` on a machine without that store exit 1 with an error that names the app and what was looked for.
 
 ## 1.0.0 - 2026-12-02

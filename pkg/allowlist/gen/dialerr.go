@@ -71,10 +71,18 @@ func classifyDialError(err error) dialFailure {
 	}
 
 	var netErr net.Error
-	if errors.Is(err, syscall.ECONNREFUSED) || (errors.As(err, &netErr) && netErr.Timeout()) {
+	if refused(err) || (errors.As(err, &netErr) && netErr.Timeout()) {
 		return dialFailure{class: failUnreachable, detail: unreachableDetail(err)}
 	}
 	return dialFailure{class: failTLS, detail: err.Error()}
+}
+
+// wsaeconnrefused is WSAECONNREFUSED, the Windows refused-connection error,
+// which is not the same value as syscall.ECONNREFUSED there.
+const wsaeconnrefused = syscall.Errno(10061)
+
+func refused(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, wsaeconnrefused)
 }
 
 func unreachableDetail(err error) string {
@@ -82,7 +90,10 @@ func unreachableDetail(err error) string {
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return "connection timed out"
 	}
-	return "connection refused"
+	if refused(err) {
+		return "connection refused"
+	}
+	return "connection failed"
 }
 
 // untrustedDetail names the issuer when the server sent a certificate.

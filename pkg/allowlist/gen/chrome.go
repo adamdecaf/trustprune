@@ -15,32 +15,14 @@
 package gen
 
 import (
-	"errors"
 	"net/url"
-	"path/filepath"
 	"time"
 
-	"github.com/adamdecaf/trustprune/pkg/file"
 	"github.com/go-sqlite/sqlite3"
 )
 
-var (
-	chromeProfileLocations = []string{
-		filepath.Join(file.HomeDir(), ".config/google-chrome/History"),                              // Google Chrome
-		filepath.Join(file.HomeDir(), ".config/chromium/History"),                                   // Chromium
-		filepath.Join(file.HomeDir(), `/Library/Application Support/Google/Chrome/Default/History`), // OSX not signed in
-		// TODO(adam): Win 8+: C:\Users\%USERNAME%\AppData\Local\Google\Chrome\User Data\Default\Preferences
-	}
-)
-
-func chrome() ([]*url.URL, error) {
-	db, err := findChromeHistoryDB()
-	if err != nil {
-		return nil, err
-	}
-	return getChromeUrls(db)
-}
-
+// getChromeUrls reads the urls table of a Chrome-format History database.
+// Every Chromium-family browser uses this format.
 func getChromeUrls(db *sqlite3.DbFile) ([]*url.URL, error) {
 	getter := func(rec sqlite3.Record) *record {
 		u, _ := rec.Values[1].(string)
@@ -56,14 +38,5 @@ func getChromeUrls(db *sqlite3.DbFile) ([]*url.URL, error) {
 			VisistedAt: when,
 		}
 	}
-	return getSqliteHistoryUrls(db, "Chrome", "urls", getter, oldestBrowserHistoryItemDate)
-}
-
-func findChromeHistoryDB() (*sqlite3.DbFile, error) {
-	for i := range chromeProfileLocations {
-		if file.Exists(chromeProfileLocations[i]) {
-			return sqlite3.Open(chromeProfileLocations[i])
-		}
-	}
-	return nil, errors.New("unable to find chrome History file")
+	return getSqliteHistoryUrls(db, "Chromium", "urls", getter, oldestBrowserHistoryItemDate)
 }
