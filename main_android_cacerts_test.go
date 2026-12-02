@@ -303,8 +303,8 @@ func TestAppsShowsAndroidGuideOnly(t *testing.T) {
 	if res.code != 0 {
 		t.Fatalf("json code=%d stdout=%s stderr=%s", res.code, res.stdout, res.stderr)
 	}
-	if !strings.Contains(res.stdout, `"name": "android"`) || !strings.Contains(res.stdout, `"guideOnly": true`) {
-		t.Fatalf("apps json missing android guideOnly:\n%s", res.stdout)
+	if !strings.Contains(res.stdout, `"name": "android"`) || !strings.Contains(res.stdout, `"guide_only": true`) {
+		t.Fatalf("apps json missing android guide_only:\n%s", res.stdout)
 	}
 }
 

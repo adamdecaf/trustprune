@@ -43,7 +43,7 @@ trustprune apps --format json
 
 | Flag | Meaning |
 |------|---------|
-| `--format json` | Emit a JSON array of `{name, found, path}` objects (default is a header row then one aligned line per store). An installed guide-only app adds `guideOnly: true` (Foxit). |
+| `--format json` | Emit a JSON array of `{name, found, path}` objects (default is a header row then one aligned line per store). An installed guide-only app adds `guide_only: true` (Foxit). |
 
 Default terse output looks like:
 
@@ -640,7 +640,7 @@ ERROR: https://untrusted.example: unknown authority
 
 ## diff
 
-Compare two certificate files. The first path is the left side and the second path is the right side. There is no network access. Each file is PEM or DER. Comments around a PEM `CERTIFICATE` block are ignored, as are other PEM block types. DER is one certificate. A file with no certificate is an error.
+Compare two certificate files. The first path is the left side and the second path is the right side. There is no network access. Each file is decoded the same way as `list --file`: PEM, DER, an Apple configuration profile (`.mobileconfig`: unsigned XML or a signed CMS/PKCS#7 wrapper; the signature is not verified), Mozilla `certdata.txt`, or a gzip-compressed form of those (a `.gz` suffix or a gzip magic header). Comments around a PEM `CERTIFICATE` block are ignored, as are other PEM block types. DER is one certificate. A file with no certificate is an error.
 
 When both files contain one certificate, diff prints the fields that differ. When either file contains more than one certificate, diff compares the bundles by SHA-256 fingerprint. A certificate only in the left file is removed. A certificate only in the right file is added. Duplicates inside one file count once.
 

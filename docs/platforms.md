@@ -112,7 +112,7 @@ Store layout, network security config, and remaining follow-up are in the [resea
 
 `--app foxit` detects Foxit PDF Editor and Foxit PDF Reader so `trustprune apps` can report the install. PDF signature trust in Foxit is separate from the OS TLS store. trustprune prints where that trust comes from and how to change it in the app. It does not list, back up, or prune Foxit.
 
-`apps` shows `guide only` when an install is found, with the executable or `.app` bundle in PATH. JSON adds `"guideOnly": true`. A machine with no install shows `not-found`. On Linux and other systems the row is `not-found`: a current Foxit build for Linux is **unverified**, and those systems are not probed.
+`apps` shows `guide only` when an install is found, with the executable or `.app` bundle in PATH. JSON adds `"guide_only": true`. A machine with no install shows `not-found`. On Linux and other systems the row is `not-found`: a current Foxit build for Linux is **unverified**, and those systems are not probed.
 
 #### Where trust comes from
 
