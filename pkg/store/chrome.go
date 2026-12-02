@@ -46,7 +46,15 @@ func ChromeStore() Store {
 			return NssStore("chrome", chromeVersion(), where)
 		}
 	}
-	return emptyStore{}
+	return newMissingStore("chrome", "Chrome", chromeMissingLooked())
+}
+
+// chromeMissingLooked says what ChromeStore searched for on this OS.
+func chromeMissingLooked() string {
+	if runtime.GOOS == "linux" {
+		return "NSS database at ~/.pki/nssdb"
+	}
+	return "Chrome trust store on " + runtime.GOOS
 }
 
 type chromeStore struct {

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A browser store that is not installed no longer prints "This implementation is currently stubbed". `gen-allowlist --from browsers` skips it silently. `list`, `backup`, `restore`, `add`, and `allowlist` with `--app chrome` or `--app firefox` on a machine without that store exit 1 with an error that names the app and what was looked for.
+
 ## 1.0.0 - 2026-12-02
 
 The features of this release match 0.2.0. 1.0 marks the CLI flags and output formats as stable going forward under semantic versioning. This release makes no new claims beyond that stability.

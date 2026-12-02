@@ -38,7 +38,7 @@ func FirefoxStore() Store {
 	if len(dirs) > 0 {
 		return NssStore("firefox", firefoxVersion(), dirs[0])
 	}
-	return emptyStore{}
+	return newMissingStore("firefox", "Firefox", "Firefox profile with a cert9.db or cert8.db")
 }
 
 // FirefoxProfileDirs returns NSS profile directories under the given home

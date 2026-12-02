@@ -119,8 +119,12 @@ func TestAllowlist_NoBackupRefusesBeforeWrite(t *testing.T) {
 				name += "/dry-run"
 			}
 			t.Run(name, func(t *testing.T) {
-				if _, err := store.ForApp(app); app != "" && err != nil {
+				if st, err := store.ForApp(app); app != "" && err != nil {
 					t.Skipf("app %s not available: %v", app, err)
+				} else if app != "" {
+					if _, err := st.GetLatestBackup(); errors.Is(err, store.ErrStoreNotFound) {
+						t.Skipf("app %s not installed: %v", app, err)
+					}
 				}
 				home, storeDir, alPath := allowlistNoBackupEnv(t)
 				var plan bytes.Buffer
