@@ -115,7 +115,7 @@ func ParseBytes(body []byte) ([]*x509.Certificate, error) {
 		}
 		b = bytes.TrimSpace(trimBOM(inner))
 		if len(b) == 0 {
-			return nil, signedProfileError(fmt.Errorf("empty encapsulated content"))
+			return nil, ErrSignedProfile
 		}
 	}
 	if looksLikeCMS(b) {

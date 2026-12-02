@@ -92,6 +92,34 @@ func TestListCertsFromFileMobileconfig(t *testing.T) {
 	}
 }
 
+func TestListCertsFromFileSignedMobileconfigUnwrapError(t *testing.T) {
+	t.Parallel()
+
+	// DER SEQUENCE that embeds a plist marker but is not parseable
+	// SignedData. The CLI error must include the openssl hint and
+	// must not append an encoding/asn1 structure dump.
+	junk := []byte{0x30, 0x0c, 0xff, 0xfe}
+	junk = append(junk, []byte("<plist version=\"1.0\">")...)
+	path := filepath.Join(t.TempDir(), "signed.mobileconfig")
+	if err := os.WriteFile(path, junk, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := ListCertsFromFile(path, &ui.Config{})
+	if err == nil {
+		t.Fatal("expected unwrap error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, path) {
+		t.Fatalf("error should name the file: %q", msg)
+	}
+	if !strings.Contains(msg, "openssl smime -verify -noverify -inform DER") {
+		t.Fatalf("missing openssl hint: %q", msg)
+	}
+	if strings.Contains(msg, "defaultValue") || strings.Contains(msg, "RawContent") || strings.Contains(msg, "asn1:") {
+		t.Fatalf("error leaked parser internals: %q", msg)
+	}
+}
+
 func TestListCertsFromFileParseErrors(t *testing.T) {
 	t.Parallel()
 
