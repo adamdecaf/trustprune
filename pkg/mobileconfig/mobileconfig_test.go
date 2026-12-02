@@ -379,14 +379,61 @@ func TestParseSignedCMSProfileUnwrapError(t *testing.T) {
 		t.Fatal("DER wrapper with an embedded plist should look like a mobileconfig")
 	}
 	_, err := ParseBytes(junk)
+	assertPublicSignedProfileError(t, err)
+	if strings.Contains(err.Error(), "invalid UTF-8") {
+		t.Fatalf("should not fall through to the XML parser: %v", err)
+	}
+}
+
+func TestParseSignedCMSProfileHidesASN1Dump(t *testing.T) {
+	t.Parallel()
+	// Valid ContentInfo / SignedData OID whose [0] payload is an
+	// OCTET STRING, not a SignedData structure. encapsulatedContent
+	// then returns a verbose encoding/asn1 dump; ParseBytes must not
+	// surface that dump.
+	payload, err := asn1.Marshal(bytes.Repeat([]byte{0xaa}, 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := asn1.Marshal(cmsContentInfo{
+		ContentType: oidSignedData,
+		Content:     asn1.RawValue{Class: 2, Tag: 0, IsCompound: true, Bytes: payload},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ci cmsContentInfo
+	if _, err := asn1.Unmarshal(der, &ci); err != nil {
+		t.Fatal(err)
+	}
+	_, parseErr := encapsulatedContent(ci)
+	if parseErr == nil {
+		t.Fatal("fixture must fail to parse as SignedData")
+	}
+	if !strings.Contains(parseErr.Error(), "asn1:") && !strings.Contains(parseErr.Error(), "defaultValue") {
+		t.Fatalf("fixture must produce an asn1 parse dump, got %v", parseErr)
+	}
+
+	_, err = ParseBytes(der)
+	assertPublicSignedProfileError(t, err)
+}
+
+func assertPublicSignedProfileError(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected error")
+	}
 	if !errors.Is(err, ErrSignedProfile) {
 		t.Fatalf("got %v, want ErrSignedProfile", err)
 	}
+	if err.Error() != ErrSignedProfile.Error() {
+		t.Fatalf("error %q should be exactly %q", err.Error(), ErrSignedProfile.Error())
+	}
+	if strings.Contains(err.Error(), "defaultValue") || strings.Contains(err.Error(), "RawContent") || strings.Contains(err.Error(), "asn1:") {
+		t.Fatalf("error leaked parser internals: %v", err)
+	}
 	if !strings.Contains(err.Error(), "openssl smime -verify -noverify -inform DER") {
 		t.Fatalf("missing openssl hint: %v", err)
-	}
-	if strings.Contains(err.Error(), "invalid UTF-8") {
-		t.Fatalf("should not fall through to the XML parser: %v", err)
 	}
 }
 

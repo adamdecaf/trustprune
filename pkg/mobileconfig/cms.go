@@ -32,7 +32,9 @@ const unwrapHint = "openssl smime -verify -noverify -inform DER -in profile.mobi
 
 // ErrSignedProfile is returned when a CMS/PKCS#7 wrapper is detected but
 // the embedded plist cannot be extracted. The error text includes an
-// openssl smime command. Signature verification is not attempted.
+// openssl smime command and does not include parser internals (for
+// example encoding/asn1 structure dumps). Signature verification is
+// not attempted.
 var ErrSignedProfile = errors.New("mobileconfig: signed profile could not be unwrapped; extract the plist with: " + unwrapHint)
 
 type cmsContentInfo struct {
@@ -50,13 +52,6 @@ type cmsSignedData struct {
 type cmsEncapsulatedContent struct {
 	EContentType asn1.ObjectIdentifier
 	EContent     asn1.RawValue `asn1:"explicit,optional,tag:0"`
-}
-
-func signedProfileError(err error) error {
-	if err == nil {
-		return ErrSignedProfile
-	}
-	return fmt.Errorf("%w: %w", ErrSignedProfile, err)
 }
 
 func pemCMSBytes(b []byte) (der []byte, isPEM bool) {
@@ -116,23 +111,23 @@ func unwrapCMS(body []byte) (inner []byte, ok bool, err error) {
 	b := bytes.TrimSpace(trimBOM(body))
 	if der, isPEM := pemCMSBytes(b); isPEM {
 		if len(der) == 0 {
-			return nil, true, signedProfileError(fmt.Errorf("empty PEM block"))
+			return nil, true, ErrSignedProfile
 		}
 		b = der
 	}
 	ci := signedDataContent(b)
 	if ci == nil {
 		if len(b) > 0 && b[0] == 0x30 && containsPlistMarker(b) {
-			return nil, true, signedProfileError(fmt.Errorf("CMS structure could not be parsed"))
+			return nil, true, ErrSignedProfile
 		}
 		return nil, false, nil
 	}
 	inner, err = encapsulatedContent(*ci)
 	if err != nil {
-		return nil, true, signedProfileError(err)
+		return nil, true, ErrSignedProfile
 	}
 	if len(bytes.TrimSpace(trimBOM(inner))) == 0 {
-		return nil, true, signedProfileError(fmt.Errorf("empty encapsulated content"))
+		return nil, true, ErrSignedProfile
 	}
 	return inner, true, nil
 }
