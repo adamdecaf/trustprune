@@ -8,10 +8,15 @@ baseurl: ""
 
 remote_theme: just-the-docs/just-the-docs@v0.12.0
 
+# jekyll-sitemap and jekyll-feed are on the GitHub Pages plugin
+# whitelist; this site is built by Pages from docs/, not a custom
+# Actions workflow.
 plugins:
   - jekyll-remote-theme
   - jekyll-seo-tag
   - jekyll-include-cache
+  - jekyll-sitemap
+  - jekyll-feed
 
 # Header logo (just-the-docs) and JSON-LD logo (jekyll-seo-tag).
 logo: "/images/brand/logo.png"
