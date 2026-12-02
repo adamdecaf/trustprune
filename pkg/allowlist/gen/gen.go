@@ -248,11 +248,11 @@ func scanHTTPSHost(authorities *CAs, u *url.URL, dnsName string, sysRoots *x509.
 	cas := authorities.findSigners(dnsName)
 	if len(cas) == 0 {
 		// We didn't find an existing CA, so we need to get one
-		chain := getChain(u, sysRoots, stats)
+		chain, fail := getChainReason(u, sysRoots, stats)
 		if len(chain) == 0 {
 			// didn't find chain, but that's not a huge deal as
 			// the remote endpoint could be unreachable
-			fmt.Printf("WARNING: Unable to get certificates for %s\n", dnsName)
+			reportSkippedHost(dnsName, fail)
 			return false
 		}
 
@@ -278,6 +278,32 @@ func scanHTTPSHost(authorities *CAs, u *url.URL, dnsName string, sysRoots *x509.
 // the attempt and DNS and connect+handshake timings. Nil stats dials
 // with tls.DialWithDialer and records nothing.
 func getChain(u *url.URL, roots *x509.CertPool, stats *ScanStats) chain {
+	c, _ := getChainReason(u, roots, stats)
+	return c
+}
+
+// reportSkippedHost says why a host was left out. A name that does not
+// resolve is counted in --stats and printed only under DEBUG. A server with
+// a certificate that does not verify, such as one from a private root, is a
+// note. Anything else is a warning that names the reason.
+func reportSkippedHost(host string, fail *dialFailure) {
+	switch {
+	case fail == nil:
+		fmt.Printf("WARNING: Unable to get certificates for %s\n", host)
+	case fail.class == failResolve:
+		if debug {
+			fmt.Printf("allowlist/gen: skipping %s: %s\n", host, fail.detail)
+		}
+	case fail.class == failUntrusted:
+		fmt.Printf("NOTE: skipping %s: %s\n", host, fail.detail)
+	default:
+		fmt.Printf("WARNING: Unable to get certificates for %s: %s\n", host, fail.detail)
+	}
+}
+
+// getChainReason is getChain and also returns why a dial failed. The
+// failure is nil when the chain was read.
+func getChainReason(u *url.URL, roots *x509.CertPool, stats *ScanStats) (chain, *dialFailure) {
 	cfg := &tls.Config{
 		InsecureSkipVerify: skipVerify,
 	}
@@ -312,13 +338,14 @@ func getChain(u *url.URL, roots *x509.CertPool, stats *ScanStats) chain {
 		if debug {
 			fmt.Printf("allowlist/gen: getChain: error establishing tls conn with %q err=%v\n", addr, err)
 		}
-		stats.noteFailure(host)
-		return nil
+		fail := classifyDialError(err)
+		stats.noteFailureClass(host, fail.class)
+		return nil, &fail
 	}
 	defer func() { _ = conn.Close() }()
 	stats.noteSuccess()
 
-	return conn.ConnectionState().PeerCertificates
+	return conn.ConnectionState().PeerCertificates, nil
 }
 
 // gate is a worker pool impl

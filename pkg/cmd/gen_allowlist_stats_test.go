@@ -241,3 +241,21 @@ func TestGenerateAllowlistStatsHTTPOnlyFile(t *testing.T) {
 		t.Fatalf("stats printed with no TLS dial:\n%s", buf.String())
 	}
 }
+
+func TestFormatAllowlistStatsFailedByReason(t *testing.T) {
+	out := formatAllowlistStats(gen.ScanSnapshot{
+		Failed: 6,
+		FailedByReason: map[string]int{
+			"certificate not trusted": 1,
+			"does not resolve":        3,
+			"tls error":               2,
+		},
+	})
+	want := "failed by reason: does not resolve 3, certificate not trusted 1, tls error 2\n"
+	if !strings.Contains(out, want) {
+		t.Fatalf("missing %q in\n%s", want, out)
+	}
+	if strings.Contains(formatAllowlistStats(gen.ScanSnapshot{}), "failed by reason") {
+		t.Fatal("empty snapshot printed a reason line")
+	}
+}

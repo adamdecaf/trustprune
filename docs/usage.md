@@ -453,6 +453,8 @@ Chrome, Chromium, Brave, Edge, Vivaldi, Arc, and Opera history is read from the 
 | Arc | `Arc/User Data` | not available | `%LOCALAPPDATA%\Packages\TheBrowserCompany.Arc_ttt1ap7aakyb4\LocalCache\Local\Arc\User Data` |
 | Opera | `com.operasoftware.Opera`, `com.operasoftware.OperaGX` | `opera`, and the Flatpak copy | `%APPDATA%\Opera Software\Opera Stable`, `Opera GX Stable` |
 
+When a host cannot be read, `gen-allowlist` says why and leaves it out of the allowlist. A server that answers TLS with a certificate that does not verify against the trust store used for the scan, such as one from a private root or one with no subject alternative names, prints `NOTE: skipping <host>: <reason>`, for example `certificate issuer <name> is not in the trust store`. A refused connection, a timeout, or another TLS error prints `WARNING: Unable to get certificates for <host>: <reason>`. A name that does not resolve prints nothing, or one line under `DEBUG=1`. `--stats` adds a `failed by reason:` line.
+
 Without `--out`, `gen-allowlist` prints `ERROR: required flag --out not set` and exits with status 2. With `--out` but none of `--from`, `--file`, `--hosts`, or `--presets`, it prints usage and exits 0. `--stats` alone does not count as a source. `--presets` and `--no-presets` together are a usage error (exit 2).
 
 ## create
