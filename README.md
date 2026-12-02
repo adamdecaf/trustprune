@@ -257,7 +257,7 @@ Cross-platform binaries: `make linux`, `make osx`, `make win`, or `make dist`. C
 
 ## Contributing
 
-Help with docs, bugfixes, tests, and new or deeper store support is welcome. One focused PR at a time works best.
+Help with docs, bugfixes, tests, and new or deeper store support is welcome. One focused PR at a time works best. The release plan is in [ROADMAP.md](ROADMAP.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the make gates, CI, and secret scan.
 
