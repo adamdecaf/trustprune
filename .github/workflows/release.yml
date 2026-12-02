@@ -38,14 +38,6 @@ jobs:
           build windows amd64 trustprune-amd64.exe
           build windows arm64 trustprune-arm64.exe
 
-          # cert-manage remains a same-binary alias through 0.2.x.
-          cp dist/trustprune-linux-amd64 dist/cert-manage-linux-amd64
-          cp dist/trustprune-linux-arm64 dist/cert-manage-linux-arm64
-          cp dist/trustprune-osx-amd64 dist/cert-manage-osx-amd64
-          cp dist/trustprune-osx-arm64 dist/cert-manage-osx-arm64
-          cp dist/trustprune-amd64.exe dist/cert-manage-amd64.exe
-          cp dist/trustprune-arm64.exe dist/cert-manage-arm64.exe
-
           (
             cd dist
             sha256sum -- * > checksums.txt
