@@ -1,0 +1,34 @@
+# Roadmap
+
+[v1.0.0](https://github.com/adamdecaf/trustprune/releases/tag/v1.0.0) shipped on 2 December 2026, after [v0.2.0](https://github.com/adamdecaf/trustprune/releases/tag/v0.2.0) the same day. This file is the plan for the next release. It is not a promise that a prune is harmless, that every CA is covered, or that a change will survive an OS or package update.
+
+The [v1.1.0 milestone](https://github.com/adamdecaf/trustprune/milestone/12) is the tracker for the items below.
+
+## Shipped in v1.0.0
+
+Highlights; the full list is in [CHANGELOG.md](CHANGELOG.md) and on the [v1.0.0 release](https://github.com/adamdecaf/trustprune/releases/tag/v1.0.0).
+
+- List, backup, allowlist, restore, and related commands on Linux, macOS, and Windows, with application stores documented in [Platforms](https://trustprune.com/platforms.html). The Windows platform store is still list-only: allowlist, backup, add, and restore do not change it.
+- Two hosted [baseline allowlists](https://trustprune.com/allowlists.html#baseline-allowlists): [mozilla-included.yaml](https://trustprune.com/downloads/allowlists/mozilla-included.yaml) and [web.yaml](https://trustprune.com/downloads/allowlists/web.yaml) (a large Tranco sample, not a full top-1-million scan).
+- Built-in blocklists and a denylist (Mozilla `certdata.txt` and OneCRL, Apple blocked certificates, Chromium, CCADB, Microsoft disabled roots, and a hand-curated denylist).
+
+## v1.1.0
+
+A focused set, not a dump of every open issue.
+
+1. **Finish the remaining baseline-allowlist work** ([#156](https://github.com/adamdecaf/trustprune/issues/156) is the tracker).
+   - [Ship a full top-1-million web baseline](https://github.com/adamdecaf/trustprune/issues/536)
+   - [Ship an observed-scan baseline from a public dataset](https://github.com/adamdecaf/trustprune/issues/537), or document that no suitable public source exists
+   - [Sign hosted baseline downloads](https://github.com/adamdecaf/trustprune/issues/538) so they can be verified
+2. **New store: list the Chrome Root Store on macOS and Windows** ([#539](https://github.com/adamdecaf/trustprune/issues/539)). Today `--app chrome` wraps the platform store on those OSes; that is not Chrome's own root inventory.
+3. **Submit trustprune to awesome lists** ([#406](https://github.com/adamdecaf/trustprune/issues/406)). Version tags exist now, so this is unblocked. Actual submissions are a separate task; recheck each list's rules (including star minimums) at submission time.
+
+There were no open user-reported product bugs to put ahead of this list when the milestone was opened.
+
+## Later, not in v1.1.0
+
+These stay open and are not scoped to this milestone:
+
+- Web UI improvements ([#140](https://github.com/adamdecaf/trustprune/issues/140)) — unscoped
+- Windows platform backup, allowlist, and restore ([#8](https://github.com/adamdecaf/trustprune/issues/8), [#235](https://github.com/adamdecaf/trustprune/issues/235))
+- Deeper Darwin platform-store support ([#9](https://github.com/adamdecaf/trustprune/issues/9))
