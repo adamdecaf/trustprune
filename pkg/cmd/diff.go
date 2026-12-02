@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -73,7 +72,10 @@ func NormalizeDiffFormat(format string) (string, error) {
 }
 
 // DiffCertificates reads two certificate files and writes how they differ.
-// Each file is PEM or DER. PEM may include comments and non-certificate
+// Each file is decoded the same way as list --file: PEM, DER, an Apple
+// configuration profile, Mozilla certdata.txt, or a gzip-compressed form
+// of those (a .gz suffix or a gzip magic header), with the same
+// decompressed-size cap. PEM may include comments and non-certificate
 // blocks. DER is one certificate. Zero certificates is an error. The first
 // path is the left side.
 //
@@ -453,54 +455,16 @@ func readCertificates(path string) ([]*x509.Certificate, error) {
 		}
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return parseCertificates(path, body)
-}
-
-func parseCertificates(path string, body []byte) ([]*x509.Certificate, error) {
-	if bytes.Contains(body, []byte("-----BEGIN")) {
-		certs, err := parsePEMCertificates(body)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		if len(certs) == 0 {
-			return nil, fmt.Errorf("%s: no certificate", path)
-		}
-		return certs, nil
-	}
-	if len(bytes.TrimSpace(body)) == 0 {
-		return nil, fmt.Errorf("%s: no certificate", path)
-	}
-	// Parse the raw body. TrimSpace would drop a trailing signature byte
-	// that is whitespace (0x09, 0x0a, 0x20, ...) and the certificate
-	// would fail as malformed.
-	cert, err := certutil.ParseCertificate(body)
+	body, err = gunzipIfNeeded(path, body)
 	if err != nil {
-		return nil, fmt.Errorf("%s: not a PEM or DER certificate: %w", path, err)
+		return nil, err
 	}
-	return []*x509.Certificate{cert}, nil
-}
-
-// parsePEMCertificates returns CERTIFICATE blocks in file order.
-// Other PEM types are ignored. A block that does not parse is an error.
-func parsePEMCertificates(body []byte) ([]*x509.Certificate, error) {
-	var certs []*x509.Certificate
-	rest := body
-	n := 0
-	for {
-		var block *pem.Block
-		block, rest = pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		if block.Type != "CERTIFICATE" {
-			continue
-		}
-		n++
-		cert, err := certutil.ParseCertificate(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("certificate %d: %w", n, err)
-		}
-		certs = append(certs, cert)
+	certs, err := certutil.Decode(body)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(certs) == 0 {
+		return nil, fmt.Errorf("%s: no certificate", path)
 	}
 	return certs, nil
 }

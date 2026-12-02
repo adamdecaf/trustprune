@@ -135,8 +135,8 @@ func TestPrintAppsGuideOnly(t *testing.T) {
 	if len(got) != 2 || !got[1].Found || !got[1].GuideOnly || got[1].Path == "" {
 		t.Fatalf("json %#v", got)
 	}
-	if got[0].GuideOnly || strings.Count(buf.String(), `"guideOnly"`) != 1 {
-		t.Fatalf("guideOnly should appear only on the installed foxit row:\n%s", buf.String())
+	if got[0].GuideOnly || strings.Count(buf.String(), `"guide_only"`) != 1 {
+		t.Fatalf("guide_only should appear only on the installed foxit row:\n%s", buf.String())
 	}
 }
 

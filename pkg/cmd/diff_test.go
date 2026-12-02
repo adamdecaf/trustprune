@@ -16,6 +16,7 @@ package cmd
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/ecdsa"
 	"crypto/rsa"
 	"crypto/x509"
@@ -33,6 +34,7 @@ import (
 	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"github.com/adamdecaf/trustprune/pkg/mobileconfig"
 )
 
 func TestNormalizeDiffFormat(t *testing.T) {
@@ -273,8 +275,11 @@ func TestDiffRejectsBadFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := diffCertificates(&bytes.Buffer{}, path, good, DiffOptions{})
-		if err == nil || !strings.Contains(err.Error(), "not a PEM or DER certificate") {
+		if err == nil || !strings.Contains(err.Error(), "no certificate") {
 			t.Fatalf("err = %v", err)
+		}
+		if strings.Contains(err.Error(), "x509: malformed certificate") {
+			t.Fatalf("garbage should not look like a bad certificate: %v", err)
 		}
 	})
 
@@ -286,8 +291,11 @@ func TestDiffRejectsBadFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := diffCertificates(&bytes.Buffer{}, path, good, DiffOptions{})
-		if err == nil || !strings.Contains(err.Error(), "certificate 1:") {
+		if err == nil || !strings.Contains(err.Error(), "no certificate") {
 			t.Fatalf("err = %v", err)
+		}
+		if strings.Contains(err.Error(), "x509: malformed certificate") {
+			t.Fatalf("bad PEM should not look like a raw DER parse failure: %v", err)
 		}
 	})
 
@@ -871,5 +879,135 @@ func assertJSONKeyOrder(t *testing.T, raw string, keys []string) {
 			t.Fatalf("key %s order in\n%s", k, raw)
 		}
 		prev = i
+	}
+}
+
+func TestDiffAcceptsListFileFormats(t *testing.T) {
+	t.Parallel()
+
+	example := diffTestdata(t, "example.crt")
+	local := diffTestdata(t, "localcert.pem")
+	certdata := diffTestdata(t, "certdata.txt.gz")
+	lots := diffTestdata(t, "lots.crt")
+
+	t.Run("gzip suffix identical", func(t *testing.T) {
+		t.Parallel()
+		body, err := os.ReadFile(example)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gz := filepath.Join(t.TempDir(), "example.crt.gz")
+		writeDiffGzipFile(t, gz, body)
+		var buf bytes.Buffer
+		if err := diffCertificates(&buf, example, gz, DiffOptions{}); err != nil {
+			t.Fatalf("gzip suffix: %v", err)
+		}
+		if buf.String() != "identical\n" {
+			t.Fatalf("gzip suffix output = %q", buf.String())
+		}
+	})
+
+	t.Run("gzip magic without suffix", func(t *testing.T) {
+		t.Parallel()
+		body, err := os.ReadFile(example)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gz := filepath.Join(t.TempDir(), "example-magic.bin")
+		writeDiffGzipFile(t, gz, body)
+		var buf bytes.Buffer
+		if err := diffCertificates(&buf, example, gz, DiffOptions{}); err != nil {
+			t.Fatalf("gzip magic: %v", err)
+		}
+		if buf.String() != "identical\n" {
+			t.Fatalf("gzip magic output = %q", buf.String())
+		}
+	})
+
+	t.Run("certdata gzip vs itself", func(t *testing.T) {
+		t.Parallel()
+		var buf bytes.Buffer
+		if err := diffCertificates(&buf, certdata, certdata, DiffOptions{}); err != nil {
+			t.Fatalf("certdata.txt.gz: %v\n%s", err, buf.String())
+		}
+		if buf.String() != "identical\n" {
+			t.Fatalf("certdata vs itself = %q", buf.String())
+		}
+	})
+
+	t.Run("certdata gzip vs lots", func(t *testing.T) {
+		t.Parallel()
+		var buf bytes.Buffer
+		err := diffCertificates(&buf, lots, certdata, DiffOptions{})
+		if !errors.Is(err, ErrCertificatesDiffer) {
+			t.Fatalf("lots vs certdata.txt.gz err = %v\n%s", err, buf.String())
+		}
+		out := buf.String()
+		if !strings.Contains(out, "removed ") || !strings.Contains(out, "added ") {
+			t.Fatalf("expected a bundle summary, got %q", out)
+		}
+		if strings.Contains(out, "x509: malformed certificate") || strings.Contains(out, "not a PEM or DER") {
+			t.Fatalf("certdata still looks unparsed: %q", out)
+		}
+	})
+
+	t.Run("mobileconfig vs pem", func(t *testing.T) {
+		t.Parallel()
+		pemBody, err := os.ReadFile(local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certs, err := certutil.Decode(pemBody)
+		if err != nil || len(certs) != 1 {
+			t.Fatalf("localcert decode: %d %v", len(certs), err)
+		}
+		profile, err := mobileconfig.Encode(certs, mobileconfig.EncodeOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mc := filepath.Join(t.TempDir(), "local.mobileconfig")
+		if err := os.WriteFile(mc, profile, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := diffCertificates(&buf, local, mc, DiffOptions{}); err != nil {
+			t.Fatalf("mobileconfig: %v\n%s", err, buf.String())
+		}
+		if buf.String() != "identical\n" {
+			t.Fatalf("mobileconfig vs pem = %q", buf.String())
+		}
+	})
+
+	t.Run("truncated gzip names compression", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "truncated.gz")
+		if err := os.WriteFile(path, []byte{0x1f, 0x8b, 0x08}, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := diffCertificates(&bytes.Buffer{}, path, example, DiffOptions{})
+		if err == nil || !strings.Contains(err.Error(), "gzip") {
+			t.Fatalf("truncated gzip err = %v", err)
+		}
+		if strings.Contains(err.Error(), "x509: malformed certificate") {
+			t.Fatalf("truncated gzip looked like a bad certificate: %v", err)
+		}
+	})
+}
+
+func writeDiffGzipFile(t *testing.T, path string, body []byte) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := gzip.NewWriter(f)
+	if _, err := zw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -32,7 +32,7 @@ type Status struct {
 	Name      string `json:"name"`
 	Found     bool   `json:"found"`
 	Path      string `json:"path"`
-	GuideOnly bool   `json:"guideOnly,omitempty"`
+	GuideOnly bool   `json:"guide_only,omitempty"`
 }
 
 // StatusLabel is the STATUS cell in `trustprune apps`.

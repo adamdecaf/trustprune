@@ -709,9 +709,13 @@ func diffCommand(st *runState) *cli.Command {
 Compare two certificate files. The first path is the left side and the
 second is the right side. There is no network access.
 
-Each file is PEM or DER. Comments around a PEM CERTIFICATE block are
-ignored. Other PEM block types are ignored. DER is one certificate.
-A file with no certificate is an error.
+Each file is decoded the same way as list --file: PEM, DER, an Apple
+configuration profile (.mobileconfig: unsigned XML or a signed CMS/PKCS#7
+wrapper; the signature is not verified), Mozilla certdata.txt, or a
+gzip-compressed form of those (a .gz suffix or a gzip magic header).
+Comments around a PEM CERTIFICATE block are ignored. Other PEM block
+types are ignored. DER is one certificate. A file with no certificate
+is an error.
 
 When both files contain one certificate, diff prints the fields that
 differ. When either file contains more than one, diff compares the
