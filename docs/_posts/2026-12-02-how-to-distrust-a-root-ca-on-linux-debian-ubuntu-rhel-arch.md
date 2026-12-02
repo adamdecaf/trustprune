@@ -89,16 +89,28 @@ On Fedora, RHEL, Rocky, and Arch, allowlist writes distrust PEM overlays into th
 
 `--dry-run` prints the plan and does not write. There is no complete coverage of every CA that might appear in some other store on the machine.
 
-## Verify and roll back
+## Verify
+
+A changed `--count` or a successful `connect` is not proof that the intended CA was distrusted. If the allowlist kept the target root and removed a different one, the count can still drop and a site can still connect. Record the target's SHA-256 before you apply the allowlist, then confirm it is absent from the resulting store:
 
 ```bash
+trustprune list -v
 trustprune list --count
 trustprune connect https://example.com
+```
+
+`-v` / `--verbose` prints the full fingerprint in the table. `connect` uses the platform store unless you pass `--app`; it only tells you whether a given hostname still works.
+
+## Roll back
+
+Use restore only when you want the previous store back. Linux restore stages the backup into a sibling temporary directory, swaps it into place, and runs the distro refresh command. If refresh fails, it puts the previous tree back. The step-by-step swap is in [Backup and restore](https://trustprune.com/backup-restore.html).
+
+```bash
 trustprune restore --dry-run
 trustprune restore
 ```
 
-`connect` uses the platform store unless you pass `--app`. Linux restore stages the backup into a sibling temporary directory, swaps it into place, and runs the distro refresh command. If refresh fails, it puts the previous tree back. The step-by-step swap is in [Backup and restore](https://trustprune.com/backup-restore.html).
+A Linux platform backup is a mirror of the live CA *directory* (`/usr/share/ca-certificates` on Debian and Ubuntu, `/etc/pki/ca-trust/source` on Fedora, RHEL, and Rocky, or `/etc/ca-certificates/trust-source` on Arch). It does not include `/etc/ca-certificates.conf`. If you disabled a CA with a `!` prefix in that file or with `dpkg-reconfigure ca-certificates`, `trustprune restore` does not undo that change. To re-enable the CA, remove the `!` prefix from the certificate's line in `/etc/ca-certificates.conf`, or reselect it with `sudo dpkg-reconfigure ca-certificates`, then run `sudo update-ca-certificates`.
 
 ## What this does not change
 

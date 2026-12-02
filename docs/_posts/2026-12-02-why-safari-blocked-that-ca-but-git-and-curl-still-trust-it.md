@@ -28,7 +28,7 @@ In trustprune this file is a separate store: `--app ssl`. It is not the Darwin p
 
 ### App stores that ship their own roots
 
-Java (`cacerts`), Python certifi (`cacert.pem`), and Firefox (an NSS profile) keep their own CA lists. They do not automatically follow either Apple's Keychain block or a change to `/etc/ssl/cert.pem`. On macOS and Windows, Chrome is treated as the platform store (it uses the OS trust store); on Linux it can use an NSS database at `~/.pki/nssdb`. See [Platforms](https://trustprune.com/platforms.html) for discovery paths and which operations each app supports. Not every application on the machine is a supported store.
+Java (`cacerts`), Python certifi (`cacert.pem`), and Firefox (an NSS profile) keep their own CA lists. They do not automatically follow either Apple's Keychain block or a change to `/etc/ssl/cert.pem`. On macOS and Windows, `--app chrome` wraps the platform store. Chrome's default public roots come from the [Chrome Root Store](https://chromium.googlesource.com/chromium/src/+/main/net/data/ssl/chrome_root_store/faq.md), and Chrome can also apply local trust decisions, so a platform-store listing is not Chrome's full trust inventory. On Linux, Chrome can use an NSS database at `~/.pki/nssdb`. See [Platforms](https://trustprune.com/platforms.html) for discovery paths and which operations each app supports. Not every application on the machine is a supported store.
 
 ## What happened in the eMudhra incident
 
@@ -72,6 +72,8 @@ trustprune list --app firefox --count
 trustprune list --app chrome --count
 trustprune list --app certifi --count
 ```
+
+On macOS and Windows, `list --app chrome` wraps the platform store; it is not an inventory of the Chrome Root Store.
 
 On Windows, the platform store is list-only: `allowlist`, `backup`, add, and restore are no-ops there. Java can still be backed up and allowlisted on Windows when a usable `JAVA_HOME` is set.
 
