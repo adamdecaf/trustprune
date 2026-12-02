@@ -435,10 +435,23 @@ trustprune gen-allowlist --out allowlist.yaml --hosts example.com --no-presets -
 | `--hosts <hosts>` | Comma-separated hostnames or https URLs to include (`example.com` becomes `https://example.com`) |
 | `--presets <names>` | Comma-separated preset names to include (default: this OS platform preset). Names: `apple`, `apt`, `darwin`, `linux`, `macos`, `macos-update`, `windows`, `windows-update` |
 | `--no-presets` | Do not include the default platform preset |
-| `--from <types>` | Comma-separated sources: `browser` / `browsers`, `chrome`, `firefox`, `safari`, `file` |
+| `--from <types>` | Comma-separated sources: `browser` / `browsers` (every browser listed here), `chrome`, `chrome-beta`, `chromium`, `brave`, `edge`, `vivaldi`, `arc`, `opera`, `firefox`, `safari`, `file` |
 | `--file <path>` | Newline- or comma-delimited URLs (plain text or gzip CSV-style “top N” lists) |
 | `-v`, `--verbose` | Show full fingerprints in the summary table. The default prints the first 16 characters |
 | `--stats` | Print connection and timing stats to stderr after hosts are dialed. The summary table is unchanged. The block lists URLs read, unique hosts, TLS attempts, successes, and failures (failed hosts, at most 20), hosts answered from a CA already recorded for that name, total and average DNS and connect+TLS times, unique roots, and wall time. Omitted when `--stats` is not set |
+
+Chrome, Chromium, Brave, Edge, Vivaldi, Arc, and Opera history is read from the `History` file in every profile (`Default`, `Profile 1`, and so on) under the browser's data directory. Opera keeps `History` in the data directory itself. The browser keeps that file locked while it runs, so the file is copied to a temporary directory, the copy is read, and the copy is removed. The original is never opened for writing. A profile that is locked, empty, corrupt, or missing is skipped, and `DEBUG=1` prints which one. Only the last 90 days are used. Visits that the browser has not yet written to `History` are not seen.
+
+| Browser | macOS (`~/Library/Application Support/`) | Linux (`$XDG_CONFIG_HOME`, default `~/.config/`) | Windows |
+|---------|------------------------------------------|---------------------------------------------------|---------|
+| Chrome | `Google/Chrome` | `google-chrome` | `%LOCALAPPDATA%\Google\Chrome\User Data` |
+| Chrome Beta | `Google/Chrome Beta` | `google-chrome-beta` | `%LOCALAPPDATA%\Google\Chrome Beta\User Data` |
+| Chromium | `Chromium` | `chromium`, and the snap and Flatpak copies | `%LOCALAPPDATA%\Chromium\User Data` |
+| Brave | `BraveSoftware/Brave-Browser` | `BraveSoftware/Brave-Browser`, and the snap and Flatpak copies | `%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data` |
+| Edge | `Microsoft Edge` | `microsoft-edge` | `%LOCALAPPDATA%\Microsoft\Edge\User Data` |
+| Vivaldi | `Vivaldi` | `vivaldi`, and the Flatpak copy | `%LOCALAPPDATA%\Vivaldi\User Data` |
+| Arc | `Arc/User Data` | not available | `%LOCALAPPDATA%\Packages\TheBrowserCompany.Arc_ttt1ap7aakyb4\LocalCache\Local\Arc\User Data` |
+| Opera | `com.operasoftware.Opera`, `com.operasoftware.OperaGX` | `opera`, and the Flatpak copy | `%APPDATA%\Opera Software\Opera Stable`, `Opera GX Stable` |
 
 Without `--out`, `gen-allowlist` prints `ERROR: required flag --out not set` and exits with status 2. With `--out` but none of `--from`, `--file`, `--hosts`, or `--presets`, it prints usage and exits 0. `--stats` alone does not count as a source. `--presets` and `--no-presets` together are a usage error (exit 2).
 
