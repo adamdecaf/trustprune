@@ -23,6 +23,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"log"
 	"math/big"
@@ -141,7 +142,7 @@ func TestConnectPresentedChain(t *testing.T) {
 		if strings.Contains(out, "\nok ") || strings.HasPrefix(out, "ok ") {
 			t.Fatalf("failure reported success:\n%s", out)
 		}
-		table, ferr := formatConnectPresentedText([]*x509.Certificate{leaf, ca}, nil, x509.UnknownAuthorityError{}, "", "")
+		table, ferr := formatConnectPresentedText([]*x509.Certificate{leaf, ca}, nil, x509.UnknownAuthorityError{}, "", "", "")
 		if ferr != nil {
 			t.Fatal(ferr)
 		}
@@ -160,7 +161,7 @@ func TestConnectPresentedChain(t *testing.T) {
 		if !strings.HasPrefix(caLine, "1 ") || !strings.Contains(caLine, caFP[:16]) {
 			t.Fatalf("ca line = %q", caLine)
 		}
-		if !strings.Contains(out, connectTrustHint(caFP, "", "")) {
+		if !strings.Contains(out, connectTrustHint(caFP, "", "", "")) {
 			t.Fatalf("missing hint:\n%s", out)
 		}
 		assertSkipVerifyOff(t)
@@ -232,7 +233,7 @@ func TestConnectPresentedChain(t *testing.T) {
 		if !strings.Contains(out, "2032-05-06") || !strings.Contains(out, fp[:16]) {
 			t.Fatalf("stdout =\n%s", out)
 		}
-		if !strings.Contains(out, connectTrustHint(fp, "", "")) {
+		if !strings.Contains(out, connectTrustHint(fp, "", "", "")) {
 			t.Fatalf("missing hint:\n%s", out)
 		}
 		js, jerr := captureConnectOut(t, func() error {
@@ -558,4 +559,61 @@ func captureConnectOut(t *testing.T, fn func() error) (string, error) {
 		t.Fatal(cerr)
 	}
 	return buf.String(), fnErr
+}
+
+func TestConnectWithAppStoreBundle(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer ts.Close()
+	cert, err := x509.ParseCertificate(ts.TLS.Certificates[0].Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	good := filepath.Join(t.TempDir(), "good.pem")
+	if err := os.WriteFile(good, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ConnectWithAppStoreBundle(u, "openssl", good, ConnectOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ConnectWithAppStoreBundle(u, "java", good, ConnectOptions{}); err == nil || !strings.Contains(err.Error(), "requires --app openssl") {
+		t.Fatalf("java: %v", err)
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	if err := ConnectWithAppStoreBundle(u, "openssl", missing, ConnectOptions{}); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("missing: %v", err)
+	}
+
+	other, err := os.ReadFile(filepath.Join("..", "..", "testdata", "example.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(t.TempDir(), "other.pem")
+	if err := os.WriteFile(bad, other, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := captureConnectOut(t, func() error {
+		return ConnectWithAppStoreBundle(u, "openssl", bad, ConnectOptions{Verbose: true})
+	})
+	if err == nil {
+		t.Fatal("expected unknown authority against an unrelated bundle")
+	}
+	if !strings.Contains(err.Error(), "unknown authority") {
+		t.Fatalf("err = %v", err)
+	}
+	wantHint := "trustprune add --file <cert> --app openssl --bundle " + connectShellQuote(bad)
+	if !strings.Contains(out, wantHint) {
+		t.Fatalf("missing --bundle hint:\n%s", out)
+	}
+	if strings.Contains(out, "--store") {
+		t.Fatalf("bundle failure used --store:\n%s", out)
+	}
 }

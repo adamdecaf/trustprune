@@ -833,7 +833,7 @@ func TestFormatConnectPresented(t *testing.T) {
 
 	t.Run("marks missing certs and hints the root-most", func(t *testing.T) {
 		t.Parallel()
-		got, err := formatConnectPresentedText([]*x509.Certificate{leaf, ca}, nil, x509.UnknownAuthorityError{}, "", "")
+		got, err := formatConnectPresentedText([]*x509.Certificate{leaf, ca}, nil, x509.UnknownAuthorityError{}, "", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -842,7 +842,7 @@ func TestFormatConnectPresented(t *testing.T) {
 			"INDEX  SUBJECT       ISSUER      NOT-AFTER   SHA256            LABELS\n" +
 			"0      leaf.example  ca.example  2030-01-01  " + leafFP[:16] + "  not in store\n" +
 			"1      ca.example    ca.example  2031-03-04  " + caFP[:16] + "  not in store\n" +
-			connectTrustHint(caFP, "", "") + "\n"
+			connectTrustHint(caFP, "", "", "") + "\n"
 		if got != want {
 			t.Fatalf("text =\n%s\nwant\n%s", got, want)
 		}
@@ -856,25 +856,25 @@ func TestFormatConnectPresented(t *testing.T) {
 
 	t.Run("leaf in store still marks the CA", func(t *testing.T) {
 		t.Parallel()
-		got, err := formatConnectPresentedText([]*x509.Certificate{leaf, ca}, []*x509.Certificate{leaf}, x509.UnknownAuthorityError{}, "", "")
+		got, err := formatConnectPresentedText([]*x509.Certificate{leaf, ca}, []*x509.Certificate{leaf}, x509.UnknownAuthorityError{}, "", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		assertSubjectLabel(t, got, "leaf.example", "-")
 		assertSubjectLabel(t, got, "ca.example", connectNotInStoreMark)
-		if !strings.HasSuffix(got, connectTrustHint(caFP, "", "")+"\n") {
+		if !strings.HasSuffix(got, connectTrustHint(caFP, "", "", "")+"\n") {
 			t.Fatalf("hint = %q", got[strings.LastIndex(got, "to add"):])
 		}
 	})
 
 	t.Run("hint includes app and store", func(t *testing.T) {
 		t.Parallel()
-		got := connectTrustHint(caFP, "java", "/tmp/custom cacerts")
+		got := connectTrustHint(caFP, "java", "/tmp/custom cacerts", "")
 		wantCmd := "trustprune add --file <cert> --app java --store " + connectShellQuote("/tmp/custom cacerts")
 		if !strings.Contains(got, wantCmd) {
 			t.Fatalf("hint = %q", got)
 		}
-		plain := connectTrustHint(caFP, "", "")
+		plain := connectTrustHint(caFP, "", "", "")
 		if strings.Contains(plain, "--app") || strings.Contains(plain, "--store") {
 			t.Fatalf("platform hint should omit app and store: %q", plain)
 		}
@@ -888,20 +888,28 @@ func TestFormatConnectPresented(t *testing.T) {
 			t.Fatalf("semicolon quote: %q", connectShellQuote("/tmp/a;rm -rf /"))
 		}
 		for _, path := range []string{"$HOME/certs", "it's", "/tmp/a;rm -rf /", " /tmp/custom cacerts "} {
-			h := connectAddHintCmd("java", path)
+			h := connectAddHintCmd("java", path, "")
 			if !strings.Contains(h, "--store "+connectShellQuote(path)) {
 				t.Fatalf("path %q hint %q", path, h)
 			}
 		}
-		if connectAddHintCmd("java", "   ") != "trustprune add --file <cert> --app java" {
-			t.Fatalf("whitespace-only store should be omitted: %q", connectAddHintCmd("java", "   "))
+		if connectAddHintCmd("java", "   ", "") != "trustprune add --file <cert> --app java" {
+			t.Fatalf("whitespace-only store should be omitted: %q", connectAddHintCmd("java", "   ", ""))
+		}
+		got = connectTrustHint(caFP, "openssl", "", "/tmp/custom bundle.pem")
+		wantBundle := "trustprune add --file <cert> --app openssl --bundle " + connectShellQuote("/tmp/custom bundle.pem")
+		if !strings.Contains(got, wantBundle) {
+			t.Fatalf("bundle hint = %q", got)
+		}
+		if strings.Contains(got, "--store") {
+			t.Fatalf("bundle hint should not use --store: %q", got)
 		}
 	})
 
 	t.Run("all in store has no hint", func(t *testing.T) {
 		t.Parallel()
 		for _, herr := range []error{nil, x509.UnknownAuthorityError{}} {
-			got, err := formatConnectPresentedText([]*x509.Certificate{leaf, ca}, []*x509.Certificate{leaf, ca}, herr, "", "")
+			got, err := formatConnectPresentedText([]*x509.Certificate{leaf, ca}, []*x509.Certificate{leaf, ca}, herr, "", "", "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1040,14 +1048,14 @@ func TestFormatConnectPresented(t *testing.T) {
 						Err:                    fmt.Errorf("chain: %w", unknown),
 					},
 				},
-				want:   connectTrustHint(caFP, "", ""),
+				want:   connectTrustHint(caFP, "", "", ""),
 				reject: []string{connectExpiredHint, connectNotYetValidHint},
 			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				got, err := formatConnectPresentedText(tc.chain, tc.roots, tc.err, "", "")
+				got, err := formatConnectPresentedText(tc.chain, tc.roots, tc.err, "", "", "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1110,7 +1118,7 @@ func TestFormatConnectPresented(t *testing.T) {
 
 	t.Run("nil cert", func(t *testing.T) {
 		t.Parallel()
-		if _, err := formatConnectPresentedText([]*x509.Certificate{leaf, nil}, nil, nil, "", ""); err == nil || !strings.Contains(err.Error(), "certificate 1 is nil") {
+		if _, err := formatConnectPresentedText([]*x509.Certificate{leaf, nil}, nil, nil, "", "", ""); err == nil || !strings.Contains(err.Error(), "certificate 1 is nil") {
 			t.Fatalf("text err = %v", err)
 		}
 		if _, err := formatConnectPresentedJSON("https://x", []*x509.Certificate{nil}, tls.VersionTLS12, nil); err == nil || !strings.Contains(err.Error(), "certificate 0 is nil") {

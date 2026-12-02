@@ -384,3 +384,84 @@ func allFingerprintAllowlist(t *testing.T, bundle string) string {
 	}
 	return b.String()
 }
+
+func TestAddCertsToAppFromBundle(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	bundle := writeLotsBundle(t, filepath.Join(t.TempDir(), "ca-bundle.pem"))
+	before, err := os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := filepath.Join("..", "..", "testdata", "example.crt")
+
+	if err := AddCertsToAppFromBundle("java", bundle, cert); err == nil || !strings.Contains(err.Error(), "requires --app openssl") {
+		t.Fatalf("java: %v", err)
+	}
+	after, err := os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("rejected add modified the bundle")
+	}
+
+	var plan bytes.Buffer
+	store.SetDryRun(true)
+	store.SetDryRunOutput(&plan)
+	t.Cleanup(func() {
+		store.SetDryRun(false)
+		store.SetDryRunOutput(nil)
+	})
+
+	if err := AddCertsToAppFromBundle("openssl", bundle, cert); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(bundle)
+	if err != nil {
+		want = bundle
+	}
+	if !strings.Contains(plan.String(), want) {
+		t.Fatalf("dry-run plan %q does not name the --bundle PEM", plan.String())
+	}
+	if !strings.Contains(plan.String(), "openssl") {
+		t.Fatalf("dry-run plan %q does not name openssl", plan.String())
+	}
+	after, err = os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("dry-run add modified the openssl bundle")
+	}
+
+	store.SetDryRun(false)
+	store.SetDryRunOutput(nil)
+	if err := AddCertsToAppFromBundle("openssl", bundle, cert); err != nil {
+		t.Fatal(err)
+	}
+	after, err = os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(before, after) {
+		t.Fatal("add did not change the openssl bundle")
+	}
+	st, err := store.OpenSSLBundleAt(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.List(&store.ListOptions{Trusted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	certs, err := certutil.FromFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(certs) || len(got) <= 1 {
+		t.Fatalf("list %d, decode %d", len(got), len(certs))
+	}
+}

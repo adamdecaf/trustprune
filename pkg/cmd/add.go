@@ -15,7 +15,9 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
+	"strings"
 
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 	"github.com/adamdecaf/trustprune/pkg/store"
@@ -39,6 +41,19 @@ func AddCertsToAppFromFile(app string, where string) error {
 // certFile is the certificate to import. It is not the store path.
 func AddCertsToAppFromStore(app, storePath, certFile string) error {
 	st, err := store.ForAppWithStore(app, storePath)
+	if err != nil {
+		return err
+	}
+	return addCerts(st, certFile)
+}
+
+// AddCertsToAppFromBundle adds certificates from certFile into an explicit
+// openssl PEM CA bundle (CLI --bundle). app must be openssl.
+func AddCertsToAppFromBundle(app, bundle, certFile string) error {
+	if strings.ToLower(strings.TrimSpace(app)) != "openssl" {
+		return fmt.Errorf("--bundle requires --app openssl")
+	}
+	st, err := store.OpenSSLBundleAt(bundle)
 	if err != nil {
 		return err
 	}

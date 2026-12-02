@@ -336,3 +336,76 @@ func TestPreservedStorePath(t *testing.T) {
 		t.Fatalf("empty path should stay empty: %q", got)
 	}
 }
+
+func TestCLIOpenSSLBundleAddAndConnect(t *testing.T) {
+	bin := cliBinary(t)
+	home := t.TempDir()
+	src, err := os.ReadFile(filepath.Join("testdata", "lots.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(t.TempDir(), "ca-bundle.pem")
+	if err := os.WriteFile(bundle, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cert := filepath.Join("testdata", "example.crt")
+
+	res := runCLI(t, bin, home, "add", "--file", cert, "--app", "openssl", "--bundle", bundle, "--dry-run")
+	if res.code != 0 {
+		t.Fatalf("dry-run add: code=%d\nstdout=%s\nstderr=%s", res.code, res.stdout, res.stderr)
+	}
+	wantBundle, err := filepath.EvalSymlinks(bundle)
+	if err != nil {
+		wantBundle = bundle
+	}
+	if !strings.Contains(res.stdout, "openssl") || !strings.Contains(res.stdout, wantBundle) {
+		t.Fatalf("dry-run add did not name openssl bundle:\n%s", res.stdout)
+	}
+	// #nosec G304 -- test fixture path
+	after, err := os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(src, after) {
+		t.Fatal("dry-run add modified the bundle")
+	}
+
+	res = runCLI(t, bin, home, "add", "--file", cert, "--app", "openssl", "--store", bundle, "--dry-run")
+	assertUsageError(t, res, "use --bundle <pem> to select a PEM CA bundle")
+	// #nosec G304 -- test fixture path
+	after, err = os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(src, after) {
+		t.Fatal("--store add modified the bundle")
+	}
+
+	res = runCLI(t, bin, home, "add", "--file", cert, "--app", "openssl", "--bundle", bundle, "--store", bundle, "--dry-run")
+	assertUsageError(t, res, "--bundle names the openssl PEM")
+	if !bytes.Equal(src, mustRead(t, bundle)) {
+		t.Fatal("bundle+store add modified the bundle")
+	}
+
+	res = runCLI(t, bin, home, "connect", "--app", "java", "--bundle", bundle, "--url", "https://example.com")
+	assertUsageError(t, res, "--bundle requires --app openssl")
+
+	res = runCLI(t, bin, home, "connect", "--app", "openssl", "--bundle", bundle, "--url", "http://127.0.0.1")
+	if res.code == 2 && strings.Contains(res.stderr+res.stdout, "unknown flag") {
+		t.Fatalf("connect rejected --bundle as unknown:\nstdout=%s\nstderr=%s", res.stdout, res.stderr)
+	}
+	// http is rejected after flag checks; the important part is --bundle was accepted.
+	if !strings.Contains(res.stderr+res.stdout, "non-secure") && !strings.Contains(res.stderr+res.stdout, "http://") {
+		t.Fatalf("expected http rejection after accepting --bundle:\nstdout=%s\nstderr=%s", res.stdout, res.stderr)
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	// #nosec G304 -- test fixture path
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

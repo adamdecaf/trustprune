@@ -206,10 +206,72 @@ func TestOpenSSLBundleCLI(t *testing.T) {
 	assertExitTwo(t, err)
 
 	stdout, stderr, err = runBundleCLI(t, bin.command, env, "add", "-app", "openssl", "-bundle", live)
-	if err == nil || !strings.Contains(stdout+stderr, "unknown flag") || !strings.Contains(stdout+stderr, "bundle") {
-		t.Fatalf("unsupported command: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	if err == nil || !strings.Contains(stdout+stderr, "required flag --file not set") {
+		t.Fatalf("add without --file: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
 	}
 	assertExitTwo(t, err)
+
+	addTarget := filepath.Join(work, "add-target.pem")
+	refuseSystemPath(t, addTarget)
+	if err := os.WriteFile(addTarget, lots, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	examplePath := filepath.Join("..", "testdata", "example.crt")
+	exampleCerts, err := certutil.FromFile(examplePath)
+	if err != nil || len(exampleCerts) != 1 {
+		t.Fatalf("example.crt: len=%d err=%v", len(exampleCerts), err)
+	}
+	exampleFP := certutil.GetHexSHA256Fingerprint(*exampleCerts[0])
+	for _, c := range certs {
+		if certutil.GetHexSHA256Fingerprint(*c) == exampleFP {
+			t.Fatal("example.crt is already in lots.crt")
+		}
+	}
+
+	beforeAdd, err := os.ReadFile(addTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err = runBundleCLI(t, bin.command, env, "add", "--file", examplePath, "-app", "openssl", "-bundle", addTarget, "-dry-run")
+	if err != nil {
+		t.Fatalf("add --dry-run: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "openssl") || !strings.Contains(stdout, "would add") {
+		t.Fatalf("add --dry-run did not name openssl: stdout=%s\nstderr=%s", stdout, stderr)
+	}
+	afterDry, err := os.ReadFile(addTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(beforeAdd, afterDry) {
+		t.Fatal("add --dry-run mutated the PEM")
+	}
+
+	stdout, stderr, err = runBundleCLI(t, bin.command, env, "add", "--file", examplePath, "-app", "openssl", "-bundle", addTarget)
+	if err != nil {
+		t.Fatalf("add --file: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	}
+	added, err := certutil.FromFile(addTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range added {
+		if certutil.GetHexSHA256Fingerprint(*c) == exampleFP {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("add --file did not insert the certificate into the --bundle PEM")
+	}
+	if len(added) != len(certs)+1 {
+		t.Fatalf("add --bundle count=%d want %d", len(added), len(certs)+1)
+	}
+	stdout, stderr, err = runBundleCLI(t, bin.command, env, "list", "-app", "openssl", "-bundle", addTarget, "-count")
+	if err != nil || strings.TrimSpace(stdout) != strconv.Itoa(len(certs)+1) {
+		t.Fatalf("list after add: count=%q want %d err=%v\nstderr=%s", stdout, len(certs)+1, err, stderr)
+	}
 
 	stdout, stderr, err = runBundleCLI(t, bin.command, env, "backup", "-app", "openssl", "-bundle", bundleDir)
 	if err == nil || !strings.Contains(stdout+stderr, "is a directory") {

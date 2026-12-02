@@ -59,9 +59,15 @@ func TestCheckBundleFlag(t *testing.T) {
 	if err := CheckBundleFlag("chain", "openssl", "/tmp/ca.pem"); err != nil {
 		t.Fatal(err)
 	}
-	err := CheckBundleFlag("add", "openssl", "/tmp/ca.pem")
+	if err := CheckBundleFlag("add", "openssl", "/tmp/ca.pem"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckBundleFlag("connect", "OpenSSL", "/tmp/ca.pem"); err != nil {
+		t.Fatal(err)
+	}
+	err := CheckBundleFlag("diff", "openssl", "/tmp/ca.pem")
 	if err == nil || !strings.Contains(err.Error(), "only supported for list") {
-		t.Fatalf("add: %v", err)
+		t.Fatalf("diff: %v", err)
 	}
 	err = CheckBundleFlag("list", "java", "/tmp/ca.pem")
 	if err == nil || !strings.Contains(err.Error(), "requires --app openssl") {

@@ -26,15 +26,15 @@ import (
 
 // CheckBundleFlag reports whether --bundle is allowed for this command.
 // An empty bundle means the flag was not set. Non-empty requires --app openssl
-// and one of list, backup, restore, allowlist, create, or chain.
+// and one of list, add, allowlist, backup, restore, create, chain, or connect.
 func CheckBundleFlag(command, app, bundle string) error {
 	if strings.TrimSpace(bundle) == "" {
 		return nil
 	}
 	switch strings.ToLower(strings.TrimSpace(command)) {
-	case "list", "backup", "restore", "allowlist", "create", "chain":
+	case "list", "add", "allowlist", "backup", "restore", "create", "chain", "connect":
 	default:
-		return fmt.Errorf("--bundle is only supported for list, backup, restore, allowlist, create, and chain")
+		return fmt.Errorf("--bundle is only supported for list, add, allowlist, backup, restore, create, chain, and connect")
 	}
 	if strings.ToLower(strings.TrimSpace(app)) != "openssl" {
 		return fmt.Errorf("--bundle requires --app openssl")

@@ -271,6 +271,8 @@ Darwin `/etc/ssl/cert.pem` is **not** selected as an openssl default. Use `--app
 ```bash
 trustprune list --app openssl
 trustprune list --app openssl --bundle /path/to/ca-bundle.pem
+trustprune add --file cert.pem --app openssl --bundle /path/to/ca-bundle.pem
+trustprune connect --app openssl --bundle /path/to/ca-bundle.pem example.com
 trustprune chain --app openssl --bundle /path/to/ca-bundle.pem --file leaf.pem
 trustprune chain --app openssl --bundle /path/to/ca-bundle.pem leaf.pem
 trustprune backup --app openssl
@@ -282,7 +284,7 @@ trustprune restore --app openssl
 trustprune restore --app openssl --bundle /path/to/ca-bundle.pem
 ```
 
-`--bundle <pem>` skips path discovery and must name an existing PEM file. It does not select a hashed cert directory. On allowlist, `--file` is still the allowlist. On restore, `--backup` is the backup source; a backup taken from a different PEM is refused unless `--force`. If `--backup` is omitted and no backup was recorded for this PEM, the error names the bundle and suggests `trustprune backup --app openssl --bundle <pem>` (and `--backup <dir> --force` when a latest backup is for a different PEM).
+`--bundle <pem>` skips path discovery and must name an existing PEM file. It does not select a hashed cert directory. `list`, `add`, `allowlist`, `backup`, `restore`, `create`, `chain`, and `connect` all accept it. On allowlist, `--file` is still the allowlist. On add, `--file` is the certificate to import. On restore, `--backup` is the backup source; a backup taken from a different PEM is refused unless `--force`. If `--backup` is omitted and no backup was recorded for this PEM, the error names the bundle and suggests `trustprune backup --app openssl --bundle <pem>` (and `--backup <dir> --force` when a latest backup is for a different PEM).
 
 A PEM file is rewritten like `--app ssl` (atomic install, refuse empty bundle). Backups of a PEM file record its path in `source`. A cert directory lists `*.pem`/`*.crt`, backups mirror the directory, remove deletes non-matching cert files, and rehash runs after add (required) and after remove/restore when a tool is present. LibreSSL runs `<openssl> certhash <dir>` with the binary above. Otherwise `c_rehash` is used (`/usr/bin/c_rehash`, Homebrew openssl prefixes). Pass the PEM file to `--bundle` when you want that file rather than the discovered directory.
 
@@ -547,12 +549,14 @@ trustprune add --file cert.pem --app java
 trustprune add --file cert.pem --app certifi --store /path/to/cacert.pem
 trustprune add --file cert.pem --app java --store /path/to/cacerts
 trustprune add --file cert.pem --app poppler --store /path/to/nssdb
+trustprune add --file cert.pem --app openssl --bundle /path/to/ca-bundle.pem
 ```
 
 | Flag | Meaning |
 |------|---------|
 | `--file <path>` | **Required.** Certificate file to import. `--store` alone is not a certificate path |
 | `--store <path>` | With `--app java`, `--app certifi`, or `--app poppler`: import into that keystore, `cacert.pem`, or NSS directory |
+| `--bundle <path>` | With `--app openssl`: import into that PEM CA bundle instead of the discovered store. `--store` is rejected for openssl |
 | `--app <name>` | Target an application store |
 | `--dry-run` | Print the plan without writing |
 
@@ -571,6 +575,7 @@ trustprune connect --app java https://example.com
 trustprune connect --app java --store /path/to/cacerts https://example.com
 trustprune connect --app certifi --store /path/to/venv/.../cacert.pem https://example.com
 trustprune connect --app poppler --store /path/to/nssdb https://example.com
+trustprune connect --app openssl --bundle /path/to/ca-bundle.pem https://example.com
 trustprune connect --url https://example.com
 ```
 
@@ -599,7 +604,7 @@ ok https://google.com tls1.3 root=<name> sha256=<16 hex> leaf-expires=<YYYY-MM-D
 
 A failure is still one short `ERROR:` line, and the exit status stays 1. `-v` also prints the chain the server presented when verification fails (unknown authority, an expired certificate, a hostname mismatch, and other certificate verification errors). The chain is taken from that failed handshake. If the error has no certificates, a second handshake may be tried; if that is also refused, `-v` prints only the `ERROR:` line. A refused connection or other dial error stays the short line only.
 
-The presented chain is leaf first, taken from the server's TLS certificates. Columns match the success table: INDEX, SUBJECT, ISSUER, NOT-AFTER, SHA256, LABELS. SUBJECT is the display name only. A certificate whose SHA-256 is not in the selected store has `not in store` in LABELS. LABELS is `-` when the certificate is in the store. The add hint is printed only when verification fails with an unknown authority. It names `trustprune add --file` and the full SHA-256 of the last missing certificate (closest to the root). If connect was run with `--app` or `--store`, the hint includes those flags so the CA is added to the same store. `allowlist` only keeps or removes certificates already in the store; it does not add a missing CA. After the CA is in the store, include that SHA-256 under `fingerprints` in an allowlist file so a later allowlist run keeps it. An expired site certificate gets a short note that adding a root won't help. A certificate that is not yet valid gets a separate note and is not called expired. Other verification errors, such as a hostname mismatch, print the chain with no add hint and no expiry note.
+The presented chain is leaf first, taken from the server's TLS certificates. Columns match the success table: INDEX, SUBJECT, ISSUER, NOT-AFTER, SHA256, LABELS. SUBJECT is the display name only. A certificate whose SHA-256 is not in the selected store has `not in store` in LABELS. LABELS is `-` when the certificate is in the store. The add hint is printed only when verification fails with an unknown authority. It names `trustprune add --file` and the full SHA-256 of the last missing certificate (closest to the root). If connect was run with `--app`, `--store`, or `--bundle`, the hint includes those flags so the CA is added to the same store. `allowlist` only keeps or removes certificates already in the store; it does not add a missing CA. After the CA is in the store, include that SHA-256 under `fingerprints` in an allowlist file so a later allowlist run keeps it. An expired site certificate gets a short note that adding a root won't help. A certificate that is not yet valid gets a separate note and is not called expired. Other verification errors, such as a hostname mismatch, print the chain with no add hint and no expiry note.
 
 ```text
 presented chain:
@@ -628,6 +633,7 @@ ERROR: https://untrusted.example: unknown authority
 |------|---------|
 | `--app <name>` | Use that application's certificates for the TLS handshake |
 | `--store <path>` | With `--app java`, `--app certifi`, or `--app poppler`: load that store instead of discovery (same override as `list` / `backup` / `restore`) |
+| `--bundle <path>` | With `--app openssl`: verify against that PEM CA bundle instead of discovery. `--store` is rejected for openssl |
 | `--url <url>` | URL or bare host to connect to, instead of the positional argument (e.g. `--url https://example.com`) |
 | `-v`, `--verbose` | Print the verified chain after the one-line summary. On a verification failure, print the chain the server presented. Ignored with `--format json` |
 | `--format` | `text` (default) or `json`. An unknown name is a usage error (exit 2) whose message lists `json` and `text` |

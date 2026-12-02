@@ -212,6 +212,9 @@ func StoreOverrideNoAppError() error {
 // the platform OS name) but does not accept a trust-store path override.
 // app is included as given.
 func StoreOverrideUnsupportedError(app string) error {
+	if strings.ToLower(strings.TrimSpace(app)) == "openssl" {
+		return fmt.Errorf("--store with --app openssl is not supported; use --bundle <pem> to select a PEM CA bundle")
+	}
 	return fmt.Errorf("--store with --app %s is only supported for %s", app, storeOverrideSupportPhrase())
 }
 
