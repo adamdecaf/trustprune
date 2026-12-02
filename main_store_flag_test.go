@@ -354,7 +354,11 @@ func TestCLIOpenSSLBundleAddAndConnect(t *testing.T) {
 	if res.code != 0 {
 		t.Fatalf("dry-run add: code=%d\nstdout=%s\nstderr=%s", res.code, res.stdout, res.stderr)
 	}
-	if !strings.Contains(res.stdout, "openssl") || !strings.Contains(res.stdout, bundle) {
+	wantBundle, err := filepath.EvalSymlinks(bundle)
+	if err != nil {
+		wantBundle = bundle
+	}
+	if !strings.Contains(res.stdout, "openssl") || !strings.Contains(res.stdout, wantBundle) {
 		t.Fatalf("dry-run add did not name openssl bundle:\n%s", res.stdout)
 	}
 	// #nosec G304 -- test fixture path
