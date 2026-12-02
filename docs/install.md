@@ -14,7 +14,7 @@ nav_order: 2
 {:toc}
 </details>
 
-Module version on `master` is `0.1.1-dev`. Tagged releases start at `0.1.0`. Building requires **Go 1.27**.
+The current release is **v0.2.0**. Building requires **Go 1.27**.
 
 
 ## Renamed from cert-manage
@@ -25,7 +25,7 @@ The CLI is now `trustprune`. A `cert-manage` alias remains through 0.2.x. Releas
 
 Download a pre-built binary from the [latest release](https://github.com/adamdecaf/trustprune/releases).
 
-Tagged **0.1.0** still ships `cert-manage` binaries and predates commands such as `allowlist`, `apps`, and `--dry-run`. For those, [build from source](#build-from-source) or `go install` from `master` until a renamed release is published.
+Release archives include `trustprune` binaries for Linux, macOS, and Windows (amd64 and arm64), plus `cert-manage` copies of the same binaries for the 0.2.x alias.
 
 Cross-compile locally with Make (outputs under `bin/`):
 
@@ -39,10 +39,10 @@ make dist     # all three
 ## go install
 
 ```bash
-go install github.com/adamdecaf/trustprune@master
+go install github.com/adamdecaf/trustprune@latest
 ```
 
-Use `@master` for the current command set (`allowlist`, `apps`, `--dry-run`, …). `go install …@latest` resolves to tagged **0.1.0**, which still ships `cert-manage` only. That installs a binary named `trustprune` (Go uses the last path element). `make build` also creates a local `cert-manage` symlink alias.
+`@latest` installs the latest tag (`v0.2.0`). Use `@master` for unreleased work. That installs a binary named `trustprune` (Go uses the last path element). `make build` also creates a local `cert-manage` symlink alias (supported through 0.2.x).
 
 ## Build from source
 

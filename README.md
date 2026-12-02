@@ -126,7 +126,7 @@ Linux restore uses a temp-dir-then-swap so a failed restore leaves the live CA d
 
 ## Install
 
-Download a binary from the [latest release](https://github.com/adamdecaf/trustprune/releases) (tagged `0.1.0` still ships `cert-manage` and predates `allowlist` / `apps` / `--dry-run`; module version on `master` is `0.1.1-dev`), or build from source (Go **1.27** required) for current commands:
+Download a binary from the [latest release](https://github.com/adamdecaf/trustprune/releases) (tag `v0.2.0`), or build from source (Go **1.27** required):
 
 ```bash
 git clone https://github.com/adamdecaf/trustprune.git
@@ -139,10 +139,12 @@ make dist           # linux / osx / windows binaries under bin/
 You can also install with the Go toolchain:
 
 ```bash
-go install github.com/adamdecaf/trustprune@master
+go install github.com/adamdecaf/trustprune@latest
+# or, for unreleased work:
+# go install github.com/adamdecaf/trustprune@master
 ```
 
-`@master` tracks current docs/commands (tagged `@latest` / `0.1.0` is still the pre-rename `cert-manage` release). That installs a binary named `trustprune` (Go uses the last path element). `make build` also creates a local `cert-manage` symlink alias (supported through 0.2.x).
+`go install github.com/adamdecaf/trustprune@latest` installs the latest tag (`v0.2.0`). `@master` tracks unreleased work. Either form installs a binary named `trustprune` (Go uses the last path element). `make build` also creates a local `cert-manage` symlink alias (supported through 0.2.x).
 
 ### Usage examples
 
