@@ -32,7 +32,7 @@ func addCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "add",
 		Usage: "Add certificate(s) to a store",
-		UsageText: `trustprune add --file <path> [--app <name>] [--store <path>] [--dry-run]
+		UsageText: `trustprune add --file <path> [--app <name>] [--store <path>] [--bundle <pem>] [--dry-run]
 
   Add a certificate to the platform store
     trustprune add --file <path>
@@ -46,12 +46,16 @@ func addCommand(st *runState) *cli.Command {
     trustprune add --file <path> --app java --store /path/to/cacerts
     trustprune add --file <path> --app poppler --store /path/to/nssdb
 
+  Add a certificate to an openssl PEM CA bundle. --store is not used for openssl.
+    trustprune add --file <path> --app openssl --bundle /path/to/ca-bundle.pem
+
 APPS
   Supported apps: ` + store.FormatAppsHelpLine(),
 		Flags: []cli.Flag{
 			flagFile("certificate file to import", true),
 			flagApp(),
 			flagStore(),
+			flagBundle(),
 			flagDryRun(),
 		},
 		ArgValidator: rejectPositionalArgs,
@@ -61,6 +65,12 @@ APPS
 }
 
 func addBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
+	if err := checkBundleFlag(c); err != nil {
+		return ctx, err
+	}
+	if err := rejectStoreWithBundle(c, "add: --bundle names the openssl PEM; --store is only for java/certifi/poppler"); err != nil {
+		return ctx, err
+	}
 	return ctx, rejectIncompatibleStore(c)
 }
 
@@ -68,9 +78,13 @@ func addAction(_ context.Context, c *cli.Command) error {
 	applyDryRun(c)
 	file := flagString(c, "file")
 	app := flagString(c, "app")
+	bundle := flagString(c, "bundle")
 	path := storePath(c)
 	if app == "" {
 		return cmd.AddCertsFromFile(file)
+	}
+	if bundle != "" {
+		return cmd.AddCertsToAppFromBundle(app, bundle, file)
 	}
 	if path != "" {
 		return cmd.AddCertsToAppFromStore(app, path, file)
@@ -477,7 +491,7 @@ func connectCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "connect",
 		Usage: "Attempt to load a remote URL with the platform (or app) store",
-		UsageText: `trustprune connect [--app <name>] [--store <path>] [-v] [--format text|json] (--url <url> | <url>)
+		UsageText: `trustprune connect [--app <name>] [--store <path>] [--bundle <pem>] [-v] [--format text|json] (--url <url> | <url>)
 
 Attempt an HTTPS connect with the given certificate store. A bare host is accepted
 and treated as https. Pass the target as --url <url> or as one positional argument.
@@ -485,6 +499,7 @@ Explicit http:// is rejected. If --app is provided then the certificates for tha
 application are loaded and used for the connection.
 
   --store <path> overrides discovery for --app java (cacerts), --app certifi (cacert.pem), and --app poppler (NSS db).
+  --bundle <pem> with --app openssl loads that PEM CA bundle instead of discovery. --store is not used for openssl.
   -v, --verbose prints the verified chain after the one-line summary. Columns are INDEX, SUBJECT, ISSUER, NOT-AFTER, SHA256, LABELS. LABELS is "-" on a verified chain. When verification fails it prints the chain the server presented. It has no effect with --format json.
   --format text (default) or json. An unknown format is a usage error.
 
@@ -515,6 +530,7 @@ APPS
 		Flags: []cli.Flag{
 			flagApp(),
 			flagStore(),
+			flagBundle(),
 			flagURL("remote URL to connect to (instead of a positional URL)"),
 			flagConnectFormat(),
 		},
@@ -528,11 +544,18 @@ func connectBefore(ctx context.Context, c *cli.Command) (context.Context, error)
 	if _, err := cmd.NormalizeConnectFormat(c.String("format")); err != nil {
 		return ctx, usageExit(c, err.Error())
 	}
+	if err := checkBundleFlag(c); err != nil {
+		return ctx, err
+	}
+	if err := rejectStoreWithBundle(c, "connect: --bundle names the openssl PEM; --store is only for java/certifi/poppler"); err != nil {
+		return ctx, err
+	}
 	return ctx, rejectIncompatibleStore(c)
 }
 
 func connectAction(_ context.Context, c *cli.Command) error {
 	app := flagString(c, "app")
+	bundle := flagString(c, "bundle")
 	path := storePath(c)
 	u, err := parseConnectURL(c.String("url"), c.Args().Slice())
 	if err != nil {
@@ -544,9 +567,13 @@ func connectAction(_ context.Context, c *cli.Command) error {
 	opts := cmd.ConnectOptions{
 		Verbose: isVerbose(c),
 		Format:  c.String("format"),
+		Bundle:  bundle,
 	}
 	if app == "" {
 		return cmd.ConnectWithPlatformStore(u, opts)
+	}
+	if bundle != "" {
+		return cmd.ConnectWithAppStoreBundle(u, app, bundle, opts)
 	}
 	if path != "" {
 		return cmd.ConnectWithAppStoreFile(u, app, path, opts)

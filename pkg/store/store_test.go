@@ -380,6 +380,11 @@ func TestStoreOverrideSourceOfTruth(t *testing.T) {
 	if !usage || err == nil || err.Error() != wantFirefox {
 		t.Fatalf("firefox usage=%v err=%v", usage, err)
 	}
+	usage, err = CheckStoreOverride("openssl", "/tmp/ca.pem")
+	wantOpenSSL := "--store with --app openssl is not supported; use --bundle <pem> to select a PEM CA bundle"
+	if !usage || err == nil || err.Error() != wantOpenSSL {
+		t.Fatalf("openssl usage=%v err=%v", usage, err)
+	}
 	usage, err = CheckStoreOverride(" JAVA ", "/tmp/not-a-store")
 	if usage || err != nil {
 		t.Fatalf("java override usage=%v err=%v", usage, err)

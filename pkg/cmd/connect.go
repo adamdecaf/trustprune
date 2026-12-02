@@ -62,6 +62,9 @@ type ConnectOptions struct {
 	// Format is "text" (the default) or "json".
 	// Empty means text. Matching is case-insensitive.
 	Format string
+	// Bundle is the --bundle PEM path. It is included in the add hint
+	// when verification fails with an unknown authority.
+	Bundle string
 }
 
 // connectNotInStoreMark is the LABELS cell when a presented certificate's
@@ -122,6 +125,26 @@ func ConnectWithAppStoreFile(uri *url.URL, app, storePath string, opts ConnectOp
 		return fmt.Errorf("problem getting certs for %q: %w", app, err)
 	}
 	return connect(uri, certs, opts, app, storePath)
+}
+
+// ConnectWithAppStoreBundle verifies uri against an explicit openssl PEM CA
+// bundle (CLI --bundle). app must be openssl.
+func ConnectWithAppStoreBundle(uri *url.URL, app, bundle string, opts ConnectOptions) error {
+	if strings.ToLower(strings.TrimSpace(app)) != "openssl" {
+		return fmt.Errorf("--bundle requires --app openssl")
+	}
+	st, err := store.OpenSSLBundleAt(bundle)
+	if err != nil {
+		return err
+	}
+	certs, err := st.List(&store.ListOptions{
+		Trusted: true,
+	})
+	if err != nil {
+		return fmt.Errorf("problem getting certs for %q: %w", app, err)
+	}
+	opts.Bundle = bundle
+	return connect(uri, certs, opts, app, "")
 }
 
 func connect(uri *url.URL, roots []*x509.Certificate, opts ConnectOptions, app, storePath string) error {
@@ -213,7 +236,7 @@ func connectPrintPresented(u *url.URL, roots []*x509.Certificate, opts ConnectOp
 	if len(presented.certs) == 0 {
 		return nil
 	}
-	out, err := formatConnectPresentedText(presented.certs, roots, handshakeErr, app, storePath)
+	out, err := formatConnectPresentedText(presented.certs, roots, handshakeErr, app, storePath, opts.Bundle)
 	if err != nil {
 		return err
 	}
@@ -313,7 +336,7 @@ func presentedChainFromError(err error) presentedChain {
 // verification errors have no hint. allowlist only keeps or removes
 // certificates already in the store; after a missing CA is installed, its
 // SHA-256 can go under fingerprints in an allowlist file.
-func formatConnectPresentedText(chain, roots []*x509.Certificate, handshakeErr error, app, storePath string) (string, error) {
+func formatConnectPresentedText(chain, roots []*x509.Certificate, handshakeErr error, app, storePath, bundle string) (string, error) {
 	if len(chain) == 0 {
 		return "", errors.New("no presented certificate chain")
 	}
@@ -346,7 +369,7 @@ func formatConnectPresentedText(chain, roots []*x509.Certificate, handshakeErr e
 	var b strings.Builder
 	b.WriteString("presented chain:\n")
 	b.WriteString(alignTable(headers, rows))
-	if hint := connectVerifyHint(handshakeErr, hintFP, app, storePath); hint != "" {
+	if hint := connectVerifyHint(handshakeErr, hintFP, app, storePath, bundle); hint != "" {
 		b.WriteString(hint)
 		b.WriteByte('\n')
 	}
@@ -358,7 +381,7 @@ func formatConnectPresentedText(chain, roots []*x509.Certificate, handshakeErr e
 // shortConnectError before the error is classified. An empty string means
 // no hint. fp is the last missing fingerprint; the add hint is omitted when
 // it is empty.
-func connectVerifyHint(err error, fp, app, storePath string) string {
+func connectVerifyHint(err error, fp, app, storePath, bundle string) string {
 	if err == nil {
 		return ""
 	}
@@ -393,22 +416,26 @@ func connectVerifyHint(err error, fp, app, storePath string) string {
 
 	var unknown x509.UnknownAuthorityError
 	if errors.As(err, &unknown) && fp != "" {
-		return connectTrustHint(fp, app, storePath)
+		return connectTrustHint(fp, app, storePath, bundle)
 	}
 	return ""
 }
 
 // connectTrustHint tells the user how to install a CA that was not in the
 // selected store. allowlist does not add a missing certificate.
-func connectTrustHint(fp, app, storePath string) string {
-	return "to add a missing CA, run: " + connectAddHintCmd(app, storePath) + "\nafter it is in the store, include sha256 " + fp + " under fingerprints in an allowlist file so a later allowlist run keeps it"
+func connectTrustHint(fp, app, storePath, bundle string) string {
+	return "to add a missing CA, run: " + connectAddHintCmd(app, storePath, bundle) + "\nafter it is in the store, include sha256 " + fp + " under fingerprints in an allowlist file so a later allowlist run keeps it"
 }
 
-func connectAddHintCmd(app, storePath string) string {
+func connectAddHintCmd(app, storePath, bundle string) string {
 	cmd := "trustprune add --file <cert>"
 	app = strings.TrimSpace(app)
 	if app != "" {
 		cmd += " --app " + app
+	}
+	if b := strings.TrimSpace(bundle); b != "" {
+		cmd += " --bundle " + connectShellQuote(b)
+		return cmd
 	}
 	if strings.TrimSpace(storePath) != "" {
 		cmd += " --store " + connectShellQuote(storePath)
@@ -416,8 +443,6 @@ func connectAddHintCmd(app, storePath string) string {
 	return cmd
 }
 
-// connectShellQuote quotes s for POSIX shells so a copied hint does not
-// expand variables or run metacharacters.
 func connectShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
