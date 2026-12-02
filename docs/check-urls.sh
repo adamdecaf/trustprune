@@ -25,6 +25,8 @@ paths=(
   /research/android /research/android.html
   /2026/10/28/apple-pem-hand-edit-emudhra.html
   /2026/11/11/limited-pem-bundle-few-hostnames.html
+  /2026/12/02/why-safari-blocked-that-ca-but-git-and-curl-still-trust-it.html
+  /2026/12/02/how-to-distrust-a-root-ca-on-linux-debian-ubuntu-rhel-arch.html
 )
 
 fail=0
