@@ -1,6 +1,7 @@
 ---
 layout: default
 title: Backup and restore
+description: "Where trustprune writes backups and how restore swaps a CA directory or application store back into place."
 nav_order: 6
 ---
 

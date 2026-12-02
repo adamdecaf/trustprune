@@ -1,6 +1,8 @@
 ---
 layout: default
 title: Papers
+description: "Research papers on the HTTPS certificate ecosystem and on removing unused roots from trust stores."
+nav_order: 10
 ---
 
 # Papers

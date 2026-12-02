@@ -1,7 +1,9 @@
 ---
 layout: default
 title: Android (research)
-nav_exclude: true
+description: "How Android system and user CA stores work, and a guide-only path to audit or disable roots with trustprune."
+parent: Research
+nav_order: 1
 ---
 
 # Android trusted roots

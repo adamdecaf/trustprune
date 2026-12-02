@@ -1,6 +1,7 @@
 ---
 layout: post
 title: "Apple told Mac admins to hand-edit a PEM file. That is a symptom."
+description: "Apple asked Mac admins to hand-edit /etc/ssl/cert.pem after the eMudhra compromise. Safari was already blocked; git and curl still read that PEM file."
 date: 2026-10-28
 nav_exclude: true
 ---
@@ -74,5 +75,10 @@ trustprune connect -app ssl https://example.com
 On Linux, that path covers the platform CA directory and refresh tools. On Darwin, it covers Keychain-oriented platform operations (restore honors `-backup` / `-file` for the login-keychain backup directory), the CLI PEM bundle via `-app ssl`, and app stores such as Java and Firefox when they are present. Across machines, the same commands and allowlist file are repeatable only for the operations each store supports. The Windows platform store does not support every operation. Stores that support backups write timestamped entries under `~/.trustprune/` or `~/Library/trustprune/` that you can restore from (older `~/.cert-manage/` / `~/Library/cert-manage/` backups remain readable). Darwin `-app ssl` backups land at `~/Library/trustprune/ssl/<timestamp>/cert.pem`.
 
 Apple's PEM recipe is an honest interim for a real hole in macOS CLI trust. It also shows what "just edit the bundle" costs: silent reverts, brittle scripts, and no plan you can review before you write. Prefer a tool that dry-runs, backs up, restores, and applies the same policy on every store you actually use — including `-app ssl` for `/etc/ssl/cert.pem`. That is safer than hand-editing a PEM under pressure—not a guarantee that nothing will break.
+
+## Further reading
+
+- [Why Safari blocked that CA but git and curl still trust it](https://trustprune.com/2026/12/02/why-safari-blocked-that-ca-but-git-and-curl-still-trust-it.html) — a store-by-store map of the same eMudhra incident
+- [A limited PEM bundle for a few hostnames](https://trustprune.com/2026/11/11/limited-pem-bundle-few-hostnames.html) — work on a copy of a PEM bundle instead of hand-editing the system file
 
 Changing CA trust stores can break TLS, cut off access and reduce security, so back up first and proceed at your own risk. trustprune is provided as is, with no warranty, under the Apache License 2.0, and its authors and contributors accept no liability.

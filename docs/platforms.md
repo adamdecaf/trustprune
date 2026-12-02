@@ -1,6 +1,7 @@
 ---
 layout: default
 title: Platforms
+description: "Which operating systems and application trust stores trustprune can list or change, and which operations are list-only or guide-only."
 nav_order: 7
 ---
 

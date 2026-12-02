@@ -1,6 +1,7 @@
 ---
 layout: default
 title: Why
+description: "Research and CA incidents that motivate pruning default trust stores, with links to related papers."
 nav_order: 8
 ---
 

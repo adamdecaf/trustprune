@@ -1,0 +1,39 @@
+# trustprune
+
+trustprune is a command-line tool that lists, backs up, allowlists, and restores CA trust stores on macOS, Linux, and Windows, and in application stores such as Java, Firefox, and Chrome. It can also write a PEM bundle, a Java truststore, or an unsigned Apple configuration profile from an allowlist without changing the source store.
+
+Website: https://trustprune.com/
+Source: https://github.com/adamdecaf/trustprune
+Releases: https://github.com/adamdecaf/trustprune/releases
+Current version: 1.0.0
+License: Apache License 2.0
+
+Changing a trust store can break TLS. Back up first. A change in one store does not update the others, and an operating-system or package update can put vendor roots back.
+
+## Documentation
+
+- https://trustprune.com/
+- https://trustprune.com/install.html
+- https://trustprune.com/basics.html
+- https://trustprune.com/usage.html
+- https://trustprune.com/allowlists.html
+- https://trustprune.com/backup-restore.html
+- https://trustprune.com/platforms.html
+- https://trustprune.com/why.html
+- https://trustprune.com/blog.html
+- https://trustprune.com/papers/
+- https://trustprune.com/research/
+
+## Research notes
+
+- https://trustprune.com/research/android.html
+- https://trustprune.com/research/ios.html
+- https://trustprune.com/research/pdf-readers.html
+- https://trustprune.com/papers/on-removing-unused-certs.pdf
+
+## Blog
+
+- https://trustprune.com/2026/10/28/apple-pem-hand-edit-emudhra.html
+- https://trustprune.com/2026/11/11/limited-pem-bundle-few-hostnames.html
+- https://trustprune.com/2026/12/02/why-safari-blocked-that-ca-but-git-and-curl-still-trust-it.html
+- https://trustprune.com/2026/12/02/how-to-distrust-a-root-ca-on-linux-debian-ubuntu-rhel-arch.html

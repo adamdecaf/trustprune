@@ -1,6 +1,7 @@
 ---
 layout: default
 title: Install
+description: "Install trustprune 1.0.0 from GitHub release binaries, go install, or a source build on macOS, Linux, and Windows."
 nav_order: 2
 ---
 

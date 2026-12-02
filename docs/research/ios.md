@@ -1,7 +1,9 @@
 ---
 layout: default
 title: iOS trusted roots (research)
-nav_exclude: true
+description: "What iOS allows for trusted roots and configuration profiles, and why there is no live --app ios store."
+parent: Research
+nav_order: 2
 ---
 
 # iOS trusted-root management

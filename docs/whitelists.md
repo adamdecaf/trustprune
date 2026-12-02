@@ -1,6 +1,7 @@
 ---
 layout: default
 title: Whitelists
+description: "Alias of the Allowlists documentation; whitelist is the older name for the same format."
 nav_exclude: true
 ---
 
