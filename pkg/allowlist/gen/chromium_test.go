@@ -63,6 +63,12 @@ func installFixture(t *testing.T, fixture, dst string) {
 func TestChromiumUserDataDirs(t *testing.T) {
 	home := filepath.Join("home", "me")
 	j := filepath.Join
+	// XDG_CONFIG_HOME is used only when it is absolute, which on Windows
+	// needs a drive letter.
+	xdg, err := filepath.Abs(j("xdg"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		browser string
 		goos    string
@@ -78,7 +84,7 @@ func TestChromiumUserDataDirs(t *testing.T) {
 		{"chromium", "windows", nil, j(home, "AppData", "Local", "Chromium", "User Data")},
 		{"brave", "darwin", nil, j(home, "Library", "Application Support", "BraveSoftware", "Brave-Browser")},
 		{"brave", "linux", nil, j(home, ".config", "BraveSoftware", "Brave-Browser")},
-		{"brave", "linux", map[string]string{"XDG_CONFIG_HOME": string(filepath.Separator) + j("xdg")}, j(string(filepath.Separator)+"xdg", "BraveSoftware", "Brave-Browser")},
+		{"brave", "linux", map[string]string{"XDG_CONFIG_HOME": xdg}, j(xdg, "BraveSoftware", "Brave-Browser")},
 		{"brave", "windows", nil, j(home, "AppData", "Local", "BraveSoftware", "Brave-Browser", "User Data")},
 		{"edge", "darwin", nil, j(home, "Library", "Application Support", "Microsoft Edge")},
 		{"edge", "linux", nil, j(home, ".config", "microsoft-edge")},
