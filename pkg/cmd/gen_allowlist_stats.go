@@ -44,6 +44,9 @@ func formatAllowlistStats(snap gen.ScanSnapshot) string {
 	fmt.Fprintf(&b, "tls attempted: %d\n", snap.Attempted)
 	fmt.Fprintf(&b, "tls succeeded: %d\n", snap.Succeeded)
 	fmt.Fprintf(&b, "tls failed: %d\n", snap.Failed)
+	if line := formatFailedByReason(snap.FailedByReason); line != "" {
+		b.WriteString(line)
+	}
 	fmt.Fprintf(&b, "reused hosts: %d\n", snap.Reused)
 	fmt.Fprintf(&b, "dns: total %s, avg %s, lookups %d\n",
 		snap.DNSTotal, durationAvg(snap.DNSTotal, snap.DNSLookups), snap.DNSLookups)
@@ -55,6 +58,22 @@ func formatAllowlistStats(snap gen.ScanSnapshot) string {
 		b.WriteString(line)
 	}
 	return b.String()
+}
+
+// formatFailedByReason lists failed dials by reason, in a fixed order, for
+// example "failed by reason: does not resolve 3, certificate not trusted 1".
+func formatFailedByReason(byReason map[string]int) string {
+	order := []string{"does not resolve", "unreachable", "certificate not trusted", "tls error"}
+	var parts []string
+	for _, reason := range order {
+		if n := byReason[reason]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d", reason, n))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "failed by reason: " + strings.Join(parts, ", ") + "\n"
 }
 
 func formatFailedHosts(hosts []string) string {

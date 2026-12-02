@@ -39,6 +39,8 @@ type ScanStats struct {
 	// failedHosts is unique, insertion order. Printing sorts and caps it.
 	failedHosts []string
 	failedSeen  map[string]struct{}
+	// failedByClass counts failed dials by the reason they failed.
+	failedByClass map[failClass]int
 
 	// reused is hosts answered from a CA already recorded for that name.
 	reused int
@@ -62,6 +64,9 @@ type ScanSnapshot struct {
 	Succeeded   int
 	Failed      int
 	FailedHosts []string
+	// FailedByReason counts failed dials by reason: "does not resolve",
+	// "unreachable", "certificate not trusted", "tls error".
+	FailedByReason map[string]int
 
 	Reused int
 
@@ -105,7 +110,15 @@ func (s *ScanStats) Snapshot() ScanSnapshot {
 	defer s.mu.Unlock()
 	hosts := make([]string, len(s.failedHosts))
 	copy(hosts, s.failedHosts)
+	var byReason map[string]int
+	if len(s.failedByClass) > 0 {
+		byReason = make(map[string]int, len(s.failedByClass))
+		for c, n := range s.failedByClass {
+			byReason[string(c)] = n
+		}
+	}
 	return ScanSnapshot{
+		FailedByReason: byReason,
 		URLs:           s.urls,
 		UniqueHosts:    s.uniqueHosts,
 		Attempted:      s.attempted,
@@ -142,6 +155,10 @@ func (s *ScanStats) noteSuccess() {
 }
 
 func (s *ScanStats) noteFailure(host string) {
+	s.noteFailureClass(host, failTLS)
+}
+
+func (s *ScanStats) noteFailureClass(host string, class failClass) {
 	if s == nil {
 		return
 	}
@@ -150,6 +167,10 @@ func (s *ScanStats) noteFailure(host string) {
 	defer s.mu.Unlock()
 	s.attempted++
 	s.failed++
+	if s.failedByClass == nil {
+		s.failedByClass = make(map[failClass]int)
+	}
+	s.failedByClass[class]++
 	if host == "" {
 		return
 	}
