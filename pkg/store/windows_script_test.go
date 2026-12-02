@@ -20,14 +20,14 @@ import (
 )
 
 func TestWindowsListScript(t *testing.T) {
-	path := `C:\Users\O'Brien\AppData\Local\Temp\cert-manage-win-store`
+	path := `C:\Users\O'Brien\AppData\Local\Temp\trustprune-win-store`
 	script := windowsListScript(windowsStoreNames, path)
 	for _, name := range windowsStoreNames {
 		if !strings.Contains(script, "'"+name+"'") {
 			t.Errorf("script missing quoted store %q", name)
 		}
 	}
-	escaped := `C:\Users\O''Brien\AppData\Local\Temp\cert-manage-win-store`
+	escaped := `C:\Users\O''Brien\AppData\Local\Temp\trustprune-win-store`
 	if !strings.Contains(script, escaped) {
 		t.Errorf("script missing escaped path %q", escaped)
 	}

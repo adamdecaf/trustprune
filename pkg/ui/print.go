@@ -418,7 +418,7 @@ func (p opensslPrinter) printCertificate(w io.Writer, cert []*x509.Certificate) 
 // printCertsOpenSSL shells out to openssl (if available) to print out each certificate
 func (p opensslPrinter) write(w io.Writer, certs []*x509.Certificate) error {
 	if p.tmp == nil {
-		tmp, err := os.CreateTemp("", "cert-manage-print-cert")
+		tmp, err := os.CreateTemp("", "trustprune-print-cert")
 		if err != nil {
 			return err
 		}

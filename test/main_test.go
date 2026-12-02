@@ -1,17 +1,14 @@
 package test
 
 import (
-	"bytes"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
 
-func TestCertManage_help(t *testing.T) {
+func TestTrustprune_help(t *testing.T) {
 	t.Parallel()
 
 	usage := "Usage: trustprune <command> [flags]"
@@ -189,58 +186,11 @@ func extractFlagLine(out, flag string) string {
 func run(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 
-	cmd := CertManage(args...)
+	cmd := Trustprune(args...)
 	return cmd.String(), cmd.Err()
 }
 
-func TestCertManage_aliasNotice(t *testing.T) {
-	bin := CertManage()
-	if bin == nil || bin.command == "" {
-		t.Fatal("no trustprune binary path for this platform")
-	}
-	src := bin.command
-	if _, err := os.Stat(src); err != nil {
-		t.Skipf("built binary missing at %s", src)
-	}
-
-	dir := t.TempDir()
-	alias := filepath.Join(dir, "cert-manage")
-	if runtime.GOOS == "windows" {
-		alias += ".exe"
-	}
-	// Write via a temp path then rename so the final path is never open for
-	// writing at exec time (avoids Linux ETXTBSY).
-	tmp := alias + ".tmp"
-	data, err := os.ReadFile(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(tmp, data, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(tmp, alias); err != nil {
-		t.Fatal(err)
-	}
-
-	cmd := exec.Command(alias, "version")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("run: %v\nstdout=%s\nstderr=%s", err, stdout.String(), stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "renamed to trustprune") {
-		t.Fatalf("stderr missing rename notice: %q", stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "alias through 0.2.x") {
-		t.Fatalf("stderr missing alias window: %q", stderr.String())
-	}
-	if stdout.Len() == 0 {
-		t.Fatal("expected version on stdout")
-	}
-}
-
-func TestCertManage_genAllowlistNoFlags(t *testing.T) {
+func TestTrustprune_genAllowlistNoFlags(t *testing.T) {
 	out, err := run(t, "gen-allowlist")
 	if err == nil || !strings.Contains(err.Error(), "exit status 2") {
 		t.Fatalf("expected exit status 2, got err=%v output=%q", err, out)

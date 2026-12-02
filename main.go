@@ -21,7 +21,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -32,7 +31,7 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-const Version = "0.2.0"
+const Version = "1.0.0"
 
 const usageExitCode = 2
 
@@ -96,8 +95,6 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	if len(args) == 0 {
 		args = []string{"trustprune"}
 	}
-
-	maybePrintCertManageAliasNotice(args[0], stderr)
 
 	st := &runState{stdout: stdout, stderr: stderr}
 	defer func() {
@@ -542,49 +539,6 @@ func applyDryRun(c *cli.Command) {
 
 func flagString(c *cli.Command, name string) string {
 	return strings.TrimSpace(c.String(name))
-}
-
-// certManageAliasNotice is printed when the binary is invoked as cert-manage.
-// The cert-manage name remains a supported alias through the 0.2.x line.
-const certManageAliasNotice = "note: cert-manage was renamed to trustprune; the cert-manage command remains an alias through 0.2.x\n"
-
-func maybePrintCertManageAliasNotice(arg0 string, stderr io.Writer) {
-	if !certManageAliasActive(Version) {
-		return
-	}
-	if !invokedAsCertManage(arg0) {
-		return
-	}
-	fmt.Fprint(stderr, certManageAliasNotice)
-}
-
-func invokedAsCertManage(arg0 string) bool {
-	base := filepath.Base(arg0)
-	base = strings.TrimSuffix(base, ".exe")
-	return base == "cert-manage" || strings.HasPrefix(base, "cert-manage-")
-}
-
-// certManageAliasActive reports whether the cert-manage argv alias still prints
-// a rename notice. Kept through the 0.2.x release line (inclusive).
-func certManageAliasActive(version string) bool {
-	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
-	if v == "" {
-		return false
-	}
-	// Take major.minor from versions like 0.2.0 or 0.1.1-dev.
-	parts := strings.SplitN(v, ".", 3)
-	if len(parts) < 2 {
-		return false
-	}
-	major, minor := parts[0], parts[1]
-	// Strip pre-release from minor if someone put it there; normally patch has -dev.
-	if i := strings.IndexAny(minor, "-+"); i >= 0 {
-		minor = minor[:i]
-	}
-	if major != "0" {
-		return false
-	}
-	return minor == "0" || minor == "1" || minor == "2"
 }
 
 func getVersion() string {

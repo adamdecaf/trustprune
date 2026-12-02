@@ -265,9 +265,9 @@ func javaBackupTestEnvFor(t *testing.T, layout javaHomeLayout, cacertsBytes []by
 		t.Fatalf("getKeystorePath=%s want %s for layout %s", kpath, cacertsPath, layout.name)
 	}
 
-	backupDir, err := getCertManageDir(javaCertManageDir)
+	backupDir, err := getBackupDir(javaBackupDir)
 	if err != nil {
-		t.Fatalf("getCertManageDir: %v", err)
+		t.Fatalf("getBackupDir: %v", err)
 	}
 	refuseIfOutside(t, home, backupDir, "backup dir")
 

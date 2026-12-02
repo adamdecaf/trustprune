@@ -98,7 +98,7 @@ func TestFile__existsDir(t *testing.T) {
 
 func TestFile__MirrorDir(t *testing.T) {
 	src := "../ui"
-	dst, err := os.MkdirTemp("", "cert-manage-file-test")
+	dst, err := os.MkdirTemp("", "trustprune-file-test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestFile__CopyFile(t *testing.T) {
 }
 
 func TestFile__copyBrokenSymlink(t *testing.T) {
-	dir, err := os.MkdirTemp("", "cert-manage-file-copyBrokenSymlink")
+	dir, err := os.MkdirTemp("", "trustprune-file-copyBrokenSymlink")
 	if err != nil {
 		t.Fatal(err)
 	}

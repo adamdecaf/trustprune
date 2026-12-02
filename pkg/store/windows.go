@@ -106,7 +106,7 @@ func (s windowsStore) List(_ *ListOptions) ([]*x509.Certificate, error) {
 	// Trust-store certs have no private key, so certutil -exportPFX cannot
 	// represent them (PKCS#12 parse fails, list returns 0). Dump DER via
 	// one PowerShell invocation across all stores instead of one certutil per cert.
-	tmp, err := os.CreateTemp("", "cert-manage-win-store")
+	tmp, err := os.CreateTemp("", "trustprune-win-store")
 	if err != nil {
 		return nil, fmt.Errorf("error creating temp file, err=%w", err)
 	}
@@ -188,7 +188,7 @@ var (
 )
 
 func (s windowsStore) exportCertFromStore(serial, store string) (*x509.Certificate, error) {
-	tmp, err := os.CreateTemp("", "cert-manage-windows")
+	tmp, err := os.CreateTemp("", "trustprune-windows")
 	if err != nil {
 		return nil, fmt.Errorf("error creating temp file, err=%w", err)
 	}

@@ -426,7 +426,7 @@ func (acrobatStore) Backup() error {
 			fmt.Sprintf("copy %s into %s/%s/<timestamp>/%s", path, backupParentDisplay(), acrobatBackupDir, acrobatAddressBookFilename))
 		return nil
 	}
-	parent, err := getCertManageDir(acrobatBackupDir)
+	parent, err := getBackupDir(acrobatBackupDir)
 	if err != nil {
 		return err
 	}

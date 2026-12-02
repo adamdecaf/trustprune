@@ -23,7 +23,7 @@ import (
 
 func TestStoreJava__expandSymlink(t *testing.T) {
 	// Make a symlink to a cacerts file
-	dir, err := os.MkdirTemp("", "cert-manage-java")
+	dir, err := os.MkdirTemp("", "trustprune-java")
 	if err != nil {
 		t.Error(err)
 	}
@@ -68,7 +68,7 @@ func TestStoreJava__expandSymlink(t *testing.T) {
 
 func TestStoreJava__getKeystorePath(t *testing.T) {
 	// Create a fake cacerts file
-	dir, err := os.MkdirTemp("", "cert-manage-java")
+	dir, err := os.MkdirTemp("", "trustprune-java")
 	if err != nil {
 		t.Error(err)
 	}
@@ -107,7 +107,7 @@ func TestStoreJava__getKeystorePath(t *testing.T) {
 	}
 
 	// JAVA_HOME pointing at a directory without cacerts must not be returned
-	emptyHome, err := os.MkdirTemp("", "cert-manage-java-empty")
+	emptyHome, err := os.MkdirTemp("", "trustprune-java-empty")
 	if err != nil {
 		t.Fatal(err)
 	}

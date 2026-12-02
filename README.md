@@ -11,12 +11,9 @@ In October 2026, the private keys of eight [eMudhra](https://emudhra.com/en/post
 Trust should be earned, not defaulted.
 
 
-## Renamed from cert-manage
+## Backups
 
-This project was renamed from **cert-manage** to **trustprune**. The repository is now at [github.com/adamdecaf/trustprune](https://github.com/adamdecaf/trustprune) (old GitHub URLs redirect).
-
-- The primary CLI binary is `trustprune`. A `cert-manage` alias remains through **0.2.x** and prints a short rename notice on stderr when invoked under that name.
-- New backups are written under `~/.trustprune/` (or `~/Library/trustprune/` on Darwin). Existing backups under `~/.cert-manage/` or `~/Library/cert-manage/` are still discovered read-only for restore; nothing is moved, renamed, or deleted from the old tree. When both trees have entries, the newest basename wins (primary path preferred on ties). Prefer an explicit `restore --backup` path if you mix legacy NSS filename layouts.
+New backups are written under `~/.trustprune/` (or `~/Library/trustprune/` on Darwin). Existing backups under `~/.cert-manage/` or `~/Library/cert-manage/` are still discovered read-only for restore; nothing is moved, renamed, or deleted from the old tree. When both trees have entries, the newest basename wins (primary path preferred on ties). Prefer an explicit `restore --backup` path if you mix older NSS filename layouts.
 
 ## 30-second quickstart
 
@@ -126,12 +123,12 @@ Linux restore uses a temp-dir-then-swap so a failed restore leaves the live CA d
 
 ## Install
 
-Download a binary from the [latest release](https://github.com/adamdecaf/trustprune/releases) (tag `v0.2.0`), or build from source (Go **1.27** required):
+Download a binary from the [latest release](https://github.com/adamdecaf/trustprune/releases) (tag `v1.0.0`), or build from source (Go **1.27** required):
 
 ```bash
 git clone https://github.com/adamdecaf/trustprune.git
 cd trustprune
-make build          # produces ./trustprune (+ cert-manage symlink)
+make build          # produces ./trustprune
 # or cross-compile:
 make dist           # linux / osx / windows binaries under bin/
 ```
@@ -144,7 +141,7 @@ go install github.com/adamdecaf/trustprune@latest
 # go install github.com/adamdecaf/trustprune@master
 ```
 
-`go install github.com/adamdecaf/trustprune@latest` installs the latest tag (`v0.2.0`). `@master` tracks unreleased work. Either form installs a binary named `trustprune` (Go uses the last path element). `make build` also creates a local `cert-manage` symlink alias (supported through 0.2.x).
+`go install github.com/adamdecaf/trustprune@latest` installs the latest tag (`v1.0.0`). `@master` tracks unreleased work. Either form installs a binary named `trustprune` (Go uses the last path element).
 
 ### Usage examples
 

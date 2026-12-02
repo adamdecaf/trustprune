@@ -89,7 +89,7 @@ func (s darwinStore) Add(certs []*x509.Certificate) error {
 		return nil
 	}
 
-	dir, err := os.MkdirTemp("", "cert-manage-add")
+	dir, err := os.MkdirTemp("", "trustprune-add")
 	if err != nil {
 		return fmt.Errorf("add: error creating temp dir err=%w", err)
 	}
@@ -128,9 +128,9 @@ func (s darwinStore) Backup() error {
 	}
 
 	// setup (and create) backup (parent) dir
-	parent, err := getCertManageDir(fmt.Sprintf("%s/%d", darwinBackupDir, time.Now().Unix()))
+	parent, err := getBackupDir(fmt.Sprintf("%s/%d", darwinBackupDir, time.Now().Unix()))
 	if err != nil {
-		return fmt.Errorf("backup: error getting cert-manage dir, err=%w", err)
+		return fmt.Errorf("backup: error getting backup dir, err=%w", err)
 	}
 
 	// Backup the certificates from the login keychain and export each into a separate file
@@ -149,9 +149,9 @@ func (s darwinStore) Backup() error {
 	if err != nil {
 		return fmt.Errorf("backup: error reading installed certs from %s, err=%w", login, err)
 	}
-	dir, err := getCertManageDir(filepath.Join(parent, fname))
+	dir, err := getBackupDir(filepath.Join(parent, fname))
 	if err != nil {
-		return fmt.Errorf("backup: error getting cert-manage dir, err=%w", err)
+		return fmt.Errorf("backup: error getting backup dir, err=%w", err)
 	}
 
 	// Write each certificate to the underlying fs
@@ -450,7 +450,7 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 	}
 
 	// prep a temp file we can re-use
-	tmp, err := os.CreateTemp("", "cert-manage-darwin-remove")
+	tmp, err := os.CreateTemp("", "trustprune-darwin-remove")
 	if err != nil {
 		return fmt.Errorf("remove: error creating temp dir, err=%w", err)
 	}

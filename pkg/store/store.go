@@ -337,15 +337,15 @@ func ForAppWithFile(app, filePath string) (Store, error) {
 	return ForAppWithStore(app, filePath)
 }
 
-// getCertManageDir returns the fs location (always creating first) where a specific
+// getBackupDir returns the fs location (always creating first) where a specific
 // store can save files into. New backups are written under ~/.trustprune
 // (or ~/Library/trustprune on Darwin). The legacy ~/.cert-manage tree is never
 // created or modified here.
 //
 // If `name` is an absolute fs reference then just ensure that directory is created
 // and has permissions setup properly.
-func getCertManageDir(name string) (string, error) {
-	parent, err := getCertManageParentDir()
+func getBackupDir(name string) (string, error) {
+	parent, err := getBackupParentDir()
 	if err != nil {
 		return "", err
 	}
@@ -377,7 +377,7 @@ func getCertManageDir(name string) (string, error) {
 	return dir, nil
 }
 
-func getCertManageParentDir() (string, error) {
+func getBackupParentDir() (string, error) {
 	uhome := file.HomeDir()
 	if uhome == "" {
 		return "", fmt.Errorf("home directory is unavailable")
@@ -441,7 +441,7 @@ func NoBackupError(app string) error {
 	name := app
 	switch {
 	case app == "java":
-		name = javaCertManageDir
+		name = javaBackupDir
 	case app == "chrome" && (runtime.GOOS == "darwin" || runtime.GOOS == "windows"):
 		// Chrome wraps the platform store here, so backups land in its dir.
 		name = runtime.GOOS
@@ -461,7 +461,7 @@ func primaryBackupParent(uhome string) string {
 	}
 }
 
-// legacyBackupParent is the pre-rename backup tree. It is read-only: callers
+// legacyBackupParent is the older backup tree. It is read-only: callers
 // must never create, move, rename, or delete anything under it.
 func legacyBackupParent(uhome string) string {
 	switch runtime.GOOS {

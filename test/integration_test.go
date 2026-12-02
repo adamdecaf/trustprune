@@ -31,7 +31,7 @@ func TestIntegration__list(t *testing.T) {
 		t.Skip("FreeBSD platform store is not implemented yet")
 	}
 
-	cmd := CertManage("list", "-count").Trim()
+	cmd := Trustprune("list", "-count").Trim()
 	cmd.CmpIntF(t, func(i int) bool { return i > 10 })
 }
 

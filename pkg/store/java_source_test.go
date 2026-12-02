@@ -177,7 +177,7 @@ func TestJavaRestore_MatchingSourceRestores(t *testing.T) {
 
 func TestJavaLatestBackup_SkipsUnknownSourceForOverride(t *testing.T) {
 	a, _ := javaSourceTestHome(t)
-	dir, err := getCertManageDir(javaCertManageDir)
+	dir, err := getBackupDir(javaBackupDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestJavaBackup_TwoBackupsSameSecondBothKept(t *testing.T) {
 
 func TestJavaLatestBackup_IgnoresSourceSidecars(t *testing.T) {
 	a, _ := javaSourceTestHome(t)
-	dir, err := getCertManageDir(javaCertManageDir)
+	dir, err := getBackupDir(javaBackupDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestJavaLatestBackup_IgnoresSourceSidecars(t *testing.T) {
 
 func TestJavaLatestBackup_PrefersHigherCounterSameSecond(t *testing.T) {
 	a, _ := javaSourceTestHome(t)
-	dir, err := getCertManageDir(javaCertManageDir)
+	dir, err := getBackupDir(javaBackupDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestJavaBackup_InterruptedBeforePublishLeavesNothing(t *testing.T) {
 
 func TestJavaLatestBackup_IgnoresCrashLeftovers(t *testing.T) {
 	a, _ := javaSourceTestHome(t)
-	dir, err := getCertManageDir(javaCertManageDir)
+	dir, err := getBackupDir(javaBackupDir)
 	if err != nil {
 		t.Fatal(err)
 	}

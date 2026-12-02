@@ -184,7 +184,7 @@ func (s linuxStore) Backup() error {
 		reportDryRun("backup", "linux", s.ca.dir, details...)
 		return nil
 	}
-	parent, err := getCertManageDir(linuxBackupDir)
+	parent, err := getBackupDir(linuxBackupDir)
 	if err != nil {
 		return err
 	}

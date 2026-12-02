@@ -33,6 +33,6 @@ func TestIntegration__date(t *testing.T) {
 func TestIntegration__unknown(t *testing.T) {
 	t.Parallel()
 
-	cmd := CertManage("other").Trim()
+	cmd := Trustprune("other").Trim()
 	cmd.FailedT(t)
 }

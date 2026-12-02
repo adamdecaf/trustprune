@@ -27,7 +27,7 @@ func TestCertutilPEM__write(t *testing.T) {
 	}
 
 	// write that back, then read it again and compare
-	f, err := os.CreateTemp("", "cert-manage")
+	f, err := os.CreateTemp("", "trustprune")
 	// f, err := os.Create("cert-mange-pem")
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,6 @@ func TestCertutilPEM__write(t *testing.T) {
 		}
 	}
 }
-
 
 func TestEncodePEMEntries_preservesFinalRawBytes(t *testing.T) {
 	rawNoNL := []byte("-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----")

@@ -23,7 +23,7 @@ import (
 
 var (
 	// Client is an http.Client with many of the fields set as non-default
-	// values. This is done for the typical usecases of cert-manage.
+	// values. This is done for the typical usecases of trustprune.
 	//
 	// See: https://blog.cloudflare.com/the-complete-guide-to-golang-net-http-timeouts/
 	Client = &http.Client{
