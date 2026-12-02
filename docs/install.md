@@ -17,10 +17,6 @@ nav_order: 2
 The current release is **v1.0.0**. Building requires **Go 1.27**.
 
 
-## Renamed from cert-manage
-
-The CLI is now `trustprune`. A `cert-manage` alias was supported through 0.2.x and is not active in 1.0. See the [README](https://github.com/adamdecaf/trustprune#renamed-from-cert-manage) for backup-path details.
-
 ## Release binaries
 
 Download a pre-built binary from the [latest release](https://github.com/adamdecaf/trustprune/releases).
@@ -49,7 +45,7 @@ go install github.com/adamdecaf/trustprune@latest
 ```bash
 git clone https://github.com/adamdecaf/trustprune.git
 cd trustprune
-make build          # vet + unit tests + ./trustprune (+ cert-manage symlink)
+make build          # vet + unit tests + ./trustprune
 ```
 
 Useful test targets:

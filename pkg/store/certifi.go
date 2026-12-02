@@ -174,7 +174,7 @@ func (s certifiStore) Backup() error {
 			fmt.Sprintf("copy %s into %s/%s/<timestamp>/%s", path, backupParentDisplay(), certifiBackupDir, certifiBackupFilename))
 		return nil
 	}
-	parent, err := getCertManageDir(certifiBackupDir)
+	parent, err := getBackupDir(certifiBackupDir)
 	if err != nil {
 		return err
 	}

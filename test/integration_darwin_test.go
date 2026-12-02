@@ -61,14 +61,14 @@ Output:
 func TestIntegration__unknown(t *testing.T) {
 	t.Parallel()
 
-	cmd := CertManage("other").Trim()
+	cmd := Trustprune("other").Trim()
 	cmd.FailedT(t)
 }
 
 func TestIntegration__listFromFile(t *testing.T) {
 	t.Parallel()
 
-	cmd := CertManage("list", "--file", "../testdata/lots.crt", "--count").Trim()
+	cmd := Trustprune("list", "--file", "../testdata/lots.crt", "--count").Trim()
 	cmd.CmpIntF(t, func(i int) bool { return i == 5 })
 }
 
@@ -103,7 +103,7 @@ func TestIntegration__add(t *testing.T) {
 	}
 
 	// add cert and verify
-	CertManage("add", "--file", where).SuccessT(t)
+	Trustprune("add", "--file", where).SuccessT(t)
 	if !inPlatformStore(t, fp) {
 		t.Errorf("didn't find added cert, fp=%q", fp)
 	}
@@ -185,14 +185,14 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	}
 
 	// take a backup
-	cmd := CertManage("backup").Trim()
+	cmd := Trustprune("backup").Trim()
 	if !strings.HasPrefix(cmd.output, "Backup completed successfully:") {
 		t.Errorf("backup output %q", cmd.output)
 	}
 	cmd.SuccessT(t)
 
 	// allowlist
-	cmd = CertManage("allowlist", "--file", "../testdata/us-whitelist.yaml")
+	cmd = Trustprune("allowlist", "--file", "../testdata/us-whitelist.yaml")
 	cmd.SuccessT(t)
 
 	// verify cert count
@@ -213,7 +213,7 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	}
 
 	// restore
-	cmd = CertManage("restore").Trim()
+	cmd = Trustprune("restore").Trim()
 	if !strings.HasPrefix(cmd.output, "Restore completed successfully:") {
 		t.Errorf("restore output %q", cmd.output)
 	}
@@ -340,7 +340,7 @@ func TestIntegration__loadTestSite(t *testing.T) {
 // 	cmd.SuccessT(t)
 
 // 	// Verify firefox has found certificates
-// 	cmd = CertManage("list", "--app", "firefox", "--count").Trim()
+// 	cmd = Trustprune("list", "--app", "firefox", "--count").Trim()
 // 	cmd.SuccessT(t)
 // 	cmd.CmpIntF(t, func(i int) bool { return i > 1 })
 // }

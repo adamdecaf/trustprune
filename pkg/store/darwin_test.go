@@ -52,7 +52,7 @@ func TestStoreDarwin__SystemCertPool(t *testing.T) {
 func TestStoreDarwin__Backup(t *testing.T) {
 	t.Skip("darwin support is wip")
 
-	dir, err := getCertManageDir(darwinBackupDir)
+	dir, err := getBackupDir(darwinBackupDir)
 	if err != nil {
 		t.Fatal(err)
 	}

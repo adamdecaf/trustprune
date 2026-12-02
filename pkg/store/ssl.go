@@ -143,7 +143,7 @@ func (s sslStore) Backup() error {
 		return nil
 	}
 	s.warnIfDrifted(os.Stderr)
-	parent, err := getCertManageDir(sslBackupDir)
+	parent, err := getBackupDir(sslBackupDir)
 	if err != nil {
 		return err
 	}

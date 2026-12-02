@@ -159,7 +159,7 @@ func (s nssStore) Add(certs []*x509.Certificate) error {
 		return nil
 	}
 
-	dir, err := os.MkdirTemp("", "cert-manage-nss-add")
+	dir, err := os.MkdirTemp("", "trustprune-nss-add")
 	if err != nil {
 		return err
 	}
@@ -215,7 +215,7 @@ func (s nssStore) Backup() error {
 		return nil
 	}
 
-	dir, err := getCertManageDir(s.nssType)
+	dir, err := getBackupDir(s.nssType)
 	if err != nil {
 		return err
 	}
@@ -620,7 +620,7 @@ func (s nssStore) Remove(al allowlist.Allowlist) error {
 func (s nssStore) distrustNSSItem(item certdbItem) error {
 	cu := s.nssCertutil()
 	if item.builtinOnly {
-		dir, err := os.MkdirTemp("", "cert-manage-nss-builtin")
+		dir, err := os.MkdirTemp("", "trustprune-nss-builtin")
 		if err != nil {
 			return err
 		}

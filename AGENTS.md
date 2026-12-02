@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for anyone, human or automated, contributing to cert-manage.
+Guidance for anyone, human or automated, contributing to trustprune.
 
 ## Build and test
 
@@ -20,5 +20,5 @@ Guidance for anyone, human or automated, contributing to cert-manage.
 
 - Keep PRs small and focused on one change. CI must be green before merge.
 - Any change to behavior, flags, or supported platforms or apps updates `docs/` and the README in the same PR.
-- Write PR titles as user-facing release notes ("Restore honors --backup for NSS"), since GitHub release notes are generated from them by GoReleaser. There is no CHANGELOG file.
+- Write PR titles as user-facing release notes ("Restore honors --backup for NSS"). Update CHANGELOG.md in the same PR when behavior ships in a release.
 - Don't name automated agents or bots in commits, PRs, issues, or comments.

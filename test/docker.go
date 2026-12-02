@@ -111,15 +111,15 @@ func (d *dockerfile) OutputEquals(answer string) []string {
 	}
 }
 
-func (d *dockerfile) CertManage(args ...string) {
+func (d *dockerfile) Trustprune(args ...string) {
 	d.Do(func() {
 		d.Run("chmod", "+x", "/bin/trustprune")
 	})
 	d.Run("/bin/trustprune", args...)
 }
 
-func (d *dockerfile) CertManageEQ(args, answer string) {
-	d.CertManage(append(strings.Split(args, " "), d.OutputEquals(answer)...)...)
+func (d *dockerfile) TrustpruneEQ(args, answer string) {
+	d.Trustprune(append(strings.Split(args, " "), d.OutputEquals(answer)...)...)
 }
 
 func linuxBinary() string {

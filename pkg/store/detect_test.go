@@ -26,7 +26,7 @@ func TestLocateChromeNSS(t *testing.T) {
 		t.Skip("unix-style .pki/nssdb layout")
 	}
 
-	home, err := os.MkdirTemp("", "cert-manage-chrome-nss")
+	home, err := os.MkdirTemp("", "trustprune-chrome-nss")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestDetectJavaWithTempKeystore(t *testing.T) {
 		t.Skip("unix java home layout")
 	}
 
-	dir, err := os.MkdirTemp("", "cert-manage-java-detect")
+	dir, err := os.MkdirTemp("", "trustprune-java-detect")
 	if err != nil {
 		t.Fatal(err)
 	}

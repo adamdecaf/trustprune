@@ -231,7 +231,7 @@ func (s opensslStore) Backup() error {
 		return nil
 	}
 
-	parent, err := getCertManageDir(opensslBackupDir)
+	parent, err := getBackupDir(opensslBackupDir)
 	if err != nil {
 		return err
 	}

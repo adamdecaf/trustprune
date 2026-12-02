@@ -6,7 +6,7 @@ The features of this release match 0.2.0. 1.0 marks the CLI flags and output for
 
 ### Breaking
 
-- The project, module, and primary CLI are now `trustprune` (`github.com/adamdecaf/trustprune`). The `cert-manage` alias and rename notice were supported through 0.2.x and are not active in 1.0. Use `trustprune`.
+- The `cert-manage` name and alias were removed. Release archives no longer include `cert-manage-*` assets. Use `trustprune`.
 - New backups are written under `~/.trustprune/` (or `~/Library/trustprune/` on Darwin). Existing backups under `~/.cert-manage/` or `~/Library/cert-manage/` are still discovered read-only for restore.
 - The `whitelist` command was renamed to `allowlist`. `whitelist` is no longer a command.
 - `apps --format json` uses snake_case `guide_only`. The previous key was `guideOnly`. Text output is still `guide only`.
@@ -33,6 +33,7 @@ The features of this release match 0.2.0. 1.0 marks the CLI flags and output for
 - Building from source requires Go 1.27.
 - The CLI uses per-command `--flags` (urfave). Unexpected positional arguments are rejected before any write.
 - JSON output uses snake_case keys and RFC 3339 UTC timestamps.
+
 ## 0.2.0 - 2026-12-02
 
 First release under the **trustprune** name. The previous tag, `0.1.0` (2018-02-13, no `v` prefix), shipped the `cert-manage` CLI.

@@ -53,7 +53,7 @@ func firstAllowlistedCert(t *testing.T, certs []*x509.Certificate) *x509.Certifi
 // PEM, allowlist, and decoy path is under t.TempDir. SSL_CERT_FILE points at
 // the decoy so a discovery fallback cannot satisfy the list count.
 func TestOpenSSLBundleCLI(t *testing.T) {
-	bin := CertManage()
+	bin := Trustprune()
 	if bin == nil || bin.command == "" {
 		t.Fatal("no trustprune binary path for this platform")
 	}

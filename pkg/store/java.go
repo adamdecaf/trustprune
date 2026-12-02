@@ -44,7 +44,7 @@ const javaStorePassEnv = "TRUSTPRUNE_JAVA_STOREPASS"
 
 var (
 	defaultKeystorePassword = "changeit"
-	javaCertManageDir       = "java"
+	javaBackupDir           = "java"
 
 	// keytoolTimeout bounds every keytool process so a password prompt or a
 	// hung child cannot block forever. JVM startup on slow or arm64 hosts can
@@ -201,7 +201,7 @@ func (s javaStore) Add(certs []*x509.Certificate) error {
 		return nil
 	}
 
-	dir, err := os.MkdirTemp("", "cert-manage-java-add")
+	dir, err := os.MkdirTemp("", "trustprune-java-add")
 	if err != nil {
 		return err
 	}
@@ -234,10 +234,10 @@ func (s javaStore) Backup() error {
 	if DryRun() {
 		_, filename := filepath.Split(kpath)
 		reportDryRun("backup", "java", kpath,
-			fmt.Sprintf("copy %s to %s/%s/%s-<timestamp>.bck", kpath, backupParentDisplay(), javaCertManageDir, filename))
+			fmt.Sprintf("copy %s to %s/%s/%s-<timestamp>.bck", kpath, backupParentDisplay(), javaBackupDir, filename))
 		return nil
 	}
-	dir, err := getCertManageDir(javaCertManageDir)
+	dir, err := getBackupDir(javaBackupDir)
 	if err != nil {
 		return err
 	}
@@ -471,9 +471,9 @@ func latestJavaBackupFor(keystore string, allowUnknown bool) (string, error) {
 	if uhome == "" {
 		return "", fmt.Errorf("home directory is unavailable")
 	}
-	dirs := []string{filepath.Join(primaryBackupParent(uhome), javaCertManageDir)}
+	dirs := []string{filepath.Join(primaryBackupParent(uhome), javaBackupDir)}
 	if lp := legacyBackupParent(uhome); lp != "" {
-		dirs = append(dirs, filepath.Join(lp, javaCertManageDir))
+		dirs = append(dirs, filepath.Join(lp, javaBackupDir))
 	}
 	best, bestTS, bestN := "", int64(-1), -1
 	for _, d := range dirs {

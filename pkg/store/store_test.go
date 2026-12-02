@@ -23,15 +23,15 @@ import (
 	"testing"
 )
 
-func TestStore__getCertManageDir(t *testing.T) {
-	name := "test-getCertManageDir"
-	d1, err := getCertManageDir(name)
+func TestStore__getBackupDir(t *testing.T) {
+	name := "test-getBackupDir"
+	d1, err := getBackupDir(name)
 	if err != nil {
 		t.Error(err)
 	}
 
 	// make the dir again just to make sure everything is ok
-	d2, err := getCertManageDir(name)
+	d2, err := getBackupDir(name)
 	if err != nil {
 		t.Error(err)
 	}
@@ -42,7 +42,7 @@ func TestStore__getCertManageDir(t *testing.T) {
 	defer os.Remove(d1)
 
 	// If we're asking for an abs reference just return that.
-	// AKA. Don't append getCertManageParentDir()
+	// AKA. Don't append getBackupParentDir()
 	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "backups", "files"))
 	if err != nil {
 		t.Error(err)
@@ -51,7 +51,7 @@ func TestStore__getCertManageDir(t *testing.T) {
 	if err != nil {
 		t.Error(err)
 	}
-	d3, err := getCertManageDir(dir)
+	d3, err := getBackupDir(dir)
 	if err != nil {
 		t.Error(err)
 	}
@@ -64,7 +64,7 @@ func TestStore__getCertManageDir(t *testing.T) {
 	}
 }
 
-func TestStore__getCertManageDirNeg(t *testing.T) {
+func TestStore__getBackupDirNeg(t *testing.T) {
 	// Grab a file and ensure it can't be modified
 	f, err := filepath.Abs("../../main.go")
 	if err != nil {
@@ -76,7 +76,7 @@ func TestStore__getCertManageDirNeg(t *testing.T) {
 	}
 
 	// "get dir"
-	dir, err := getCertManageDir(f)
+	dir, err := getBackupDir(f)
 	if err == nil {
 		t.Errorf("expected error, dir=%s", dir)
 	}

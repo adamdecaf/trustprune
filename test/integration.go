@@ -56,7 +56,7 @@ func Command(cmd string, args ...string) *Cmd {
 
 // Quick wrapper around platform/arch specific call to trustprune
 // which is located at ../bin/trustprune-GOOS-GOARCH
-func CertManage(args ...string) *Cmd {
+func Trustprune(args ...string) *Cmd {
 	render := func(tpl string) string {
 		return fmt.Sprintf(tpl, runtime.GOARCH)
 	}

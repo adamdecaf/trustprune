@@ -172,5 +172,4 @@ test: check
 build: check
 	go build -trimpath -o trustprune github.com/adamdecaf/trustprune
 	@chmod +x trustprune
-	@ln -sfn trustprune cert-manage
 
