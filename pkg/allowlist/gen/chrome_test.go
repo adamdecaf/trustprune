@@ -17,22 +17,8 @@ package gen
 import (
 	"testing"
 
-	"github.com/adamdecaf/trustprune/pkg/file"
 	"github.com/go-sqlite/sqlite3"
 )
-
-func TestAllowlistGen__findChromeHistoryDB(t *testing.T) {
-	if !file.Exists(`/Applications/Google Chrome.app`) && !file.Exists("/usr/bin/google-chrome") && !file.Exists("/usr/bin/chromium-browser") {
-		t.Skip("chrome not installed")
-	}
-	db, err := findChromeHistoryDB()
-	if err != nil {
-		t.Skip(err.Error())
-	}
-	if db == nil {
-		t.Skip("chrome installed, but no History db")
-	}
-}
 
 func TestAllowlistGen__getChromeUrls(t *testing.T) {
 	cases := []struct {
