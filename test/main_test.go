@@ -229,11 +229,8 @@ func TestCertManage_aliasNotice(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("run: %v\nstdout=%s\nstderr=%s", err, stdout.String(), stderr.String())
 	}
-	if !strings.Contains(stderr.String(), "renamed to trustprune") {
-		t.Fatalf("stderr missing rename notice: %q", stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "alias through 0.2.x") {
-		t.Fatalf("stderr missing alias window: %q", stderr.String())
+	if strings.Contains(stderr.String(), "renamed to trustprune") || strings.Contains(stderr.String(), "alias through 0.2.x") {
+		t.Fatalf("1.0 should not print the cert-manage alias notice, stderr=%q", stderr.String())
 	}
 	if stdout.Len() == 0 {
 		t.Fatal("expected version on stdout")

@@ -63,7 +63,10 @@ func TestCertManageAliasActive(t *testing.T) {
 	}
 }
 
-func TestCertManageAliasNoticePrinted(t *testing.T) {
+func TestCertManageAliasNoticeNotPrintedAtV1(t *testing.T) {
+	if certManageAliasActive(Version) {
+		t.Fatalf("Version %q should not keep the cert-manage alias active", Version)
+	}
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -78,11 +81,17 @@ func TestCertManageAliasNoticePrinted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(out, []byte("renamed to trustprune")) {
-		t.Fatalf("missing rename notice, got %q", out)
+	if len(out) != 0 {
+		t.Fatalf("expected no cert-manage alias notice at %s, got %q", Version, out)
 	}
-	if !bytes.Contains(out, []byte("alias through 0.2.x")) {
-		t.Fatalf("missing alias window, got %q", out)
+}
+
+func TestCertManageAliasNoticeText(t *testing.T) {
+	if !bytes.Contains([]byte(certManageAliasNotice), []byte("renamed to trustprune")) {
+		t.Fatalf("missing rename notice text, got %q", certManageAliasNotice)
+	}
+	if !bytes.Contains([]byte(certManageAliasNotice), []byte("alias through 0.2.x")) {
+		t.Fatalf("missing alias window text, got %q", certManageAliasNotice)
 	}
 }
 
