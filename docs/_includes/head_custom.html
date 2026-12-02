@@ -1,2 +1,41 @@
 <link rel="icon" type="image/svg+xml" href="{{ '/favicon.svg' | relative_url }}">
 {% feed_meta %}
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="trustprune — prune CA trust stores">
+<meta name="twitter:image:alt" content="trustprune — prune CA trust stores">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "trustprune",
+  "softwareVersion": "1.0.0",
+  "operatingSystem": "macOS, Linux, Windows",
+  "applicationCategory": "DeveloperApplication",
+  "isAccessibleForFree": true,
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  },
+  "url": {{ '/' | absolute_url | jsonify }},
+  "downloadUrl": "https://github.com/adamdecaf/trustprune/releases",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "description": "A CLI to list, backup, allowlist, and restore CA trust stores on macOS, Linux, and Windows, and in application stores such as Java, Firefox, and Chrome.",
+  "image": {
+    "@type": "ImageObject",
+    "url": {{ '/images/brand/og-card.png' | absolute_url | jsonify }},
+    "width": 1200,
+    "height": 630
+  },
+  "publisher": {
+    "@type": "Organization",
+    "name": "trustprune",
+    "url": "https://github.com/adamdecaf/trustprune",
+    "logo": {
+      "@type": "ImageObject",
+      "url": {{ '/images/brand/logo.png' | absolute_url | jsonify }}
+    }
+  }
+}
+</script>

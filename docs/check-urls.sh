@@ -20,9 +20,13 @@ paths=(
   /why /why.html
   /blog /blog.html
   /whitelists /whitelists.html
+  /research /research/ /research/index.html
   /research/pdf-readers /research/pdf-readers.html
   /research/ios /research/ios.html
   /research/android /research/android.html
+  /papers /papers/ /papers/index.html
+  /papers/on-removing-unused-certs.pdf
+  /llms.txt
   /2026/10/28/apple-pem-hand-edit-emudhra.html
   /2026/11/11/limited-pem-bundle-few-hostnames.html
   /2026/12/02/why-safari-blocked-that-ca-but-git-and-curl-still-trust-it.html

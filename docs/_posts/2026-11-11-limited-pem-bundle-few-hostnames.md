@@ -1,6 +1,7 @@
 ---
 layout: post
 title: "A limited PEM bundle for a few hostnames"
+description: "Build a hostname-limited PEM bundle for a few sites instead of editing the system CA store, then preview, back up, and restore the copy."
 date: 2026-11-11
 nav_exclude: true
 ---
@@ -170,5 +171,11 @@ The allowlist is a set of CA fingerprints, so it is broader than "exactly these 
 Always back up first. Prefer a copy of the bundle, `--dry-run`, and `restore` if something breaks.
 
 See [Allowlists](/allowlists) and [Usage](/usage) for the full flag list.
+
+## Further reading
+
+- [Apple told Mac admins to hand-edit a PEM file. That is a symptom.](https://trustprune.com/2026/10/28/apple-pem-hand-edit-emudhra.html) — why editing the system PEM under pressure is a fragile operations practice
+- [How to distrust a root CA on Linux (Debian, Ubuntu, RHEL, Arch)](https://trustprune.com/2026/12/02/how-to-distrust-a-root-ca-on-linux-debian-ubuntu-rhel-arch.html) — when you need to change the system store rather than a copy
+- [Why Safari blocked that CA but git and curl still trust it](https://trustprune.com/2026/12/02/why-safari-blocked-that-ca-but-git-and-curl-still-trust-it.html) — the same split between platform and CLI stores on macOS
 
 Changing CA trust stores can break TLS, cut off access and reduce security, so back up first and proceed at your own risk. trustprune is provided as is, with no warranty, under the Apache License 2.0, and its authors and contributors accept no liability.

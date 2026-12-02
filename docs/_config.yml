@@ -1,7 +1,7 @@
 title: trustprune
+tagline: Prune CA trust stores
 description: >-
-  List, backup, allowlist, and restore CA trust stores on your platform and in
-  apps such as Java, Chrome, and Firefox. Trust should be earned, not defaulted.
+  List, backup, allowlist, and restore CA trust stores on macOS, Linux, and Windows.
 url: https://trustprune.com
 # Serve at the site root (no project-page baseurl).
 baseurl: ""
@@ -41,20 +41,21 @@ footer_content: >-
   <a href="https://github.com/adamdecaf/trustprune/blob/master/LICENSE">Apache License 2.0</a>,
   and its authors and contributors accept no liability.
 
-# Social / Open Graph (jekyll-seo-tag). With a default image, twitter:card
-# becomes summary_large_image; set it explicitly too.
-twitter:
-  card: summary_large_image
+# Social / Open Graph (jekyll-seo-tag). Do not set a twitter: key without
+# a username; an empty username renders twitter:site as "@".
+# twitter:card still defaults to summary_large_image when a page image is set.
+author:
+  name: trustprune
+  url: https://github.com/adamdecaf/trustprune
 
 defaults:
   - scope:
       path: ""
     values:
-      image:
-        path: /images/brand/og-card.png
-        width: 1200
-        height: 630
-        alt: trustprune — prune CA trust stores
+      # A string path, not an image hash: jekyll-seo-tag 2.8.0 otherwise
+      # emits JSON-LD @type "imageObject" (invalid). Width, height, and alt
+      # for the default card are in _includes/head_custom.html.
+      image: /images/brand/og-card.png
 
 # just-the-docs v0.11+ uses accessible github-light / github-dark Rouge styles
 # (fixes low-contrast YAML comment/key highlighting).

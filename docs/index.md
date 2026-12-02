@@ -2,8 +2,7 @@
 layout: default
 title: trustprune
 description: >-
-  List, backup, allowlist, restore, and create PEM bundles, Java truststores, or unsigned Apple configuration profiles from CA trust stores
-  on your platform and in apps such as Java, Chrome, and Firefox. Trust should be earned, not defaulted.
+  A CLI to list, backup, allowlist, and restore CA trust stores on macOS, Linux, and Windows, and in apps such as Java, Firefox, and Chrome.
 nav_order: 1
 permalink: /
 ---
@@ -50,7 +49,8 @@ trustprune restore --app java
 | [Allowlists](allowlists.md) | Allowlist format, generating from browser history, the Mozilla included-root baseline, and a Go `x509.CertPool` helper |
 | [Why this matters](why.md) | Research and CA incidents that motivate the tool |
 | [Blog](blog.md) | Posts |
-| [Papers](papers/) | Related research PDFs |
+| [Papers](papers/) | Related research PDFs, including [On Removing Unused Certificates](papers/on-removing-unused-certs.pdf) |
+| [Research](research/) | Android, iOS, and PDF-reader trust stores |
 
 ## Source
 

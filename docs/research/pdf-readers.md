@@ -1,7 +1,9 @@
 ---
 layout: default
 title: PDF readers (research)
-nav_exclude: true
+description: "Where Poppler, Okular, Acrobat, Foxit, and related PDF readers keep signing-trust stores, and which of those trustprune can manage."
+parent: Research
+nav_order: 3
 ---
 
 # PDF readers and document-signing trust

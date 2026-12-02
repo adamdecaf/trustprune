@@ -128,6 +128,7 @@ Linux has the same kind of split: a system CA directory and generated bundle (`u
 ## Further reading
 
 - [Apple told Mac admins to hand-edit a PEM file. That is a symptom.](https://trustprune.com/2026/10/28/apple-pem-hand-edit-emudhra.html)
+- [A limited PEM bundle for a few hostnames](https://trustprune.com/2026/11/11/limited-pem-bundle-few-hostnames.html) — work on a PEM copy when you do not need to change the system store
 - [Platforms](https://trustprune.com/platforms.html)
 - [Backup and restore](https://trustprune.com/backup-restore.html), including Darwin `--app ssl`
 - [Why](https://trustprune.com/why.html)
