@@ -32,7 +32,6 @@ func TestCLIExitCodes(t *testing.T) {
 
 	t.Run("help is 0", func(t *testing.T) {
 		for _, args := range [][]string{
-			{},
 			{"-h"},
 			{"--help"},
 			{"help"},
@@ -44,6 +43,22 @@ func TestCLIExitCodes(t *testing.T) {
 			if res.code != 0 {
 				t.Fatalf("%v code=%d stdout=%s stderr=%s", args, res.code, res.stdout, res.stderr)
 			}
+		}
+	})
+
+	t.Run("bare command is 2", func(t *testing.T) {
+		res := runCLI(t, bin, home)
+		if res.code != 2 {
+			t.Fatalf("code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
+		}
+		if res.stdout != "" {
+			t.Fatalf("stdout=%q, want empty", res.stdout)
+		}
+		if !strings.Contains(res.stderr, "Usage: trustprune <command> [flags]") {
+			t.Fatalf("stderr missing help: %q", res.stderr)
+		}
+		if strings.HasPrefix(strings.TrimSpace(res.stderr), "ERROR:") {
+			t.Fatalf("bare help should not be prefixed with ERROR: %q", res.stderr)
 		}
 	})
 
@@ -310,12 +325,13 @@ func TestCLIVersionFlag(t *testing.T) {
 		t.Fatalf("version outputs differ: command=%q --version=%q -version=%q -V=%q", command.stdout, long.stdout, single.stdout, dashV.stdout)
 	}
 
-	// -v is verbose, not a version alias. Root -v with no subcommand still prints help.
+	// -v is verbose, not a version alias. Root -v with no subcommand is
+	// still a missing command: help on stderr, exit 2.
 	dashLower := runCLI(t, bin, home, "-v")
-	if dashLower.code != 0 {
+	if dashLower.code != 2 || dashLower.stdout != "" {
 		t.Fatalf("root -v code=%d stdout=%q stderr=%q", dashLower.code, dashLower.stdout, dashLower.stderr)
 	}
-	if dashLower.stdout == want || !strings.Contains(dashLower.stdout, "COMMANDS") {
+	if dashLower.stderr == want || !strings.Contains(dashLower.stderr, "COMMANDS") {
 		t.Fatalf("root -v printed the version: stdout=%q stderr=%q", dashLower.stdout, dashLower.stderr)
 	}
 
@@ -375,7 +391,7 @@ func TestCLIHelpUsageLines(t *testing.T) {
 	bin := cliBinary(t)
 	home := t.TempDir()
 
-	for _, args := range [][]string{{}, {"--help"}, {"-h"}} {
+	for _, args := range [][]string{{"--help"}, {"-h"}} {
 		res := runCLI(t, bin, home, args...)
 		if res.code != 0 {
 			t.Fatalf("%v code=%d stdout=%q stderr=%q", args, res.code, res.stdout, res.stderr)
@@ -387,6 +403,18 @@ func TestCLIHelpUsageLines(t *testing.T) {
 		if strings.HasPrefix(res.stdout, "Usage of trustprune version") || strings.Contains(res.stdout, "Usage of trustprune version") {
 			t.Fatalf("%v still opens with the version string:\n%s", args, res.stdout)
 		}
+	}
+
+	bare := runCLI(t, bin, home)
+	if bare.code != 2 || bare.stdout != "" {
+		t.Fatalf("bare code=%d stdout=%q stderr=%q", bare.code, bare.stdout, bare.stderr)
+	}
+	first, _, _ := strings.Cut(bare.stderr, "\n")
+	if first != "Usage: trustprune <command> [flags]" {
+		t.Fatalf("bare first line=%q\n%s", first, bare.stderr)
+	}
+	if strings.Contains(bare.stderr, "Usage of trustprune version") {
+		t.Fatalf("bare still opens with the version string:\n%s", bare.stderr)
 	}
 
 	ver := runCLI(t, bin, home, "version", "--help")

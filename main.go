@@ -227,7 +227,27 @@ func rootHelpAction(_ context.Context, c *cli.Command) error {
 		printVersion(c.Root().Writer)
 		return nil
 	}
-	return cli.ShowRootCommandHelp(c)
+	// A missing command is a usage failure: print help on stderr and
+	// exit 2. Explicit --help / -h is handled by urfave before this
+	// action and still exits 0 with help on stdout.
+	w := c.Root().ErrWriter
+	if w == nil {
+		w = os.Stderr
+	}
+	if err := printRootHelp(c, w); err != nil {
+		return err
+	}
+	return cli.Exit("", usageExitCode)
+}
+
+// printRootHelp writes the root help template to w.
+func printRootHelp(c *cli.Command, w io.Writer) error {
+	tmpl := c.CustomRootCommandHelpTemplate
+	if tmpl == "" {
+		tmpl = cli.RootCommandHelpTemplate
+	}
+	cli.HelpPrinter(w, tmpl, c.Root())
+	return nil
 }
 
 func withTrace(st *runState, fn cli.ActionFunc) cli.ActionFunc {

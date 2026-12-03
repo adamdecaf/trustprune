@@ -16,10 +16,10 @@ func TestTrustprune_help(t *testing.T) {
 		return fmt.Sprintf("trustprune %s ", name)
 	}
 
-	// no args: accepted help, exit 0
+	// no args: usage failure, help on stderr, exit 2
 	out, err := run(t)
-	if err != nil {
-		t.Errorf("expected exit 0 with no sub-command, got err=%v output=%q", err, out)
+	if err == nil || !strings.Contains(err.Error(), "exit status 2") {
+		t.Errorf("expected exit 2 with no sub-command, got err=%v output=%q", err, out)
 	}
 	if strings.Contains(out, "\n\n  ") {
 		t.Error("expected no blank lines between SUB-COMMANDS entries")
