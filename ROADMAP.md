@@ -30,5 +30,6 @@ There were no open user-reported product bugs to put ahead of this list when the
 These stay open and are not scoped to this milestone:
 
 - Web UI improvements ([#140](https://github.com/adamdecaf/trustprune/issues/140)) — unscoped
-- Windows platform backup, allowlist, and restore ([#8](https://github.com/adamdecaf/trustprune/issues/8), [#235](https://github.com/adamdecaf/trustprune/issues/235))
-- Deeper Darwin platform-store support ([#9](https://github.com/adamdecaf/trustprune/issues/9))
+- Windows platform backup and restore ([#556](https://github.com/adamdecaf/trustprune/issues/556), [#235](https://github.com/adamdecaf/trustprune/issues/235))
+- Windows platform add and allowlist ([#557](https://github.com/adamdecaf/trustprune/issues/557))
+- Darwin backup and restore of System.keychain trust overrides ([#559](https://github.com/adamdecaf/trustprune/issues/559))
