@@ -55,10 +55,11 @@ const (
 	// those and blocks remote hosts still works. The stylesheet and scripts
 	// must not contain "}}" — that ends a Go template action — and must not
 	// reference a remote URL. The script in <head> reads trustprune-theme
-	// from localStorage, then a trustprune-theme cookie, and sets
+	// from the trustprune-theme cookie, then localStorage, and sets
 	// data-theme before the stylesheet, so a saved choice does not flash
-	// the other appearance. The cookie is also written on change so a later
-	// launch on a new local port still sees the choice.
+	// the other appearance. The cookie is host-wide, so a later launch on
+	// a new local port still sees the choice and a stale localStorage
+	// value from an earlier port cannot override it.
 	head = `
 <!doctype html>
 <html lang="en">
@@ -70,16 +71,17 @@ const (
 <script>
 (function () {
   try {
-    var t = localStorage.getItem("trustprune-theme");
-    if (t !== "light" && t !== "dark") {
-      var parts = document.cookie.split(";");
-      var i;
-      for (i = 0; i < parts.length; i++) {
-        var c = parts[i].replace(/^\s+/, "");
-        if (c.indexOf("trustprune-theme=") === 0) {
-          t = c.slice("trustprune-theme=".length);
-        }
+    var t = "";
+    var parts = document.cookie.split(";");
+    var i;
+    for (i = 0; i < parts.length; i++) {
+      var c = parts[i].replace(/^\s+/, "");
+      if (c.indexOf("trustprune-theme=") === 0) {
+        t = c.slice("trustprune-theme=".length);
       }
+    }
+    if (t !== "light" && t !== "dark") {
+      t = localStorage.getItem("trustprune-theme");
     }
     if (t === "light" || t === "dark") {
       document.documentElement.setAttribute("data-theme", t);
@@ -984,7 +986,7 @@ for (bi = 0; bi < copyButtons.length; bi++) {
       <div class="actions">
         <button type="button" class="btn primary" id="download-allowlist">Download allowlist</button>
         <a class="btn" href="/done">Close</a>
-        <button type="button" class="btn" id="theme-toggle" aria-pressed="false" aria-label="Dark appearance">Light</button>
+        <button type="button" class="btn" id="theme-toggle" aria-pressed="false" aria-label="Dark appearance (Light / Dark)">Light</button>
       </div>
     </div>
     <p class="note">Checked certificates are kept. Download allowlist saves a JSON allowlist in this browser. The page leaves the trust store unchanged.</p>
