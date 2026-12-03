@@ -296,6 +296,9 @@ func TestChecklistScriptIsLocal(t *testing.T) {
 		"is-dropped",
 		"data-status",
 		"data-self",
+		"theme-toggle",
+		`localStorage.setItem(themeKey, next)`,
+		"syncThemeToggle",
 	} {
 		if !strings.Contains(footer, want) {
 			t.Fatalf("footer script missing %q", want)
@@ -314,9 +317,93 @@ func TestChecklistScriptIsLocal(t *testing.T) {
 		"BlinkMacSystemFont",
 		"Segoe UI",
 		":focus-visible",
+		`localStorage.getItem("trustprune-theme")`,
+		`:root[data-theme="dark"]`,
+		`:root:not([data-theme="light"])`,
 	} {
 		if !strings.Contains(head, want) {
-			t.Fatalf("head stylesheet missing %q", want)
+			t.Fatalf("head missing %q", want)
+		}
+	}
+}
+
+// TestThemeToggle locks the appearance control: a saved light or dark
+// choice is applied in <head> before the stylesheet, CSS honors data-theme
+// over the system preference, and the header button exposes pressed state
+// and an accessible name.
+func TestThemeToggle(t *testing.T) {
+	scriptEnd := strings.Index(head, "</script>")
+	styleStart := strings.Index(head, "<style>")
+	if scriptEnd < 0 || styleStart < 0 || scriptEnd > styleStart {
+		t.Fatal("theme script must run in <head> before the stylesheet")
+	}
+	early := head[:styleStart]
+	if !strings.Contains(early, "document.cookie") || !strings.Contains(early, "trustprune-theme=") {
+		t.Fatal("early script does not read the theme cookie")
+	}
+	if !strings.Contains(early, `localStorage.getItem("trustprune-theme")`) {
+		t.Fatal("early script does not fall back to localStorage")
+	}
+	cookieAt := strings.Index(early, "document.cookie")
+	storageAt := strings.Index(early, `localStorage.getItem("trustprune-theme")`)
+	if cookieAt < 0 || storageAt < 0 || cookieAt > storageAt {
+		t.Fatal("a valid cookie must be preferred over a stale localStorage value from an earlier port")
+	}
+	if !strings.Contains(early, `setAttribute("data-theme", t)`) {
+		t.Fatal("early script does not set data-theme")
+	}
+	if strings.Contains(early, "localStorage.setItem") || strings.Contains(early, "document.cookie =") {
+		t.Fatal("early script must not write a theme before the user chooses")
+	}
+
+	css := stripCSSComments(stylesheetOf(t, head))
+	darkSaved := ruleBySelector(t, css, `:root[data-theme="dark"]`)
+	if !strings.Contains(darkSaved, "color-scheme: dark") || !strings.Contains(darkSaved, "--bg:") {
+		t.Fatalf("saved dark rule = %q", darkSaved)
+	}
+	systemDark := ruleBySelector(t, css, `:root:not([data-theme="light"])`)
+	if !strings.Contains(systemDark, "color-scheme: dark") || !strings.Contains(systemDark, "--bg:") {
+		t.Fatalf("system dark rule = %q", systemDark)
+	}
+	// The system-dark selector must live inside the media query, so a
+	// saved light choice is not overwritten when the OS is in dark mode.
+	mediaAt := strings.Index(css, "@media (prefers-color-scheme: dark)")
+	systemAt := strings.Index(css, `:root:not([data-theme="light"])`)
+	savedAt := strings.Index(css, `:root[data-theme="dark"]`)
+	if mediaAt < 0 || systemAt < 0 || savedAt < 0 || mediaAt >= systemAt || systemAt >= savedAt {
+		t.Fatalf("system dark selector must sit in the prefers-color-scheme block, before the saved dark rule (media=%d system=%d saved=%d)", mediaAt, systemAt, savedAt)
+	}
+
+	for _, want := range []string{
+		`id="theme-toggle"`,
+		`aria-pressed="false"`,
+		`aria-label="Dark appearance (Light / Dark)"`,
+		`>Light</button>`,
+	} {
+		if !strings.Contains(list, want) {
+			t.Fatalf("list missing %q", want)
+		}
+	}
+	if strings.Count(list, `aria-label="Dark appearance (Light / Dark)"`) != 1 {
+		t.Fatal("the toggle accessible name must stay Dark appearance (Light / Dark)")
+	}
+	if strings.Contains(footer, "Use light appearance") || strings.Contains(footer, "Use dark appearance") {
+		t.Fatal("the toggle accessible name must not change with the pressed state")
+	}
+	for _, want := range []string{
+		`getElementById("theme-toggle")`,
+		`localStorage.setItem(themeKey, next)`,
+		`document.cookie = themeKey + "=" + next + "; path=/; max-age=31536000; SameSite=Lax"`,
+		`setAttribute("aria-pressed"`,
+		`matchMedia("(prefers-color-scheme: dark)")`,
+	} {
+		if !strings.Contains(footer, want) {
+			t.Fatalf("footer script missing %q", want)
+		}
+	}
+	for _, src := range []string{head, footer} {
+		if strings.Contains(src, "https://") || strings.Contains(src, "http://") || strings.Contains(src, "<script src=") {
+			t.Fatal("theme script must stay local")
 		}
 	}
 }
@@ -794,6 +881,9 @@ func TestWebPageControlsAndStatus(t *testing.T) {
 		"leaves the trust store unchanged",
 		`href="/done"`,
 		">Close</a>",
+		`id="theme-toggle"`,
+		`aria-label="Dark appearance (Light / Dark)"`,
+		`aria-pressed="false"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("page missing %q", want)

@@ -4,6 +4,7 @@
 
 ### Added
 
+- `list --ui web` has a Dark / Light button that saves the choice in the browser and follows the system appearance until then, without a flash of the other appearance on load.
 - `gen-allowlist --from browsers` reads history from Brave, Edge, Arc, Vivaldi, Opera, Chromium, and Chrome Beta as well as Chrome, from every profile, on macOS, Linux, and Windows. Arc is read on macOS and Windows only, because it has no Linux build. Each can be selected on its own, for example `--from brave`. The `History` file is copied before it is read because the browser keeps it locked.
 
 ### Fixed
