@@ -54,6 +54,8 @@ When no backup exists for a store, `restore` refuses before any filesystem write
 
 `allowlist` does the same: with no backup for the target store it refuses before any filesystem write (dry-run included, so no plan is printed), prints the same `ERROR: no backup for <store> in <dir>; run: trustprune backup` message (or `trustprune backup --app <name>` for `--app` stores, including java, ssl, openssl, and certifi), and exits 1. With `--app openssl --bundle <pem>`, the hint names the bundle and suggests `trustprune backup --app openssl --bundle <pem>`.
 
+That no-backup message applies to stores that implement backup. On Windows, platform `restore` and `allowlist` exit 1 with an error that the operation is not implemented on the Windows platform store, including under `--dry-run`. `trustprune backup` cannot create a platform backup there either. See [Windows](#windows).
+
 ## Linux: temp-dir swap and rollback
 
 `linuxStore.Restore` does **not** delete the live CA directory before copying. It:
@@ -162,6 +164,6 @@ Foxit is guide only. `backup`, `restore`, and `allowlist` print the pruning guid
 
 ## Windows
 
-Platform Add, Backup, Remove, and Restore are unimplemented (return success with no work). Only `list` reads the machine certificate stores.
+Platform `add`, `backup`, `allowlist`, and `restore` are not implemented. They exit 1 with an error, including under `--dry-run`. Only `list` reads the machine certificate stores.
 
 [← Home](index.md)

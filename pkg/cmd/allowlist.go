@@ -75,6 +75,9 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 		label = runtime.GOOS
 	}
 	latest, err := s.GetLatestBackup()
+	if errors.Is(err, store.ErrWindowsNotImplemented) {
+		return err
+	}
 	if errors.Is(err, store.ErrNoBackupFound) {
 		return store.NoBackupError(app)
 	}
