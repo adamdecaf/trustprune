@@ -101,6 +101,12 @@ func TestBackupForPlatformDryRun(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	store.SetDryRun(true)
 	t.Cleanup(func() { store.SetDryRun(false) })
+	if runtime.GOOS == "windows" {
+		if err := BackupForPlatform(); !errors.Is(err, store.ErrWindowsNotImplemented) {
+			t.Fatalf("err=%v", err)
+		}
+		return
+	}
 	out := captureStdout(t, func() error {
 		return BackupForPlatform()
 	})
@@ -115,6 +121,12 @@ func TestBackupForAppAcceptsPlatformOSName(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	store.SetDryRun(true)
 	t.Cleanup(func() { store.SetDryRun(false) })
+	if runtime.GOOS == "windows" {
+		if err := BackupForApp(runtime.GOOS); !errors.Is(err, store.ErrWindowsNotImplemented) {
+			t.Fatalf("err=%v", err)
+		}
+		return
+	}
 	out := captureStdout(t, func() error {
 		return BackupForApp(runtime.GOOS)
 	})
@@ -162,7 +174,7 @@ func TestBackupSuccessPrintsWrittenPath(t *testing.T) {
 		t.Fatalf("bundle backup output %q", out)
 	}
 
-	// Windows GetLatestBackup is a stub ("", nil). FreeBSD Backup returns
+	// Windows platform backup is not implemented. FreeBSD Backup returns
 	// "not implemented". Only Linux and Darwin write a platform backup.
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return

@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- On Windows, `add`, `allowlist`, `backup`, and `restore` exit 1 with an error that the operation is not implemented on the platform store, including under `--dry-run`. They no longer return success without doing any work.
 - `gen-allowlist` no longer prints a bare `Unable to get certificates for <host>` for every host it cannot read. A host whose certificate does not verify (for example `gg.apple.com`, which presents a certificate from a private Apple root with no subject alternative names) prints a note that says why. A refused connection, a timeout, or a TLS error names the reason. A name that does not resolve prints nothing by default (one line under `DEBUG=1`), and `--stats` counts failures by reason.
 - A browser store that is not installed no longer prints "This implementation is currently stubbed". `gen-allowlist --from browsers` skips it silently. `list`, `backup`, `restore`, `add`, and `allowlist` with `--app chrome` or `--app firefox` on a machine without that store exit 1 with an error that names the app and what was looked for.
 

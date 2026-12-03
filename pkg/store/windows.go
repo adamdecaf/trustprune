@@ -27,7 +27,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 	"github.com/adamdecaf/trustprune/pkg/file"
 )
@@ -44,38 +43,14 @@ import (
 // - https://superuser.com/questions/411909/where-is-the-certificate-folder-in-windows-7
 // - https://msdn.microsoft.com/en-us/library/windows/desktop/aa388136(v=vs.85).aspx
 
-type windowsStore struct{}
-
 var (
 	_ Store    = windowsStore{}
 	_ Lister   = windowsStore{}
-	_ Modifier = windowsStore{}
-	_ Saver    = windowsStore{}
 	_ Informer = windowsStore{}
 )
 
 func platform() Store {
 	return windowsStore{}
-}
-
-func (s windowsStore) Add(certs []*x509.Certificate) error {
-	if DryRun() {
-		reportDryRun("add certificates to", "windows", "", reportDryRunCerts("add", certs)...)
-		return nil
-	}
-	return nil
-}
-
-func (s windowsStore) Backup() error {
-	if DryRun() {
-		reportDryRun("backup", "windows", "")
-		return nil
-	}
-	return nil
-}
-
-func (s windowsStore) GetLatestBackup() (string, error) {
-	return "", nil
 }
 
 func (s windowsStore) GetInfo() *Info {
@@ -267,27 +242,4 @@ func skipWindowsExport(out string, err error) bool {
 		}
 	}
 	return false
-}
-
-func (s windowsStore) Remove(al allowlist.Allowlist) error {
-	if DryRun() {
-		reportDryRun("remove certificates from", "windows", "")
-		return nil
-	}
-	return nil
-}
-
-func (s windowsStore) Restore(where string) error {
-	if where == "" {
-		return fmt.Errorf("no backup for windows; restore is not supported for this store")
-	}
-	if DryRun() {
-		details := []string{}
-		if where != "" {
-			details = append(details, fmt.Sprintf("source %s", where))
-		}
-		reportDryRun("restore", "windows", "", details...)
-		return nil
-	}
-	return nil
 }

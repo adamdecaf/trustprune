@@ -162,6 +162,6 @@ Foxit is guide only. `backup`, `restore`, and `allowlist` print the pruning guid
 
 ## Windows
 
-Platform Add, Backup, Remove, and Restore are unimplemented (return success with no work). Only `list` reads the machine certificate stores.
+Platform `add`, `backup`, `allowlist`, and `restore` are not implemented. They exit 1 with an error, including under `--dry-run`. Only `list` reads the machine certificate stores.
 
 [← Home](index.md)
