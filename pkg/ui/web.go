@@ -48,12 +48,15 @@ const (
 const certExpiringWithin = 90 * 24 * time.Hour
 
 const (
-	// head is the document start and stylesheet. The page is self-contained:
-	// system fonts, inline CSS, no images, and no network requests. The local
-	// server sets no Content-Security-Policy. Inline style and script are the
-	// whole page, so a policy that allows those and blocks remote hosts still
-	// works. The stylesheet must not contain "}}" — that ends a Go template
-	// action — and must not reference a remote URL.
+	// head is the document start, the theme script, and the stylesheet. The
+	// page is self-contained: system fonts, inline CSS, no images, and no
+	// network requests. The local server sets no Content-Security-Policy.
+	// Inline style and script are the whole page, so a policy that allows
+	// those and blocks remote hosts still works. The stylesheet and scripts
+	// must not contain "}}" — that ends a Go template action — and must not
+	// reference a remote URL. The script in <head> reads trustprune-theme
+	// from localStorage and sets data-theme before the stylesheet, so a
+	// saved choice does not flash the other appearance.
 	head = `
 <!doctype html>
 <html lang="en">
@@ -62,6 +65,16 @@ const (
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>trustprune {{.Operation}}</title>
+<script>
+(function () {
+  try {
+    var t = localStorage.getItem("trustprune-theme");
+    if (t === "light" || t === "dark") {
+      document.documentElement.setAttribute("data-theme", t);
+    }
+  } catch (e) {}
+})();
+</script>
 <style>
 :root {
   color-scheme: light;
@@ -90,7 +103,7 @@ const (
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     color-scheme: dark;
     --bg: #121614;
     --header: rgba(18, 22, 20, 0.94);
@@ -115,6 +128,32 @@ const (
     --header-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
   }
 }
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #121614;
+    --header: rgba(18, 22, 20, 0.94);
+    --card: #1c2420;
+    --text: #f4f1ea;
+    --muted: #c4bcae;
+    --border: #303a34;
+    --border-strong: #465249;
+    --accent: #9ed4b8;
+    --on-accent: #10231a;
+    --focus: #c6f0da;
+    --chip: #1c2420;
+    --switch-off: #3c4842;
+    --switch-on: #9ed4b8;
+    --knob: #f4fbf6;
+    --knob-on: #10231a;
+    --code-bg: #101614;
+    --dropped: #171e1b;
+    --keep: #9ed4b8;
+    --danger: #fca5a5;
+    --shadow: none;
+    --header-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { scroll-behavior: smooth; }
@@ -876,6 +915,46 @@ var copyButtons = document.querySelectorAll(".fp-copy");
 for (bi = 0; bi < copyButtons.length; bi++) {
   copyButtons[bi].addEventListener("click", function () { copyFingerprint(this); });
 }
+
+(function () {
+  var themeKey = "trustprune-theme";
+  var root = document.documentElement;
+  var btn = document.getElementById("theme-toggle");
+  if (!btn) {
+    return;
+  }
+  function systemTheme() {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  function currentTheme() {
+    var t = root.getAttribute("data-theme");
+    if (t === "dark" || t === "light") {
+      return t;
+    }
+    return systemTheme();
+  }
+  function syncThemeToggle() {
+    var dark = currentTheme() === "dark";
+    btn.setAttribute("aria-pressed", dark ? "true" : "false");
+    btn.setAttribute("aria-label", dark ? "Use light appearance" : "Use dark appearance");
+    btn.textContent = dark ? "Light" : "Dark";
+  }
+  btn.addEventListener("click", function () {
+    var next = currentTheme() === "dark" ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    try {
+      localStorage.setItem(themeKey, next);
+    } catch (e) {}
+    syncThemeToggle();
+  });
+  var media = window.matchMedia("(prefers-color-scheme: dark)");
+  if (media.addEventListener) {
+    media.addEventListener("change", syncThemeToggle);
+  } else if (media.addListener) {
+    media.addListener(syncThemeToggle);
+  }
+  syncThemeToggle();
+})();
 </script>
 </body></html>`
 
@@ -893,6 +972,7 @@ for (bi = 0; bi < copyButtons.length; bi++) {
       <div class="actions">
         <button type="button" class="btn primary" id="download-allowlist">Download allowlist</button>
         <a class="btn" href="/done">Close</a>
+        <button type="button" class="btn" id="theme-toggle" aria-pressed="false" aria-label="Use dark appearance">Dark</button>
       </div>
     </div>
     <p class="note">Checked certificates are kept. Download allowlist saves a JSON allowlist in this browser. The page leaves the trust store unchanged.</p>
@@ -923,7 +1003,7 @@ for (bi = 0; bi < copyButtons.length; bi++) {
       <button type="button" class="chip" data-filter="selfsigned" aria-pressed="false">Self-signed</button>
     </div>
     <p id="filter-note" class="filter-note" aria-live="polite" hidden></p>
-    <noscript><p class="note">Search, filters, sort, copy, and download need JavaScript. The keep switches below work without it.</p></noscript>
+    <noscript><p class="note">Search, filters, sort, copy, download, and the appearance toggle need JavaScript. The keep switches below work without it. The page follows the system appearance.</p></noscript>
   </div>
 </header>
 <p id="copy-status" class="sr-only" aria-live="polite"></p>
