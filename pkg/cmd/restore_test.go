@@ -16,6 +16,7 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,7 +225,9 @@ func TestRestore_EmptyAppWithStoreRejected(t *testing.T) {
 
 	// A blank store path still restores the platform store (no backup here).
 	err = Restore("", "  ", "")
-	if err == nil || err.Error() == want || !strings.Contains(err.Error(), "no backup for") {
+	reachedPlatform := err != nil && err.Error() != want &&
+		(strings.Contains(err.Error(), "no backup for") || errors.Is(err, store.ErrWindowsNotImplemented))
+	if !reachedPlatform {
 		t.Fatalf("blank store path should reach the platform store, got %v", err)
 	}
 	entries, err = os.ReadDir(home)
