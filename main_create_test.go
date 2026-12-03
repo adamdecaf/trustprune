@@ -153,11 +153,11 @@ func TestCreateCLI(t *testing.T) {
 		if res.code != 1 {
 			t.Fatalf("code=%d stdout=%s stderr=%s", res.code, res.stdout, res.stderr)
 		}
-		if !strings.Contains(res.stdout, "no certificates matched the allowlist") {
+		if !strings.Contains(res.stderr, "no certificates matched the allowlist") {
 			t.Fatalf("stdout=%q stderr=%q", res.stdout, res.stderr)
 		}
-		if res.stderr != "" {
-			t.Fatalf("stderr=%q", res.stderr)
+		if res.stdout != "" {
+			t.Fatalf("stdout=%q, want empty", res.stdout)
 		}
 		assertSameBytes(t, bundle, before)
 		assertSameBytes(t, out, []byte("stale\n"))
@@ -168,7 +168,7 @@ func TestCreateCLI(t *testing.T) {
 		home, bundle, before := certifiBundle(t, src)
 		al := writeKeepFirstAllowlist(t, src)
 		res := runCLI(t, bin, home, "create", "--app", "certifi", "--store", bundle, "--file", al, "--out", bundle)
-		if res.code != 1 || !strings.Contains(res.stdout, "refusing to write") {
+		if res.code != 1 || !strings.Contains(res.stderr, "refusing to write") {
 			t.Fatalf("code=%d stdout=%s stderr=%s", res.code, res.stdout, res.stderr)
 		}
 		assertSameBytes(t, bundle, before)

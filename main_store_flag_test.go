@@ -197,7 +197,10 @@ func TestCLIUnknownAppWithStoreKeepsUnknownError(t *testing.T) {
 	if res.code != 1 {
 		t.Fatalf("code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
 	}
-	if !strings.Contains(res.stdout, "ERROR: unknown app nope (apps:") || !strings.Contains(res.stdout, "java") {
+	if res.stdout != "" {
+		t.Fatalf("stdout=%q, want empty", res.stdout)
+	}
+	if !strings.Contains(res.stderr, "ERROR: unknown app nope (apps:") || !strings.Contains(res.stderr, "java") {
 		t.Fatalf("stdout=%q stderr=%q", res.stdout, res.stderr)
 	}
 	if strings.Contains(res.stderr, "--store with --app") || strings.Contains(res.stdout, "--store with --app") {
@@ -257,6 +260,24 @@ type cliResult struct {
 	stdout string
 	stderr string
 	code   int
+}
+
+// assertRuntimeError checks a runtime failure: exit 1, an ERROR: line on
+// stderr, and no ERROR: on stdout. substr, when set, must appear in stderr.
+func assertRuntimeError(t *testing.T, res cliResult, substr string) {
+	t.Helper()
+	if res.code != 1 {
+		t.Fatalf("code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
+	}
+	if strings.Contains(res.stdout, "ERROR:") {
+		t.Fatalf("runtime error leaked onto stdout, stdout=%q stderr=%q", res.stdout, res.stderr)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(res.stderr), "ERROR:") {
+		t.Fatalf("stderr missing ERROR: prefix: stdout=%q stderr=%q", res.stdout, res.stderr)
+	}
+	if substr != "" && !strings.Contains(res.stderr, substr) {
+		t.Fatalf("stderr missing %q: stdout=%q stderr=%q", substr, res.stdout, res.stderr)
+	}
 }
 
 // assertUsageError checks a usage failure: exit 2, the message on stderr

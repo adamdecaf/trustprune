@@ -186,11 +186,14 @@ func TestCreateAllowlistURLClientHook(t *testing.T) {
 		t.Setenv("USERPROFILE", home)
 		var stdout, stderr bytes.Buffer
 		code := run([]string{"trustprune", "allowlist", "--dry-run", "--file", srv.URL + "/al.json", "--sha256", strings.ToUpper(pin)}, &stdout, &stderr)
-		if code == 0 || !strings.Contains(stdout.String(), "no backup") {
+		if code == 0 || !strings.Contains(stderr.String(), "no backup") {
 			t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 		}
-		if strings.Contains(stdout.String(), "sha256 mismatch") || strings.Contains(stdout.String(), "unable to read allowlist") {
-			t.Fatalf("fetch or pin failed: %s", stdout.String())
+		if stdout.Len() != 0 {
+			t.Fatalf("stdout=%q, want empty", stdout.String())
+		}
+		if strings.Contains(stderr.String(), "sha256 mismatch") || strings.Contains(stderr.String(), "unable to read allowlist") {
+			t.Fatalf("fetch or pin failed: %s", stderr.String())
 		}
 	})
 
@@ -200,11 +203,14 @@ func TestCreateAllowlistURLClientHook(t *testing.T) {
 		t.Setenv("USERPROFILE", home)
 		var stdout, stderr bytes.Buffer
 		code := run([]string{"trustprune", "allowlist", "--dry-run", "--file", srv.URL + "/al.json", "--sha256", pin + "  al.json"}, &stdout, &stderr)
-		if code == 0 || !strings.Contains(stdout.String(), "no backup") {
+		if code == 0 || !strings.Contains(stderr.String(), "no backup") {
 			t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 		}
-		if strings.Contains(stdout.String(), "sha256 mismatch") || strings.Contains(stdout.String(), "unable to read allowlist") || strings.Contains(stdout.String(), "invalid --sha256") {
-			t.Fatalf("sha256sum pin failed: %s", stdout.String())
+		if stdout.Len() != 0 {
+			t.Fatalf("stdout=%q, want empty", stdout.String())
+		}
+		if strings.Contains(stderr.String(), "sha256 mismatch") || strings.Contains(stderr.String(), "unable to read allowlist") || strings.Contains(stderr.String(), "invalid --sha256") {
+			t.Fatalf("sha256sum pin failed: %s", stderr.String())
 		}
 	})
 
@@ -213,19 +219,25 @@ func TestCreateAllowlistURLClientHook(t *testing.T) {
 		wantPin := strings.Repeat("ab", 32)
 		code := run([]string{"trustprune", "create", "--file", srv.URL + "/al.json", "--sha256", wantPin}, &stdout, &stderr)
 		wantMsg := srv.URL + "/al.json: sha256 mismatch: want " + wantPin + " got " + pin
-		if code != 1 || !strings.Contains(stdout.String(), wantMsg) {
+		if code != 1 || !strings.Contains(stderr.String(), wantMsg) {
 			t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 		}
-		if strings.Contains(stdout.String(), "no certificates matched") || strings.Contains(stdout.String(), "unable to read allowlist") {
-			t.Fatalf("mismatch applied or parsed: %s", stdout.String())
+		if stdout.Len() != 0 {
+			t.Fatalf("stdout=%q, want empty", stdout.String())
+		}
+		if strings.Contains(stderr.String(), "no certificates matched") || strings.Contains(stderr.String(), "unable to read allowlist") {
+			t.Fatalf("mismatch applied or parsed: %s", stderr.String())
 		}
 	})
 
 	t.Run("invalid body", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		code := run([]string{"trustprune", "create", "--file", srv.URL + "/bad.yaml"}, &stdout, &stderr)
-		if code != 1 || !strings.Contains(stdout.String(), "unable to read allowlist") {
+		if code != 1 || !strings.Contains(stderr.String(), "unable to read allowlist") {
 			t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Fatalf("stdout=%q, want empty", stdout.String())
 		}
 	})
 

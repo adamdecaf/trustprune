@@ -16,6 +16,7 @@ package ui
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
 
@@ -46,6 +47,6 @@ func Open() error {
 		return nil
 	}
 
-	fmt.Printf("WARN: automatic browser open not supported on %s yet; open the URL above\n", runtime.GOOS)
+	fmt.Fprintf(os.Stderr, "WARN: automatic browser open not supported on %s yet; open the URL above\n", runtime.GOOS)
 	return nil
 }

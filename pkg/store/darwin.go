@@ -471,7 +471,7 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 			if err != nil {
 				if debug {
 					output := string(out)
-					fmt.Printf("ERROR: during removing darwin certs, error=%v\n", err)
+					fmt.Fprintf(os.Stderr, "ERROR: during removing darwin certs, error=%v\n", err)
 					fmt.Printf("  Command ran: %q\n", strings.Join(cmd.Args, " "))
 					fmt.Printf("  Output was: %s\n", output)
 				}
@@ -560,7 +560,7 @@ func getAppleRootCertificates() []*appleRoot {
 		}
 	}
 	if len(roots) != len(appleRootFingerprints) {
-		fmt.Printf("WARNING: only found %d/%d apple root certs\n", len(roots), len(appleRootFingerprints))
+		fmt.Fprintf(os.Stderr, "WARNING: only found %d/%d apple root certs\n", len(roots), len(appleRootFingerprints))
 	}
 	return roots
 }

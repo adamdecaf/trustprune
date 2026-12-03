@@ -946,7 +946,7 @@ func (k keytool) deleteCertificate(kpath, alias string) error {
 		// is that they're non-ascii and being encoded/decoded improperly.
 		// I've filed a bug w/ openjdk (internal review ID 9051507), but until then
 		// certs with these characters fail to be deleted.
-		fmt.Printf("WARNING: alias %s cannot be currently removed from the keystore.\n", alias)
+		fmt.Fprintf(os.Stderr, "WARNING: alias %s cannot be currently removed from the keystore.\n", alias)
 		return nil
 	}
 
