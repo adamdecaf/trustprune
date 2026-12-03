@@ -49,13 +49,16 @@ func TestCLIOutputPolish(t *testing.T) {
 			{"list", "--help"},
 			{"backup", "-help"},
 			{"bad-arg", "-h"},
-			{},
 			{"help"},
 		} {
 			res := runCLI(t, bin, home, args...)
 			if res.code != 0 {
 				t.Fatalf("%v code=%d stdout=%s stderr=%s", args, res.code, res.stdout, res.stderr)
 			}
+		}
+		bare := runCLI(t, bin, home)
+		if bare.code != 2 || bare.stdout != "" || !strings.Contains(bare.stderr, "Usage: trustprune <command> [flags]") {
+			t.Fatalf("bare code=%d stdout=%q stderr=%q", bare.code, bare.stdout, bare.stderr)
 		}
 		res := runCLI(t, bin, home, "bad-arg")
 		if res.code == 0 {

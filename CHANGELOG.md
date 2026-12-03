@@ -9,6 +9,8 @@
 
 ### Fixed
 
+- `trustprune` with no command prints help on stderr and exits 2. `trustprune --help` and `-h` still print help on stdout and exit 0.
+
 - `ERROR:`, `WARNING:`, and `NOTE:` lines go to stderr, including under a redirect such as `list --format json > certs.json`. Successful command output stays on stdout.
 
 - On Windows, `add`, `allowlist`, `backup`, and `restore` exit 1 with an error that the operation is not implemented on the platform store, including under `--dry-run`. They no longer return success without doing any work.
