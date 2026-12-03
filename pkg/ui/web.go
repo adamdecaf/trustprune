@@ -55,8 +55,10 @@ const (
 	// those and blocks remote hosts still works. The stylesheet and scripts
 	// must not contain "}}" — that ends a Go template action — and must not
 	// reference a remote URL. The script in <head> reads trustprune-theme
-	// from localStorage and sets data-theme before the stylesheet, so a
-	// saved choice does not flash the other appearance.
+	// from localStorage, then a trustprune-theme cookie, and sets
+	// data-theme before the stylesheet, so a saved choice does not flash
+	// the other appearance. The cookie is also written on change so a later
+	// launch on a new local port still sees the choice.
 	head = `
 <!doctype html>
 <html lang="en">
@@ -69,6 +71,16 @@ const (
 (function () {
   try {
     var t = localStorage.getItem("trustprune-theme");
+    if (t !== "light" && t !== "dark") {
+      var parts = document.cookie.split(";");
+      var i;
+      for (i = 0; i < parts.length; i++) {
+        var c = parts[i].replace(/^\s+/, "");
+        if (c.indexOf("trustprune-theme=") === 0) {
+          t = c.slice("trustprune-theme=".length);
+        }
+      }
+    }
     if (t === "light" || t === "dark") {
       document.documentElement.setAttribute("data-theme", t);
     }
@@ -936,8 +948,7 @@ for (bi = 0; bi < copyButtons.length; bi++) {
   function syncThemeToggle() {
     var dark = currentTheme() === "dark";
     btn.setAttribute("aria-pressed", dark ? "true" : "false");
-    btn.setAttribute("aria-label", dark ? "Use light appearance" : "Use dark appearance");
-    btn.textContent = dark ? "Light" : "Dark";
+    btn.textContent = dark ? "Dark" : "Light";
   }
   btn.addEventListener("click", function () {
     var next = currentTheme() === "dark" ? "light" : "dark";
@@ -945,6 +956,7 @@ for (bi = 0; bi < copyButtons.length; bi++) {
     try {
       localStorage.setItem(themeKey, next);
     } catch (e) {}
+    document.cookie = themeKey + "=" + next + "; path=/; max-age=31536000; SameSite=Lax";
     syncThemeToggle();
   });
   var media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -972,7 +984,7 @@ for (bi = 0; bi < copyButtons.length; bi++) {
       <div class="actions">
         <button type="button" class="btn primary" id="download-allowlist">Download allowlist</button>
         <a class="btn" href="/done">Close</a>
-        <button type="button" class="btn" id="theme-toggle" aria-pressed="false" aria-label="Use dark appearance">Dark</button>
+        <button type="button" class="btn" id="theme-toggle" aria-pressed="false" aria-label="Dark appearance">Light</button>
       </div>
     </div>
     <p class="note">Checked certificates are kept. Download allowlist saves a JSON allowlist in this browser. The page leaves the trust store unchanged.</p>

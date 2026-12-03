@@ -341,10 +341,13 @@ func TestThemeToggle(t *testing.T) {
 	if !strings.Contains(early, `localStorage.getItem("trustprune-theme")`) {
 		t.Fatal("early script does not read the saved theme")
 	}
+	if !strings.Contains(early, "document.cookie") || !strings.Contains(early, "trustprune-theme=") {
+		t.Fatal("early script does not fall back to the theme cookie")
+	}
 	if !strings.Contains(early, `setAttribute("data-theme", t)`) {
 		t.Fatal("early script does not set data-theme")
 	}
-	if strings.Contains(early, "localStorage.setItem") {
+	if strings.Contains(early, "localStorage.setItem") || strings.Contains(early, "document.cookie =") {
 		t.Fatal("early script must not write a theme before the user chooses")
 	}
 
@@ -369,17 +372,23 @@ func TestThemeToggle(t *testing.T) {
 	for _, want := range []string{
 		`id="theme-toggle"`,
 		`aria-pressed="false"`,
-		`aria-label="Use dark appearance"`,
-		`>Dark</button>`,
+		`aria-label="Dark appearance"`,
+		`>Light</button>`,
 	} {
 		if !strings.Contains(list, want) {
 			t.Fatalf("list missing %q", want)
 		}
 	}
+	if strings.Count(list, `aria-label="Dark appearance"`) != 1 {
+		t.Fatal("the toggle accessible name must stay Dark appearance")
+	}
+	if strings.Contains(footer, "Use light appearance") || strings.Contains(footer, "Use dark appearance") {
+		t.Fatal("the toggle accessible name must not change with the pressed state")
+	}
 	for _, want := range []string{
 		`getElementById("theme-toggle")`,
 		`localStorage.setItem(themeKey, next)`,
-		`"Use light appearance"`,
+		`document.cookie = themeKey + "=" + next + "; path=/; max-age=31536000; SameSite=Lax"`,
 		`setAttribute("aria-pressed"`,
 		`matchMedia("(prefers-color-scheme: dark)")`,
 	} {
@@ -868,7 +877,7 @@ func TestWebPageControlsAndStatus(t *testing.T) {
 		`href="/done"`,
 		">Close</a>",
 		`id="theme-toggle"`,
-		`aria-label="Use dark appearance"`,
+		`aria-label="Dark appearance"`,
 		`aria-pressed="false"`,
 	} {
 		if !strings.Contains(page, want) {
