@@ -109,7 +109,7 @@ func TestFindURLInLine(t *testing.T) {
 		{"# comment", ""},
 		{"", ""},
 		{"not a url", ""},
-		{"google.com", ""}, // bare domain without rank is ignored
+		{"google.com", ""},             // bare domain without rank is ignored
 		{"1,https://evil.example", ""}, // scheme in domain column rejected
 	}
 	for _, tc := range cases {

@@ -591,18 +591,18 @@ func TestFinishRunUsagePaths(t *testing.T) {
 		}
 	})
 
-	t.Run("runtime error stays on stdout", func(t *testing.T) {
+	t.Run("runtime error goes to stderr", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		code := finishRun(&stdout, &stderr, errors.New("boom"))
-		if code != 1 || stderr.Len() != 0 || stdout.String() != "ERROR: boom\n" {
+		if code != 1 || stdout.Len() != 0 || stderr.String() != "ERROR: boom\n" {
 			t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 		}
 	})
 
-	t.Run("non-usage exit coder stays on stdout", func(t *testing.T) {
+	t.Run("non-usage exit coder goes to stderr", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		code := finishRun(&stdout, &stderr, cli.Exit("plain failure", 1))
-		if code != 1 || stderr.Len() != 0 || stdout.String() != "plain failure\n" {
+		if code != 1 || stdout.Len() != 0 || stderr.String() != "plain failure\n" {
 			t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 		}
 	})

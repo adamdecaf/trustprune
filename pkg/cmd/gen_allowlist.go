@@ -123,7 +123,7 @@ func GenerateAllowlist(opts GenerateAllowlistOptions) error {
 	// prep summary. Denylisted CAs are omitted from the table and the file.
 	sortCAs(authorities)
 	nFound := len(authorities)
-	authorities, err = dropDenylisted(os.Stdout, authorities)
+	authorities, err = dropDenylisted(os.Stderr, authorities)
 	if err != nil {
 		return err
 	}

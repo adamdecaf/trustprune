@@ -161,7 +161,7 @@ func (c chain) getRoot(dnsName string, sysRoots *x509.CertPool) *x509.Certificat
 	})
 
 	if err != nil {
-		fmt.Printf("WARNING: Unable to find chain for %s, err=%v\n", dnsName, err)
+		fmt.Fprintf(os.Stderr, "WARNING: Unable to find chain for %s, err=%v\n", dnsName, err)
 		return nil
 	}
 
@@ -289,15 +289,15 @@ func getChain(u *url.URL, roots *x509.CertPool, stats *ScanStats) chain {
 func reportSkippedHost(host string, fail *dialFailure) {
 	switch {
 	case fail == nil:
-		fmt.Printf("WARNING: Unable to get certificates for %s\n", host)
+		fmt.Fprintf(os.Stderr, "WARNING: Unable to get certificates for %s\n", host)
 	case fail.class == failResolve:
 		if debug {
 			fmt.Printf("allowlist/gen: skipping %s: %s\n", host, fail.detail)
 		}
 	case fail.class == failUntrusted:
-		fmt.Printf("NOTE: skipping %s: %s\n", host, fail.detail)
+		fmt.Fprintf(os.Stderr, "NOTE: skipping %s: %s\n", host, fail.detail)
 	default:
-		fmt.Printf("WARNING: Unable to get certificates for %s: %s\n", host, fail.detail)
+		fmt.Fprintf(os.Stderr, "WARNING: Unable to get certificates for %s: %s\n", host, fail.detail)
 	}
 }
 

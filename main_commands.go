@@ -725,7 +725,7 @@ one file count once.
 
 Exit status is 0 when the certificates match and 1 when they differ.
 The report is on stdout and is not an ERROR: line. A file that cannot
-be read, or that contains no certificate, exits 1 with ERROR: on stdout.
+be read, or that contains no certificate, exits 1 with ERROR: on stderr.
 The wrong number of paths, or an unknown --format, is a usage error
 (exit 2).
 

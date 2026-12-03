@@ -138,7 +138,7 @@ removed 1 added 1 unchanged 2
 
 `-` is a certificate only in the first file. `+` is a certificate only in the second file. Each line is the SHA-256 fingerprint, then the subject. Removed lines come first. The last line is `removed N added N unchanged N`. Identical bundles print `identical`, the same word one certificate uses. `-v` prints `left:` and `right:` paths before that bundle text.
 
-Exit status is 0 when the certificates match (`identical`) and 1 when they differ. The report has no `ERROR:` prefix. Unreadable files and files with no certificate exit 1 with `ERROR:` on stdout. The wrong number of paths, or an unknown `--format`, exits 2.
+Exit status is 0 when the certificates match (`identical`) and 1 when they differ. The report has no `ERROR:` prefix. Unreadable files and files with no certificate exit 1 with `ERROR:` on stderr. The wrong number of paths, or an unknown `--format`, exits 2.
 
 Compared fields for a single certificate are subject, issuer, serial, validity, key type and size, SANs, the SHA-256 fingerprint, and the signature algorithm. Full detail: [usage](usage.md#diff).
 

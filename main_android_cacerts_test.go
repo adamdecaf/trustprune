@@ -355,15 +355,18 @@ func TestMutatingCommandsAppAndroidGuideOnly(t *testing.T) {
 			if res.code != 1 {
 				t.Fatalf("code=%d stdout=%s stderr=%s", res.code, res.stdout, res.stderr)
 			}
-			if !strings.HasPrefix(strings.TrimSpace(res.stdout), "ERROR:") {
-				t.Fatalf("want ERROR: on stdout, got stdout=%s stderr=%s", res.stdout, res.stderr)
+			if strings.Contains(res.stdout, "ERROR:") {
+				t.Fatalf("ERROR: leaked onto stdout, stdout=%s stderr=%s", res.stdout, res.stderr)
+			}
+			if !strings.HasPrefix(strings.TrimSpace(res.stderr), "ERROR:") {
+				t.Fatalf("want ERROR: on stderr, got stdout=%s stderr=%s", res.stdout, res.stderr)
 			}
 			if strings.Contains(res.stdout, "unknown app") || strings.Contains(res.stderr, "unknown app") {
 				t.Fatalf("treated android as unknown: stdout=%s stderr=%s", res.stdout, res.stderr)
 			}
 			for _, phrase := range phrases {
-				if !strings.Contains(res.stdout, phrase) {
-					t.Errorf("stdout missing %q\nstdout=%s", phrase, res.stdout)
+				if !strings.Contains(res.stderr, phrase) {
+					t.Errorf("stderr missing %q\nstderr=%s", phrase, res.stderr)
 				}
 			}
 			if _, err := os.Stat(out); err == nil {

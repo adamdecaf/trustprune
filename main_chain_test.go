@@ -294,7 +294,7 @@ func TestChainCLI(t *testing.T) {
 
 	t.Run("positional host without remote does not dial", func(t *testing.T) {
 		pos := runCLI(t, bin, home, "chain", "--app", "openssl", "--bundle", bundle, "chain-no-local.invalid")
-		if pos.code != 1 || !strings.Contains(pos.stdout, "pass --remote") {
+		if pos.code != 1 || !strings.Contains(pos.stderr, "pass --remote") {
 			t.Fatalf("code=%d stdout=%q stderr=%q", pos.code, pos.stdout, pos.stderr)
 		}
 	})
@@ -369,7 +369,7 @@ func TestChainCLIRemote(t *testing.T) {
 
 	// A positional URL still needs --remote to dial.
 	quietPos := runCLI(t, bin, home, "chain", "--app", "openssl", "--bundle", lots, srv.URL)
-	if quietPos.code != 1 || !strings.Contains(quietPos.stdout, "pass --remote") {
+	if quietPos.code != 1 || !strings.Contains(quietPos.stderr, "pass --remote") {
 		t.Fatalf("positional without --remote code=%d stdout=%s stderr=%s", quietPos.code, quietPos.stdout, quietPos.stderr)
 	}
 	if strings.Contains(quietPos.stdout, "INDEX") {
@@ -475,7 +475,7 @@ func assertChainURLNotDialed(t *testing.T, res cliResult) {
 	if runtime.GOOS == "windows" {
 		want = "failed to parse"
 	}
-	if res.code != 1 || !strings.Contains(res.stdout, want) {
+	if res.code != 1 || !strings.Contains(res.stderr, want) {
 		t.Fatalf("code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
 	}
 }

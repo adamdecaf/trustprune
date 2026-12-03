@@ -99,7 +99,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	st := &runState{stdout: stdout, stderr: stderr}
 	defer func() {
 		if err := st.stopTrace(); err != nil {
-			fmt.Fprintf(stdout, "ERROR: stopping trace: %v\n", err)
+			fmt.Fprintf(stderr, "ERROR: stopping trace: %v\n", err)
 			if code == 0 {
 				code = 1
 			}
@@ -132,7 +132,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	err := app.Run(context.Background(), cliArgs)
 
 	if st.traceErr != nil {
-		fmt.Fprintf(stdout, "ERROR: %v\n", st.traceErr)
+		fmt.Fprintf(stderr, "ERROR: %v\n", st.traceErr)
 		return 1
 	}
 	return finishRun(stdout, stderr, err)
@@ -140,8 +140,10 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 
 // finishRun prints err and returns the process exit code.
 // Usage errors (usageErr and ExitCoder with usageExitCode) go to stderr
-// and exit 2. Other exit codes stay on stdout. Remaining errors go to
-// stdout as "ERROR: …" and exit 1.
+// and exit 2. Runtime errors and other ExitCoder messages go to stderr
+// as well. An empty ExitCoder message prints nothing, so a command that
+// already wrote its report to stdout (for example diff) is not wrapped
+// in ERROR:. Remaining errors are printed as "ERROR: …" and exit 1.
 func finishRun(stdout, stderr io.Writer, err error) int {
 	if err == nil {
 		return 0
@@ -160,12 +162,12 @@ func finishRun(stdout, stderr io.Writer, err error) int {
 			if ec.ExitCode() == usageExitCode {
 				writeUsageError(stderr, msg)
 			} else {
-				fmt.Fprintln(stdout, msg)
+				fmt.Fprintln(stderr, msg)
 			}
 		}
 		return ec.ExitCode()
 	}
-	fmt.Fprintf(stdout, "ERROR: %v\n", err)
+	fmt.Fprintf(stderr, "ERROR: %v\n", err)
 	return 1
 }
 

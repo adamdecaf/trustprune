@@ -130,8 +130,11 @@ func TestListOutCLI(t *testing.T) {
 		if res.code == 0 {
 			t.Fatalf("expected failure, stdout=%q stderr=%q", res.stdout, res.stderr)
 		}
-		if !strings.Contains(res.stdout, "no certificates in "+empty) {
+		if !strings.Contains(res.stderr, "no certificates in "+empty) {
 			t.Fatalf("stdout=%q stderr=%q", res.stdout, res.stderr)
+		}
+		if res.stdout != "" {
+			t.Fatalf("stdout=%q, want empty", res.stdout)
 		}
 		if strings.Contains(res.stdout, "no certificates to display") {
 			t.Fatalf("stdout=%q stderr=%q", res.stdout, res.stderr)
@@ -187,17 +190,12 @@ func TestListCountFormatJSONCLI(t *testing.T) {
 	if zero.code != 1 {
 		t.Fatalf("code=%d\nstdout=%s\nstderr=%s", zero.code, zero.stdout, zero.stderr)
 	}
-	if zero.stderr != "" {
-		t.Fatalf("stderr=%q", zero.stderr)
-	}
-	if !strings.Contains(zero.stdout, "ERROR: no certificates in "+empty) {
-		t.Fatalf("stdout=%q stderr=%q", zero.stdout, zero.stderr)
-	}
+	assertRuntimeError(t, zero, "ERROR: no certificates in "+empty)
 	if strings.Contains(zero.stdout, "no certificates to display") || strings.TrimSpace(zero.stdout) == "0" {
 		t.Fatalf("stdout=%q", zero.stdout)
 	}
-	if strings.Contains(zero.stdout, `"count"`) {
-		t.Fatalf("printed a count on parse failure: %q", zero.stdout)
+	if strings.Contains(zero.stdout, `"count"`) || strings.Contains(zero.stderr, `"count"`) {
+		t.Fatalf("printed a count on parse failure: stdout=%q stderr=%q", zero.stdout, zero.stderr)
 	}
 }
 
@@ -302,41 +300,25 @@ func TestListURLBundleCLI(t *testing.T) {
 		if res.code != 1 {
 			t.Fatalf("code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
 		}
-		if res.stderr != "" {
-			t.Fatalf("stderr=%q", res.stderr)
-		}
-		if !strings.HasPrefix(res.stdout, "ERROR: ") {
-			t.Fatalf("stdout=%q", res.stdout)
-		}
-		if !strings.Contains(res.stdout, "no PEM/DER certificates at "+ts.URL) {
-			t.Fatalf("stdout=%q", res.stdout)
-		}
+		assertRuntimeError(t, res, "no PEM/DER certificates at "+ts.URL)
 		u, err := url.Parse(ts.URL)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(res.stdout, "trustprune chain "+u.Hostname()+" --remote") {
-			t.Fatalf("stdout=%q", res.stdout)
+		if !strings.Contains(res.stderr, "trustprune chain "+u.Hostname()+" --remote") {
+			t.Fatalf("stderr=%q", res.stderr)
 		}
-		if strings.Contains(res.stdout, "no certificates to display") {
-			t.Fatalf("stdout=%q", res.stdout)
+		if strings.Contains(res.stdout, "no certificates to display") || strings.Contains(res.stderr, "no certificates to display") {
+			t.Fatalf("stdout=%q stderr=%q", res.stdout, res.stderr)
 		}
 
 		count := runCLI(t, bin, home, "list", "--url", ts.URL, "--count")
-		if count.code != 1 {
-			t.Fatalf("code=%d stdout=%q stderr=%q", count.code, count.stdout, count.stderr)
-		}
-		if count.stderr != "" {
-			t.Fatalf("stderr=%q", count.stderr)
-		}
+		assertRuntimeError(t, count, "no PEM/DER certificates at "+ts.URL)
 		if strings.TrimSpace(count.stdout) == "0" || strings.Contains(count.stdout, "no certificates to display") {
 			t.Fatalf("stdout=%q", count.stdout)
 		}
-		if !strings.Contains(count.stdout, "no PEM/DER certificates at "+ts.URL) {
-			t.Fatalf("stdout=%q", count.stdout)
-		}
-		if !strings.Contains(count.stdout, "trustprune chain "+u.Hostname()+" --remote") {
-			t.Fatalf("stdout=%q", count.stdout)
+		if !strings.Contains(count.stderr, "trustprune chain "+u.Hostname()+" --remote") {
+			t.Fatalf("stderr=%q", count.stderr)
 		}
 	})
 
@@ -402,15 +384,7 @@ func TestListFileParseCLI(t *testing.T) {
 	if res.code != 1 {
 		t.Fatalf("code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
 	}
-	if res.stderr != "" {
-		t.Fatalf("stderr=%q", res.stderr)
-	}
-	if !strings.HasPrefix(res.stdout, "ERROR: ") {
-		t.Fatalf("stdout=%q", res.stdout)
-	}
-	if !strings.Contains(res.stdout, "no certificates in "+garbage) {
-		t.Fatalf("stdout=%q", res.stdout)
-	}
+	assertRuntimeError(t, res, "no certificates in "+garbage)
 	if strings.Contains(res.stdout, "no certificates to display") {
 		t.Fatalf("stdout=%q", res.stdout)
 	}
@@ -419,13 +393,8 @@ func TestListFileParseCLI(t *testing.T) {
 	if count.code != 1 {
 		t.Fatalf("code=%d stdout=%q stderr=%q", count.code, count.stdout, count.stderr)
 	}
-	if count.stderr != "" {
-		t.Fatalf("stderr=%q", count.stderr)
-	}
+	assertRuntimeError(t, count, "ERROR: no certificates in "+garbage)
 	if strings.TrimSpace(count.stdout) == "0" || strings.Contains(count.stdout, "no certificates to display") {
-		t.Fatalf("stdout=%q", count.stdout)
-	}
-	if !strings.Contains(count.stdout, "ERROR: no certificates in "+garbage) {
 		t.Fatalf("stdout=%q", count.stdout)
 	}
 
@@ -440,6 +409,21 @@ func TestListFileParseCLI(t *testing.T) {
 	}
 	if n <= 0 {
 		t.Fatalf("certdata.txt.gz count = %d", n)
+	}
+}
+
+func TestListFormatJSONErrorGoesToStderr(t *testing.T) {
+	bin := cliBinary(t)
+	home := t.TempDir()
+	missing := filepath.Join(home, "no-such.pem")
+
+	res := runCLI(t, bin, home, "list", "--file", missing, "--format", "json")
+	assertRuntimeError(t, res, missing)
+	if res.stdout != "" {
+		t.Fatalf("stdout=%q, want empty so a redirect does not capture the error", res.stdout)
+	}
+	if strings.Contains(res.stderr, "{") || strings.Contains(res.stderr, `"certificates"`) {
+		t.Fatalf("stderr looked like JSON: %q", res.stderr)
 	}
 }
 

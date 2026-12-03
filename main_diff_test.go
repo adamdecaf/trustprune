@@ -284,10 +284,11 @@ func TestDiffCLI(t *testing.T) {
 
 	t.Run("missing file", func(t *testing.T) {
 		res := runCLI(t, bin, home, "diff", example, filepath.Join(home, "nope.pem"))
-		if res.code != 1 || res.stderr != "" {
+		if res.code != 1 {
 			t.Fatalf("code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
 		}
-		if !strings.HasPrefix(res.stdout, "ERROR: ") || !strings.Contains(res.stdout, "does not exist") {
+		assertRuntimeError(t, res, "does not exist")
+		if res.stdout != "" {
 			t.Fatalf("stdout = %q", res.stdout)
 		}
 	})

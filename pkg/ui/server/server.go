@@ -94,7 +94,7 @@ func Start() {
 	// spawn off http server
 	go func() {
 		if err := srv.ListenAndServe(); err != nil {
-			fmt.Printf("ERROR: failed creating localhost server err=%s\n", err)
+			fmt.Fprintf(os.Stderr, "ERROR: failed creating localhost server err=%s\n", err)
 		}
 	}()
 }

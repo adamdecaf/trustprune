@@ -88,8 +88,10 @@ func TestCLIOutputPolish(t *testing.T) {
 		if res.code == 0 {
 			t.Fatal("expected non-zero exit")
 		}
-		// main prints ERROR: on stdout (fmt.Printf), which list used to skip.
-		if !strings.HasPrefix(strings.TrimSpace(res.stdout), "ERROR:") || !strings.Contains(res.stdout, "not found") {
+		if res.stdout != "" {
+			t.Fatalf("stdout=%q, want empty", res.stdout)
+		}
+		if !strings.HasPrefix(strings.TrimSpace(res.stderr), "ERROR:") || !strings.Contains(res.stderr, "not found") {
 			t.Fatalf("stdout=%q stderr=%q", res.stdout, res.stderr)
 		}
 	})
@@ -299,7 +301,7 @@ func TestCLIAllowlistCountAndSummary(t *testing.T) {
 	}
 
 	noBackup := runCLI(t, bin, home, "allowlist", "-app", "certifi", "-store", bundle, "-file", alPath, "--count")
-	if noBackup.code != 1 || !strings.Contains(noBackup.stdout, "ERROR:") || strings.TrimSpace(noBackup.stdout) == fmt.Sprintf("%d", removedN) {
+	if noBackup.code != 1 || !strings.Contains(noBackup.stderr, "ERROR:") || strings.TrimSpace(noBackup.stdout) == fmt.Sprintf("%d", removedN) || strings.Contains(noBackup.stdout, "ERROR:") {
 		t.Fatalf("count without backup code=%d stdout=%s stderr=%s", noBackup.code, noBackup.stdout, noBackup.stderr)
 	}
 

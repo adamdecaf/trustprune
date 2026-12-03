@@ -167,8 +167,11 @@ func TestConnectPresentedChainExitCode(t *testing.T) {
 		if !strings.Contains(res.stdout, "to add a missing CA, run: trustprune add --file <cert>") || !strings.Contains(res.stdout, "include sha256 "+fp+" under fingerprints") {
 			t.Fatalf("missing hint:\n%s", res.stdout)
 		}
-		if !strings.Contains(res.stdout, "ERROR: "+srv.URL+": unknown authority") {
-			t.Fatalf("stdout =\n%s", res.stdout)
+		if strings.Contains(res.stdout, "ERROR:") {
+			t.Fatalf("error leaked onto stdout:\n%s", res.stdout)
+		}
+		if !strings.Contains(res.stderr, "ERROR: "+srv.URL+": unknown authority") {
+			t.Fatalf("stderr =\n%s", res.stderr)
 		}
 		if strings.Contains(res.stdout, "--sha256") {
 			t.Fatalf("invented flag:\n%s", res.stdout)
@@ -183,8 +186,11 @@ func TestConnectPresentedChainExitCode(t *testing.T) {
 		if strings.Contains(res.stdout, "presented chain:") || strings.Contains(res.stdout, "INDEX") {
 			t.Fatalf("quiet connect printed a chain:\n%s", res.stdout)
 		}
-		if !strings.Contains(res.stdout, "ERROR: "+srv.URL+": unknown authority") {
-			t.Fatalf("stdout =\n%s", res.stdout)
+		if res.stdout != "" {
+			t.Fatalf("quiet connect stdout = %q, want empty", res.stdout)
+		}
+		if !strings.Contains(res.stderr, "ERROR: "+srv.URL+": unknown authority") {
+			t.Fatalf("stderr =\n%s", res.stderr)
 		}
 	})
 
@@ -196,8 +202,11 @@ func TestConnectPresentedChainExitCode(t *testing.T) {
 		if !strings.Contains(res.stdout, `"presented_chain"`) || !strings.Contains(res.stdout, fp) || !strings.Contains(res.stdout, `"in_store": false`) {
 			t.Fatalf("stdout =\n%s", res.stdout)
 		}
-		if !strings.Contains(res.stdout, "ERROR: "+srv.URL+": unknown authority") {
-			t.Fatalf("missing error:\n%s", res.stdout)
+		if strings.Contains(res.stdout, "ERROR:") {
+			t.Fatalf("error leaked onto json stdout:\n%s", res.stdout)
+		}
+		if !strings.Contains(res.stderr, "ERROR: "+srv.URL+": unknown authority") {
+			t.Fatalf("missing error on stderr:\n%s", res.stderr)
 		}
 		if strings.Contains(res.stdout, "presented chain:") {
 			t.Fatalf("json included the text table:\n%s", res.stdout)

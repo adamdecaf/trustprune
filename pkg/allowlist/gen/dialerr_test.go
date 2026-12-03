@@ -27,22 +27,22 @@ import (
 	"testing"
 )
 
-// captureStdout returns what f prints to stdout.
-func captureStdout(t *testing.T, f func()) string {
+// captureStderr returns what f prints to stderr.
+func captureStderr(t *testing.T, f func()) string {
 	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := os.Stdout
-	os.Stdout = w
+	old := os.Stderr
+	os.Stderr = w
 	done := make(chan string)
 	go func() {
 		out, _ := io.ReadAll(r)
 		done <- string(out)
 	}()
 	f()
-	os.Stdout = old
+	os.Stderr = old
 	_ = w.Close()
 	return <-done
 }
@@ -54,7 +54,7 @@ func scanOne(t *testing.T, rawURL string, roots *x509.CertPool, stats *ScanStats
 		t.Fatal(err)
 	}
 	var ok bool
-	out := captureStdout(t, func() {
+	out := captureStderr(t, func() {
 		var authorities CAs
 		ok = scanHTTPSHost(&authorities, u, u.Hostname(), roots, stats)
 	})

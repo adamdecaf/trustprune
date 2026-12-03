@@ -23,7 +23,7 @@ Supported `--app` values: `acrobat`, `android`, `certifi`, `chrome`, `firefox`, 
 
 Running `trustprune` with no subcommand prints the usage text and exits with status 0. `-h`, `--help`, `trustprune help`, and `trustprune <command> -h` also exit 0.
 
-Usage errors (unknown flag, unknown command, stray positional args, missing required flag) exit 2. The message goes to stderr, starts with `ERROR:`, and the next line is a hint to run `--help` (that hint is not an `ERROR:` line). An unknown flag is echoed as typed: `-foo` is reported as `unknown flag -foo` and `--foo` as `unknown flag --foo`. Runtime errors stay on stdout, exit 1, and keep the `ERROR:` prefix. `diff` also exits 1 when the certificates differ; that report is the command output and has no `ERROR:` prefix.
+Usage errors (unknown flag, unknown command, stray positional args, missing required flag) exit 2. The message goes to stderr, starts with `ERROR:`, and the next line is a hint to run `--help` (that hint is not an `ERROR:` line). An unknown flag is echoed as typed: `-foo` is reported as `unknown flag -foo` and `--foo` as `unknown flag --foo`. Runtime errors go to stderr, exit 1, and keep the `ERROR:` prefix. `WARNING:` and `NOTE:` lines also go to stderr, so a redirect such as `list --format json > certs.json` is not polluted by a failure. `diff` also exits 1 when the certificates differ; that report is the command output and has no `ERROR:` prefix.
 
 ```text
 ERROR: unknown flag --foo
@@ -508,7 +508,7 @@ An incomplete chain prints a note and names the flags that would include a skipp
 
 `--format json` prints one object. `chain` is leaf-first. Each certificate has `index`, `subject` (the display name), `issuer`, `not_after` (UTC RFC 3339), the full `sha256` fingerprint, and `labels` (`untrusted`, `expired`, `not yet valid`, `blocklisted`). `labels` is an empty array when none apply. `complete` is always present: `true` when the chain reaches a self-signed certificate, `false` when it does not. When the walk stopped because no issuer was found, `missing_issuer` is the issuer name of the last certificate included (the same string as that certificate's `issuer`). Cycle and too-long chains omit `missing_issuer`. `stopped_at` is the display name of the last certificate found. It is set whenever `complete` is false and omitted when `complete` is true. JSON has no `incomplete` field.
 
-Exit status is 0 when the chain is complete and 1 when `complete` is false. The report goes to stdout and is not an `ERROR:` line. A file that cannot be read, a bad URL, and other failures exit 1 with `ERROR:` on stdout.
+Exit status is 0 when the chain is complete and 1 when `complete` is false. The report goes to stdout and is not an `ERROR:` line. A file that cannot be read, a bad URL, and other failures exit 1 with `ERROR:` on stderr.
 
 ```bash
 trustprune chain --file leaf.pem --app openssl --bundle /path/to/ca-bundle.pem
@@ -668,7 +668,7 @@ trustprune diff --format json old.pem new.der
 trustprune diff backup.pem live.pem
 ```
 
-Exit status is 0 when the certificates match and 1 when a field differs or a bundle certificate was added or removed. The report goes to stdout and is not an `ERROR:` line. A file that cannot be read, or that contains no certificate, exits 1 with `ERROR:` on stdout. The wrong number of paths, or an unknown `--format`, is a usage error (exit 2) on stderr.
+Exit status is 0 when the certificates match and 1 when a field differs or a bundle certificate was added or removed. The report goes to stdout and is not an `ERROR:` line. A file that cannot be read, or that contains no certificate, exits 1 with `ERROR:` on stderr. The wrong number of paths, or an unknown `--format`, is a usage error (exit 2) on stderr.
 
 Text (the default) for one certificate prints one line per differing field. Values are quoted. Identical certificates print `identical`.
 
