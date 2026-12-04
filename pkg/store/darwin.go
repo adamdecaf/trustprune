@@ -82,6 +82,27 @@ func platform() Store {
 	return darwinStore{}
 }
 
+// darwinAddTrustedCert runs security add-trusted-cert for one certificate
+// file. Tests replace this so they do not touch the login keychain.
+var darwinAddTrustedCert = runDarwinAddTrustedCert
+
+func runDarwinAddTrustedCert(resultType, keychain, certPath string) ([]byte, error) {
+	cmd := exec.Command("security", "add-trusted-cert", "-r", resultType, "-p", "ssl", "-k", keychain, certPath)
+	return cmd.CombinedOutput()
+}
+
+func darwinAddTrustedCertError(cert *x509.Certificate, out []byte, err error) error {
+	name := "certificate"
+	if cert != nil {
+		name = cert.Subject.String()
+	}
+	msg := strings.TrimSpace(string(out))
+	if msg == "" {
+		return fmt.Errorf("add: security add-trusted-cert failed for %s: %w", name, err)
+	}
+	return fmt.Errorf("add: security add-trusted-cert failed for %s: %w: %s", name, err, msg)
+}
+
 func (s darwinStore) Add(certs []*x509.Certificate) error {
 	if DryRun() {
 		details := reportDryRunCerts("add", certs)
@@ -110,11 +131,9 @@ func (s darwinStore) Add(certs []*x509.Certificate) error {
 			resultType = "trustAsRoot"
 		}
 
-		cmd := exec.Command("security", "add-trusted-cert", "-r", resultType, "-p", "ssl", "-k", loginKeychainFile(), path)
-		out, err := cmd.CombinedOutput()
-		if err != nil && debug {
-			fmt.Printf("Command ran: %q\n", strings.Join(cmd.Args, " "))
-			fmt.Printf("Output was: %s\n", string(out))
+		out, err := darwinAddTrustedCert(resultType, loginKeychainFile(), path)
+		if err != nil {
+			return darwinAddTrustedCertError(certs[i], out, err)
 		}
 	}
 	return nil

@@ -31,7 +31,7 @@ $ trustprune add --file cert.pem --app java
 $ trustprune add --file cert.pem --app certifi --store /path/to/cacert.pem
 ```
 
-`--file` is the certificate to import. `--store` selects a Java keystore or a certifi `cacert.pem`. `--store` alone is not the certificate file. If the certificate is already in an openssl or certifi PEM bundle (or an openssl cert directory), `add` prints `already present` and does not write a second copy. `--dry-run` says `already present` instead of `would add`.
+`--file` is the certificate to import. `--store` selects a Java keystore or a certifi `cacert.pem`. `--store` alone is not the certificate file. If the certificate is already in an openssl or certifi PEM bundle (or an openssl cert directory), `add` prints `already present` and does not write a second copy. `--dry-run` says `already present` instead of `would add`. On macOS, a failed `security add-trusted-cert` is an error (exit 1) that names the certificate and includes the command output, instead of reporting success. `--dry-run` does not run `security`.
 
 ## Connect
 

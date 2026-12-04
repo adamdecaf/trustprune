@@ -24,6 +24,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -382,5 +383,67 @@ func TestDarwinBackupCertFingerprint(t *testing.T) {
 				t.Fatalf("darwinBackupCertFingerprint(%q)=(%q,%v) want (%q,%v)", tt.in, got, ok, tt.fp, tt.ok)
 			}
 		})
+	}
+}
+
+func TestDarwinStore_AddReturnsErrorWhenSecurityFails(t *testing.T) {
+	certs := extraExampleCert(t)
+	var ran bool
+	darwinAddTrustedCert = func(resultType, keychain, certPath string) ([]byte, error) {
+		ran = true
+		if resultType != "trustAsRoot" {
+			t.Errorf("resultType=%s want trustAsRoot", resultType)
+		}
+		if keychain == "" || certPath == "" {
+			t.Errorf("keychain=%q certPath=%q", keychain, certPath)
+		}
+		return []byte("SecTrustSettingsSetTrustSettings: The authorization was canceled by the user.\n"), errors.New("exit status 1")
+	}
+	t.Cleanup(func() {
+		darwinAddTrustedCert = runDarwinAddTrustedCert
+	})
+
+	err := darwinStore{}.Add(certs)
+	if err == nil {
+		t.Fatal("expected add to fail when security add-trusted-cert fails")
+	}
+	if !ran {
+		t.Fatal("expected security add-trusted-cert to be invoked")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, certs[0].Subject.String()) {
+		t.Fatalf("error should name the certificate, got %q", msg)
+	}
+	if !strings.Contains(msg, "security add-trusted-cert") {
+		t.Fatalf("error should name the command, got %q", msg)
+	}
+	if !strings.Contains(msg, "authorization was canceled") {
+		t.Fatalf("error should include command output, got %q", msg)
+	}
+}
+
+func TestDarwinStore_AddDryRunDoesNotRunSecurity(t *testing.T) {
+	certs := extraExampleCert(t)
+	darwinAddTrustedCert = func(string, string, string) ([]byte, error) {
+		t.Fatal("dry-run should not run security")
+		return nil, nil
+	}
+	t.Cleanup(func() {
+		darwinAddTrustedCert = runDarwinAddTrustedCert
+		SetDryRun(false)
+		SetDryRunOutput(nil)
+	})
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRun(true)
+	if err := (darwinStore{}).Add(certs); err != nil {
+		t.Fatalf("dry-run: %v", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "dry-run: would add") {
+		t.Fatalf("want dry-run plan, got %q", out)
+	}
+	if strings.Contains(out, "already present") {
+		t.Fatalf("dry-run should stay a would-add plan, got %q", out)
 	}
 }
