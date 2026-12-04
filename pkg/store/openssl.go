@@ -162,42 +162,50 @@ func (s opensslStore) addToFile(path string, certs []*x509.Certificate) error {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
+	add, present := partitionNewCerts(existing.Certs, certs)
 	if DryRun() {
-		details := reportDryRunCerts("add", certs)
-		details = append(details, reportKeptRawPEM(existing.Entries)...)
-		reportDryRun("add certificates to", "openssl", path, details...)
+		details := reportKeptRawPEM(existing.Entries)
+		reportDryRunAdd("openssl", path, add, present, details...)
 		return nil
 	}
-	return s.replaceBundle(path, existing.AppendCerts(certs))
+	reportAlreadyPresent(present)
+	if len(add) == 0 {
+		return nil
+	}
+	return s.replaceBundle(path, existing.AppendCerts(add))
 }
 
 func (s opensslStore) addToDir(dir string, certs []*x509.Certificate) error {
+	existing, err := listOpenSSLDir(dir)
+	if err != nil {
+		return err
+	}
+	add, present := partitionNewCerts(existing, certs)
 	if DryRun() {
-		details := reportDryRunCerts("add", certs)
-		if len(certs) > 0 {
+		var extras []string
+		if len(add) > 0 {
 			if cmd := rehashCommandDisplay(dir); cmd != "" {
-				details = append(details, "then run "+cmd)
+				extras = append(extras, "then run "+cmd)
 			}
 		}
-		reportDryRun("add certificates to", "openssl", dir, details...)
+		reportDryRunAdd("openssl", dir, add, present, extras...)
 		return nil
 	}
-	if len(certs) > 0 {
-		if _, _, ok := rehashInvoke(dir); !ok {
-			return errors.New("unable to find openssl c_rehash binary")
-		}
+	reportAlreadyPresent(present)
+	if len(add) == 0 {
+		return nil
 	}
-	for i := range certs {
-		fp := certutil.GetHexSHA256Fingerprint(*certs[i])
+	if _, _, ok := rehashInvoke(dir); !ok {
+		return errors.New("unable to find openssl c_rehash binary")
+	}
+	for i := range add {
+		fp := certutil.GetHexSHA256Fingerprint(*add[i])
 		path := filepath.Join(dir, fp+opensslDirCertExt())
-		if err := certutil.ToFile(path, certs[i:i+1]); err != nil {
+		if err := certutil.ToFile(path, add[i:i+1]); err != nil {
 			return err
 		}
 	}
-	if len(certs) > 0 {
-		return s.rehash(dir, true)
-	}
-	return nil
+	return s.rehash(dir, true)
 }
 
 func (s opensslStore) Backup() error {

@@ -449,9 +449,9 @@ func TestSSLStore_AllowlistKeepsUnparsablePEM(t *testing.T) {
 
 func TestSSLStore_AddKeepsUnparsablePEM(t *testing.T) {
 	s, path, certs, rawSkip := sslEnvWithGarbagePEM(t)
-	extra, err := certutil.FromFile(filepath.Join("..", "..", "testdata", "example.crt"))
+	extra, err := certutil.FromFile(filepath.Join("..", "..", "testdata", "localcert.pem"))
 	if err != nil || len(extra) == 0 {
-		t.Fatalf("example.crt: %v", err)
+		t.Fatalf("localcert.pem: %v", err)
 	}
 	SetDryRun(false)
 	if err := s.Backup(); err != nil {
@@ -566,6 +566,35 @@ func TestSSLStore_AddAppends(t *testing.T) {
 	}
 	if len(got) != before+len(extra) {
 		t.Fatalf("after add len=%d want %d", len(got), before+len(extra))
+	}
+}
+
+func TestSSLStore_AddSkipsAlreadyPresent(t *testing.T) {
+	s, path, _ := sslTestEnv(t)
+	extra := extraExampleCert(t)
+	SetDryRun(false)
+	if err := s.Add(extra); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	defer SetDryRunOutput(nil)
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("second add: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("second add rewrote the bundle")
+	}
+	if !strings.Contains(buf.String(), "already present") {
+		t.Fatalf("second add should say already present, got %q", buf.String())
 	}
 }
 

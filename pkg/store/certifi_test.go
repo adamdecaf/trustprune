@@ -337,6 +337,72 @@ func TestCertifiStore_AddToPEMFile(t *testing.T) {
 	}
 }
 
+func TestCertifiStore_AddSkipsAlreadyPresent(t *testing.T) {
+	s, path, _ := certifiFileEnv(t)
+	extra := extraExampleCert(t)
+	SetDryRun(false)
+	if err := s.Add(extra); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	defer SetDryRunOutput(nil)
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("second add: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("second add rewrote the bundle")
+	}
+	if !strings.Contains(buf.String(), "already present") {
+		t.Fatalf("second add should say already present, got %q", buf.String())
+	}
+}
+
+func TestCertifiStore_AddDryRunAlreadyPresent(t *testing.T) {
+	s, path, _ := certifiFileEnv(t)
+	extra := extraExampleCert(t)
+	SetDryRun(false)
+	if err := s.Add(extra); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRun(true)
+	defer func() {
+		SetDryRun(false)
+		SetDryRunOutput(nil)
+	}()
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("dry-run add: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("dry-run add mutated the bundle")
+	}
+	out := buf.String()
+	if strings.Contains(out, "would add") {
+		t.Fatalf("dry-run of an already-present cert should not say would add: %q", out)
+	}
+	if !strings.Contains(out, "already present") {
+		t.Fatalf("dry-run missing already present: %q", out)
+	}
+}
+
 func TestCertifiStore_DryRunDoesNotWrite(t *testing.T) {
 	s, path, certs := certifiFileEnv(t)
 	home := os.Getenv("HOME")

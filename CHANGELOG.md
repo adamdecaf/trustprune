@@ -9,6 +9,8 @@
 
 ### Fixed
 
+- `add` skips a certificate whose SHA-256 is already in an openssl or certifi PEM bundle, an `--app ssl` bundle, or an openssl cert directory, and prints `already present`. `--dry-run` says `already present` instead of `would add` for that certificate, and no second copy is written.
+
 - Trailing-slash docs URLs such as `/usage/`, `/platforms/`, and `/basics/` redirect to the existing pages instead of returning 404. `/usage` and `/usage.html` are unchanged.
 
 - `gen-allowlist --help` lists every supported `--from` source, including Chromium-family browsers such as `brave`, `edge`, and `chrome-beta`.

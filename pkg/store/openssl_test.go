@@ -559,6 +559,103 @@ func TestOpenSSLStore_AddToDirectory(t *testing.T) {
 	}
 }
 
+func TestOpenSSLStore_AddSkipsAlreadyPresent(t *testing.T) {
+	s, path, _ := opensslFileEnv(t)
+	extra := extraExampleCert(t)
+	SetDryRun(false)
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("first add: %v", err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	defer SetDryRunOutput(nil)
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("second add: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("second add rewrote the bundle")
+	}
+	out := buf.String()
+	if !strings.Contains(out, "already present") {
+		t.Fatalf("second add should say already present, got %q", out)
+	}
+	if strings.Contains(out, "would add") {
+		t.Fatalf("live second add should not say would add: %q", out)
+	}
+}
+
+func TestOpenSSLStore_AddDryRunAlreadyPresent(t *testing.T) {
+	s, path, _ := opensslFileEnv(t)
+	extra := extraExampleCert(t)
+	SetDryRun(false)
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("setup add: %v", err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRun(true)
+	defer func() {
+		SetDryRun(false)
+		SetDryRunOutput(nil)
+	}()
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("dry-run add: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("dry-run add mutated the bundle")
+	}
+	out := buf.String()
+	if strings.Contains(out, "would add") {
+		t.Fatalf("dry-run of an already-present cert should not say would add: %q", out)
+	}
+	if !strings.Contains(out, "already present") {
+		t.Fatalf("dry-run missing already present: %q", out)
+	}
+}
+
+func TestOpenSSLStore_AddToDirectorySkipsAlreadyPresent(t *testing.T) {
+	skipIfNoCRehash(t)
+	s, _, certs := opensslDirEnv(t)
+	extra := extraExampleCert(t)
+	SetDryRun(false)
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("first add: %v", err)
+	}
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	defer SetDryRunOutput(nil)
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("second add: %v", err)
+	}
+	got, err := s.List(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(certs)+len(extra) {
+		t.Fatalf("after second add len=%d want %d", len(got), len(certs)+len(extra))
+	}
+	out := buf.String()
+	if !strings.Contains(out, "already present") {
+		t.Fatalf("dir second add should say already present, got %q", out)
+	}
+}
+
 func TestOpenSSLStore_DryRunDoesNotWrite(t *testing.T) {
 	s, path, certs := opensslFileEnv(t)
 	before, err := os.ReadFile(path)
