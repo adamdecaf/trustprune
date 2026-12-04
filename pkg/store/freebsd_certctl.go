@@ -414,10 +414,7 @@ func certctlStartError(err error) bool {
 		return false
 	}
 	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return false
-	}
-	return true
+	return !errors.As(err, &exit)
 }
 
 func (s freebsdStore) rehashUnlessApplied(added, removed []*x509.Certificate) error {
