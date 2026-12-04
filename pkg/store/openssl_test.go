@@ -710,17 +710,107 @@ func TestOpenSSLStore_AddToDirectoryAlreadyPresentSkipsRehash(t *testing.T) {
 	if opensslDirRehashPending(dir, extra) {
 		t.Fatal("rehash should be complete after a successful add")
 	}
+	var rehashed int
+	rehashHook = func(string) { rehashed++ }
+	defer func() { rehashHook = nil }()
 	var buf bytes.Buffer
 	SetDryRunOutput(&buf)
 	defer SetDryRunOutput(nil)
 	if err := s.Add(extra); err != nil {
 		t.Fatalf("second add: %v", err)
 	}
+	if rehashed != 0 {
+		t.Fatalf("completed add invoked rehash %d times", rehashed)
+	}
 	if opensslDirRehashPending(dir, extra) {
 		t.Fatal("completed rehash should stay complete")
 	}
 	if !strings.Contains(buf.String(), "already present") {
 		t.Fatalf("second add should say already present, got %q", buf.String())
+	}
+}
+
+func TestOpenSSLStore_AddToDirectoryNamedSourceSkipsRehash(t *testing.T) {
+	opensslTestHome(t)
+	dir := t.TempDir()
+	refuseIfSystemOpenSSL(t, dir)
+	extra := extraExampleCert(t)
+	src := filepath.Join(dir, "company.pem")
+	if err := certutil.ToFile(src, extra); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Base(src), filepath.Join(dir, "4a6481c9.0")); err != nil {
+		t.Fatal(err)
+	}
+	s := opensslStoreAt(dir)
+	if opensslDirRehashPending(dir, extra) {
+		t.Fatal("named source with a hash link should not be pending")
+	}
+	var rehashed int
+	rehashHook = func(string) { rehashed++ }
+	defer func() { rehashHook = nil }()
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	defer SetDryRunOutput(nil)
+	SetDryRun(false)
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if rehashed != 0 {
+		t.Fatalf("named source add invoked rehash %d times", rehashed)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "already present") {
+		t.Fatalf("want already present, got %q", out)
+	}
+	if strings.Contains(out, "then run ") {
+		t.Fatalf("completed named source should not mention rehash, got %q", out)
+	}
+}
+
+func TestOpenSSLStore_AddToDirectoryIgnoresNonHashSymlink(t *testing.T) {
+	opensslTestHome(t)
+	dir := t.TempDir()
+	refuseIfSystemOpenSSL(t, dir)
+	extra := extraExampleCert(t)
+	src := filepath.Join(dir, "company.pem")
+	if err := certutil.ToFile(src, extra); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Base(src), filepath.Join(dir, "backup")); err != nil {
+		t.Fatal(err)
+	}
+	if !opensslDirRehashPending(dir, extra) {
+		t.Fatal("a backup symlink is not a hash link; rehash should stay pending")
+	}
+	s := opensslStoreAt(dir)
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRun(true)
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("dry-run: %v", err)
+	}
+	SetDryRun(false)
+	out := buf.String()
+	SetDryRunOutput(nil)
+	if !strings.Contains(out, "already present") {
+		t.Fatalf("dry-run missing already present: %q", out)
+	}
+	if !strings.Contains(out, "then run ") {
+		t.Fatalf("dry-run should mention rehash when only a backup symlink exists: %q", out)
+	}
+	skipIfNoCRehash(t)
+	var rehashed int
+	rehashHook = func(string) { rehashed++ }
+	defer func() { rehashHook = nil }()
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if rehashed == 0 {
+		t.Fatal("pending rehash should invoke rehash")
+	}
+	if opensslDirRehashPending(dir, extra) {
+		t.Fatal("rehash should have completed")
 	}
 }
 
