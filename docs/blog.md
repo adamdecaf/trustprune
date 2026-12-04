@@ -3,6 +3,8 @@ layout: default
 title: Blog
 description: "Posts on CA trust stores, including Safari versus git and curl on macOS, distrusting a root on Linux, and limited PEM bundles."
 nav_order: 9
+redirect_from:
+  - /blog/
 ---
 
 # Blog

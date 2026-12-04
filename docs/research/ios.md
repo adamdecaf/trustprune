@@ -4,6 +4,8 @@ title: iOS trusted roots (research)
 description: "What iOS allows for trusted roots and configuration profiles, and why there is no live --app ios store."
 parent: Research
 nav_order: 2
+redirect_from:
+  - /research/ios/
 ---
 
 # iOS trusted-root management

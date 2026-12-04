@@ -3,6 +3,8 @@ layout: default
 title: Usage
 description: "Command and flag reference for list, backup, allowlist, restore, create, connect, and application stores."
 nav_order: 4
+redirect_from:
+  - /usage/
 ---
 
 # Usage
