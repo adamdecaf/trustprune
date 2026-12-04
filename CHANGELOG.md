@@ -4,9 +4,15 @@
 
 ### Added
 
+- On macOS and Windows, `list --app chrome` lists the Chrome Root Store: the 95 roots of version 45, from a snapshot of Chromium's `net/data/ssl/chrome_root_store` built into trustprune. Every certificate's SHA-256 is checked against the store's own list when the snapshot is generated. It does not include certificates added to the operating system's store, and it is not read from an installed Chrome. `connect --app chrome` checks a site against these roots. `apps` shows `chrome` as `list only` (`read_only` in JSON). `make chrome-root-store` fetches a newer snapshot. See [Platforms](docs/platforms.md#chrome-root-store-macos-and-windows).
+
 - FreeBSD 13, 14, and 15: `list`, `add`, `allowlist`, `backup`, and `restore` work on the system CA store through `certctl`, replacing the stub that listed nothing and failed with "not implemented". `add` writes the certificate under `/usr/local/share/certs` and `allowlist` writes distrust files under `/usr/local/etc/ssl/blacklisted` (on 15, `.../share/certs/trusted` and `.../share/certs/untrusted`), then each runs `certctl rehash`, so base-system files are never touched. Live changes need root and print a `sudo trustprune` hint without it. Other releases exit 1 with a message that 13, 14, and 15 are supported. `--dry-run` prints the files and the `certctl rehash` step. Backups go to `~/.trustprune/freebsd/<timestamp>`.
 - `list --ui web` has a Dark / Light button that saves the choice in the browser and follows the system appearance until then, without a flash of the other appearance on load.
 - `gen-allowlist --from browsers` reads history from Brave, Edge, Arc, Vivaldi, Opera, Chromium, and Chrome Beta as well as Chrome, from every profile, on macOS, Linux, and Windows. Arc is read on macOS and Windows only, because it has no Linux build. Each can be selected on its own, for example `--from brave`. The `History` file is copied before it is read because the browser keeps it locked.
+
+### Changed
+
+- On macOS and Windows, `add`, `allowlist`, `backup`, and `restore` with `--app chrome` exit 1 and say the Chrome Root Store is read-only. They used to act on the operating system's store under the Chrome name, which is not where Chrome gets its public roots. Run them without `--app` to change the platform store.
 
 ### Fixed
 

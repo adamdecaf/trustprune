@@ -437,12 +437,8 @@ func NoBackupError(app string) error {
 		return errNoBackup(runtime.GOOS, runtime.GOOS)
 	}
 	name := app
-	switch {
-	case app == "java":
+	if app == "java" {
 		name = javaBackupDir
-	case app == "chrome" && (runtime.GOOS == "darwin" || runtime.GOOS == "windows"):
-		// Chrome wraps the platform store here, so backups land in its dir.
-		name = runtime.GOOS
 	}
 	return errNoBackupCmd(app, name, "trustprune backup --app "+app)
 }

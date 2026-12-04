@@ -21,7 +21,7 @@ Flags are per-command except `-v`/`--verbose`, which is accepted on every comman
 
 Both `-flag` and `--flag` work. These docs use `--flag`.
 
-Supported `--app` values: `acrobat`, `android`, `certifi`, `chrome`, `firefox`, `foxit`, `java`, `okular`, `openssl`, `poppler`, `ssl` (Darwin `/etc/ssl/cert.pem`). `acrobat` copies `addressbook.acrodata` on backup and restore. `list` prints a read-only AATL, EUTL, and Windows store trust report, or `acrobat: not installed` (exit 0). `add`, `allowlist`, and `connect` print a pruning guide: see [Acrobat](#acrobat) below and [Platforms](platforms.md#acrobat). `android` is guide only: see [Android](#android) below and [Platforms](platforms.md#android). `foxit` is guide only: see [Foxit](#foxit) below and [Platforms](platforms.md#foxit). `okular` uses NSS when that is the effective signature backend and reports GPG without changes: see [Okular](#okular---app-okular). The OS name (`linux`, `darwin`, `freebsd`, or `windows`) is accepted as `--app` and selects the platform store; `apps` lists application stores and does not show that name. `--store` with that name is rejected. An unknown `--app` value fails with exit 1 and an `ERROR:` that lists the valid apps, e.g. `ERROR: unknown app nope (apps: acrobat, android, certifi, chrome, firefox, foxit, java, okular, openssl, poppler, ssl)`.
+Supported `--app` values: `acrobat`, `android`, `certifi`, `chrome`, `firefox`, `foxit`, `java`, `okular`, `openssl`, `poppler`, `ssl` (Darwin `/etc/ssl/cert.pem`). On macOS and Windows `chrome` lists the built-in Chrome Root Store snapshot and is read-only (`add`, `allowlist`, `backup`, and `restore` exit 1): see [Platforms](platforms.md#chrome-root-store-macos-and-windows). `acrobat` copies `addressbook.acrodata` on backup and restore. `list` prints a read-only AATL, EUTL, and Windows store trust report, or `acrobat: not installed` (exit 0). `add`, `allowlist`, and `connect` print a pruning guide: see [Acrobat](#acrobat) below and [Platforms](platforms.md#acrobat). `android` is guide only: see [Android](#android) below and [Platforms](platforms.md#android). `foxit` is guide only: see [Foxit](#foxit) below and [Platforms](platforms.md#foxit). `okular` uses NSS when that is the effective signature backend and reports GPG without changes: see [Okular](#okular---app-okular). The OS name (`linux`, `darwin`, `freebsd`, or `windows`) is accepted as `--app` and selects the platform store; `apps` lists application stores and does not show that name. `--store` with that name is rejected. An unknown `--app` value fails with exit 1 and an `ERROR:` that lists the valid apps, e.g. `ERROR: unknown app nope (apps: acrobat, android, certifi, chrome, firefox, foxit, java, okular, openssl, poppler, ssl)`.
 
 Running `trustprune` with no subcommand prints the usage text on stderr and exits with status 2. `-h`, `--help`, `trustprune help`, and `trustprune <command> -h` print help on stdout and exit 0.
 
@@ -48,7 +48,7 @@ An app that is not found is reported as `not-found`. Running `list`, `backup`, `
 
 | Flag | Meaning |
 |------|---------|
-| `--format json` | Emit a JSON array of `{name, found, path}` objects (default is a header row then one aligned line per store). An installed guide-only app adds `guide_only: true` (Foxit). |
+| `--format json` | Emit a JSON array of `{name, found, path}` objects (default is a header row then one aligned line per store). An installed guide-only app adds `guide_only: true` (Foxit). A list-only store adds `read_only: true` (Chrome on macOS and Windows). |
 
 Default terse output looks like:
 
@@ -63,7 +63,7 @@ openssl   found      /etc/ssl/certs/ca-certificates.crt
 ssl       not-found  -
 ```
 
-STATUS is `found`, `not-found`, or `guide only`. `guide only` means the app is installed and trustprune will not read or write its trust data. For Foxit, PATH is the install (the `.exe` or the `.app` bundle), not a certificate file. For Acrobat, PATH is `addressbook.acrodata` when that file is found. Acrobat backup and restore copy the file. `list` prints a read-only trust settings report. `add`, `allowlist`, and `connect` print a pruning guide.
+STATUS is `found`, `not-found`, `guide only`, or `list only`. `list only` means trustprune lists the store and cannot change it: on macOS and Windows `chrome` is the built-in Chrome Root Store and its PATH reads `built-in Chrome Root Store v45`. `guide only` means the app is installed and trustprune will not read or write its trust data. For Foxit, PATH is the install (the `.exe` or the `.app` bundle), not a certificate file. For Acrobat, PATH is `addressbook.acrodata` when that file is found. Acrobat backup and restore copy the file. `list` prints a read-only trust settings report. `add`, `allowlist`, and `connect` print a pruning guide.
 
 ## Acrobat
 

@@ -15,6 +15,7 @@
 package store
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -33,12 +34,18 @@ type Status struct {
 	Found     bool   `json:"found"`
 	Path      string `json:"path"`
 	GuideOnly bool   `json:"guide_only,omitempty"`
+	// ReadOnly is set when trustprune lists the store but cannot change it,
+	// as with the Chrome Root Store built into Chrome.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // StatusLabel is the STATUS cell in `trustprune apps`.
 func (s Status) StatusLabel() string {
 	if s.Found && s.GuideOnly {
 		return "guide only"
+	}
+	if s.Found && s.ReadOnly {
+		return "list only"
 	}
 	if s.Found {
 		return "found"
@@ -113,10 +120,9 @@ func detectChrome() Status {
 	s := Status{Name: "chrome"}
 	switch runtime.GOOS {
 	case "darwin", "windows":
-		// ChromeStore wraps the platform store on these OSes.
-		p := detectPlatform()
-		s.Found = p.Found
-		s.Path = p.Path
+		// ChromeStore lists the built-in Chrome Root Store snapshot on
+		// these OSes. It is always available and cannot be changed.
+		return chromeRootStoreStatus()
 	case "linux":
 		if where, ok := locateChromeNSS(file.HomeDir()); ok {
 			s.Found = true
@@ -124,6 +130,16 @@ func detectChrome() Status {
 		}
 	}
 	return s
+}
+
+// chromeRootStoreStatus is the apps row for the built-in Chrome Root Store.
+func chromeRootStoreStatus() Status {
+	return Status{
+		Name:     "chrome",
+		Found:    true,
+		ReadOnly: true,
+		Path:     fmt.Sprintf("built-in Chrome Root Store v%d", chromeRootStoreVersion),
+	}
 }
 
 // locateChromeNSS mirrors ChromeStore's Linux probe: the NSS db under
