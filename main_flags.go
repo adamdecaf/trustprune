@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/adamdecaf/trustprune/pkg/allowlist/gen"
 	"github.com/adamdecaf/trustprune/pkg/allowlist/preset"
 	"github.com/adamdecaf/trustprune/pkg/cmd"
 	"github.com/adamdecaf/trustprune/pkg/ui"
@@ -80,7 +81,7 @@ func flagURL(usage string) *cli.StringFlag {
 func flagFrom() *cli.StringFlag {
 	return &cli.StringFlag{
 		Name:  "from",
-		Usage: "sources to capture URLs from (comma-separated: browser, browsers, chrome, firefox, safari, file)",
+		Usage: "sources to capture URLs from (comma-separated: " + strings.Join(gen.FromSources(), ", ") + ")",
 		Local: true,
 	}
 }

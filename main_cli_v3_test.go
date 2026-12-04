@@ -425,6 +425,27 @@ func TestCLIVersionFlag(t *testing.T) {
 	}
 }
 
+func TestCLIGenAllowlistFromHelp(t *testing.T) {
+	bin := cliBinary(t)
+	home := t.TempDir()
+	res := runCLI(t, bin, home, "gen-allowlist", "--help")
+	if res.code != 0 {
+		t.Fatalf("code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
+	}
+	if res.stderr != "" {
+		t.Fatalf("stderr=%q", res.stderr)
+	}
+	body := res.stdout
+	if !strings.Contains(body, "--from") {
+		t.Fatalf("missing --from in help:\n%s", body)
+	}
+	for _, name := range gen.FromSources() {
+		if !strings.Contains(body, name) {
+			t.Fatalf("help missing --from source %q:\n%s", name, body)
+		}
+	}
+}
+
 func TestCLIHelpUsageLines(t *testing.T) {
 	bin := cliBinary(t)
 	home := t.TempDir()

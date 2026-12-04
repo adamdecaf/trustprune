@@ -9,6 +9,8 @@
 
 ### Fixed
 
+- `gen-allowlist --help` lists every supported `--from` source, including Chromium-family browsers such as `brave`, `edge`, and `chrome-beta`.
+
 - `gen-allowlist --from` with an unknown source prints the valid sources and exits 2, and writes no allowlist. A typo next to a valid source is rejected the same way.
 
 - `trustprune` with no command prints help on stderr and exits 2. `trustprune --help` and `-h` still print help on stdout and exit 0.
