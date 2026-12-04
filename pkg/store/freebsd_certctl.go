@@ -458,12 +458,17 @@ func certctlExitCode(err error) (int, bool) {
 	return code, true
 }
 
+func (s freebsdStore) legacySkipAccepted(err error) bool {
+	code, ran := certctlExitCode(err)
+	return ran && code == 1 && s.layout.legacySkipExit()
+}
+
 func (s freebsdStore) rehashUnlessApplied(added, removed []*x509.Certificate) error {
 	err := s.rehash()
 	if err == nil {
 		return nil
 	}
-	if code, ran := certctlExitCode(err); ran && code == 1 && s.layout.legacySkipExit() && s.destHasExpected(added, removed) {
+	if s.legacySkipAccepted(err) && s.destHasExpected(added, removed) {
 		return nil
 	}
 	return err
@@ -1128,9 +1133,11 @@ func (s freebsdStore) Restore(where string) error {
 	if err != nil {
 		return s.repairRehash(rollback(err), "restored the previous directories")
 	}
-	if err := s.rehash(); err != nil && !s.destMatches(expected) {
-		rolled := rollback(err)
-		return s.repairRehash(rolled, "restored the previous directories")
+	if err := s.rehash(); err != nil {
+		if !s.legacySkipAccepted(err) || !s.destMatches(expected) {
+			rolled := rollback(err)
+			return s.repairRehash(rolled, "restored the previous directories")
+		}
 	}
 	for _, d := range dirs {
 		if d.liveExists {

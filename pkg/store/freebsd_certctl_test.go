@@ -1125,3 +1125,27 @@ func TestIsCertctlHashName(t *testing.T) {
 		}
 	}
 }
+
+func TestFreebsdRestore_RehashExit3IsNotSkipSuccess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("backups live under a unix home")
+	}
+	e := newFreebsdEnv(t)
+	certs := freebsdTestCerts(t, 2)
+	writeFreebsdPEM(t, e.store.layout.addDir, "orig.crt", certs[0])
+	if err := e.store.Backup(); err != nil {
+		t.Fatal(err)
+	}
+	writeFreebsdPEM(t, e.store.layout.addDir, "newer.crt", certs[1])
+	e.rehashErr = commandExitError(3)
+	e.onRehash = func() {
+		// Destination already matches the backup, but the exit is not the legacy skip.
+		writeFreebsdPEM(t, e.store.layout.certDest, certutil.GetHexSHA256Fingerprint(*certs[0])+".0", certs[0])
+	}
+	if err := e.store.Restore(""); err == nil {
+		t.Fatal("restore must not treat exit status 3 as success")
+	}
+	if !pathExists(filepath.Join(e.store.layout.addDir, "newer.crt")) {
+		t.Fatal("failed restore should put the live directory back")
+	}
+}
