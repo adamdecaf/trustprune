@@ -174,9 +174,9 @@ func TestBackupSuccessPrintsWrittenPath(t *testing.T) {
 		t.Fatalf("bundle backup output %q", out)
 	}
 
-	// Windows platform backup is not implemented. FreeBSD Backup returns
-	// "not implemented". Only Linux and Darwin write a platform backup.
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+	// Windows platform backup is not implemented. Linux, Darwin and FreeBSD
+	// write a platform backup.
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "freebsd" {
 		return
 	}
 

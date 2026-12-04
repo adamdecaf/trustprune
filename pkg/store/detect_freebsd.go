@@ -20,6 +20,5 @@ package store
 import "runtime"
 
 func detectPlatform() Status {
-	// No FreeBSD system store probe yet; report the OS name as not found.
-	return Status{Name: runtime.GOOS}
+	return detectFreebsd(hostFreebsdLayout(), runtime.GOOS)
 }

@@ -18,81 +18,43 @@
 package store
 
 import (
-	"crypto/x509"
-	"fmt"
-
-	"github.com/adamdecaf/trustprune/pkg/allowlist"
+	"os/exec"
+	"strings"
+	"sync"
 )
 
-// freebsdStore is a stub until a FreeBSD trust-store backend exists.
-// Dry-run and GetLatestBackup follow the emptyStore contract so CLI
-// guards still work; live mutating ops fail explicitly.
-type freebsdStore struct{}
+// The store itself is freebsdStore in freebsd_certctl.go. This file reads
+// the host's local base and release, which only exist on FreeBSD.
 
 var (
-	_ Store    = freebsdStore{}
-	_ Lister   = freebsdStore{}
-	_ Modifier = freebsdStore{}
-	_ Saver    = freebsdStore{}
-	_ Informer = freebsdStore{}
+	freebsdHostOnce sync.Once
+	freebsdHostBase string
+	freebsdHostVer  string
 )
 
+func freebsdHost() (localbase, version string) {
+	freebsdHostOnce.Do(func() {
+		freebsdHostBase = "/usr/local"
+		if out, err := exec.Command("sysctl", "-n", "user.localbase").Output(); err == nil {
+			if b := strings.TrimSpace(string(out)); b != "" {
+				freebsdHostBase = b
+			}
+		}
+		if out, err := exec.Command("freebsd-version", "-u").Output(); err == nil {
+			freebsdHostVer = strings.TrimSpace(string(out))
+		} else if out, err := exec.Command("uname", "-r").Output(); err == nil {
+			freebsdHostVer = strings.TrimSpace(string(out))
+		}
+	})
+	return freebsdHostBase, freebsdHostVer
+}
+
+func hostFreebsdLayout() freebsdLayout {
+	base, version := freebsdHost()
+	l, _ := freebsdLayoutFromEnv(base, version, nil)
+	return l
+}
+
 func platform() Store {
-	return freebsdStore{}
-}
-
-func (s freebsdStore) GetInfo() *Info {
-	return &Info{Name: "freebsd"}
-}
-
-func (s freebsdStore) List(_ *ListOptions) ([]*x509.Certificate, error) {
-	return nil, nil
-}
-
-func (s freebsdStore) Add(certs []*x509.Certificate) error {
-	if DryRun() {
-		reportDryRun("add certificates to", "freebsd", "", reportDryRunCerts("add", certs)...)
-		return nil
-	}
-	return fmt.Errorf("freebsd platform store is not implemented")
-}
-
-func (s freebsdStore) Remove(allowlist.Allowlist) error {
-	if DryRun() {
-		reportDryRun("remove certificates from", "freebsd", "")
-		return nil
-	}
-	return fmt.Errorf("freebsd platform store is not implemented")
-}
-
-func (s freebsdStore) Backup() error {
-	if DryRun() {
-		reportDryRun("backup", "freebsd", "")
-		return nil
-	}
-	return fmt.Errorf("freebsd platform store is not implemented")
-}
-
-func (s freebsdStore) GetLatestBackup() (string, error) {
-	// No backups exist yet; callers (allowlist/restore) treat "" as missing.
-	return "", nil
-}
-
-func (s freebsdStore) Restore(where string) error {
-	src := where
-	if src == "" {
-		latest, err := s.GetLatestBackup()
-		if err != nil {
-			return err
-		}
-		if latest == "" {
-			return errNoBackup("freebsd", "freebsd")
-		}
-		src = latest
-	}
-	if DryRun() {
-		reportDryRun("restore", "freebsd", "", fmt.Sprintf("source %s", src))
-		return nil
-	}
-	return fmt.Errorf("freebsd platform store is not implemented")
+	return freebsdStore{layout: hostFreebsdLayout()}
 }
