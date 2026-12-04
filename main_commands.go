@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
+	"github.com/adamdecaf/trustprune/pkg/allowlist/gen"
 	"github.com/adamdecaf/trustprune/pkg/allowlist/preset"
 	"github.com/adamdecaf/trustprune/pkg/cmd"
 	"github.com/adamdecaf/trustprune/pkg/store"
@@ -875,6 +876,11 @@ func genAllowlistBefore(ctx context.Context, c *cli.Command) (context.Context, e
 	}
 	if c.IsSet("presets") {
 		if _, err := preset.ParseNames(c.String("presets")); err != nil {
+			return ctx, usageExit(c, err.Error())
+		}
+	}
+	if c.IsSet("from") {
+		if _, err := gen.ParseFromSources(c.String("from")); err != nil {
 			return ctx, usageExit(c, err.Error())
 		}
 	}

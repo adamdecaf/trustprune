@@ -455,7 +455,7 @@ Chrome, Chromium, Brave, Edge, Vivaldi, Arc, and Opera history is read from the 
 
 When a host cannot be read, `gen-allowlist` says why and leaves it out of the allowlist. A server that answers TLS with a certificate that does not verify against the trust store used for the scan, such as one from a private root or one with no subject alternative names, prints `NOTE: skipping <host>: <reason>`, for example `certificate issuer <name> is not in the trust store`. A refused connection, a timeout, or another TLS error prints `WARNING: Unable to get certificates for <host>: <reason>`. A name that does not resolve prints nothing, or one line under `DEBUG=1`. `--stats` adds a `failed by reason:` line when at least one host failed.
 
-Without `--out`, `gen-allowlist` prints `ERROR: required flag --out not set` and exits with status 2. With `--out` but none of `--from`, `--file`, `--hosts`, or `--presets`, it prints usage and exits 0. `--stats` alone does not count as a source. `--presets` and `--no-presets` together are a usage error (exit 2).
+Without `--out`, `gen-allowlist` prints `ERROR: required flag --out not set` and exits with status 2. With `--out` but none of `--from`, `--file`, `--hosts`, or `--presets`, it prints usage and exits 0. `--stats` alone does not count as a source. `--presets` and `--no-presets` together are a usage error (exit 2). An unknown `--from` value, including a typo next to a valid source, is a usage error (exit 2) that lists the valid sources and writes no allowlist.
 
 ## create
 

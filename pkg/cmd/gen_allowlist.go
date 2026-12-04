@@ -219,6 +219,11 @@ func getChoices(from, file string) []string {
 }
 
 func urlsFromChoices(from, file string) ([]*url.URL, error) {
+	if strings.TrimSpace(from) != "" {
+		if _, err := gen.ParseFromSources(from); err != nil {
+			return nil, err
+		}
+	}
 	choices := getChoices(from, file)
 	if len(choices) == 0 {
 		return nil, nil

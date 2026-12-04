@@ -19,10 +19,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/adamdecaf/trustprune/pkg/allowlist/gen"
 	"github.com/urfave/cli/v3"
 )
 
@@ -288,6 +290,42 @@ func TestCLIUsageErrorPrefix(t *testing.T) {
 			}
 			if res.stderr != tc.want {
 				t.Fatalf("stderr=%q want %q", res.stderr, tc.want)
+			}
+		})
+	}
+}
+
+func TestCLIUnknownGenAllowlistFrom(t *testing.T) {
+	bin := cliBinary(t)
+	home := t.TempDir()
+	valid := "Valid sources: " + strings.Join(gen.FromSources(), ", ")
+
+	cases := []struct {
+		name string
+		from string
+		want string
+	}{
+		{
+			name: "unknown source",
+			from: "nope",
+			want: `unknown --from source "nope"`,
+		},
+		{
+			name: "typo beside valid source",
+			from: "firefox,nope",
+			want: `unknown --from source "nope"`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "allowlist.yaml")
+			res := runCLI(t, bin, home, "gen-allowlist", "--out", out, "--from", tc.from)
+			assertUsageError(t, res, tc.want)
+			if !strings.Contains(res.stderr, valid) {
+				t.Fatalf("stderr should list valid sources, got %q", res.stderr)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Fatalf("allowlist should not be written: %v", err)
 			}
 		})
 	}
