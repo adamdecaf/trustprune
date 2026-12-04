@@ -29,19 +29,24 @@ import (
 	"github.com/adamdecaf/trustprune/pkg/file"
 )
 
-// The FreeBSD platform store sits on certctl(8), which FreeBSD 13 and 14
-// ship as a shell script. certctl rehash scans every directory in
-// TRUSTPATH for trusted certificate files and every directory in
-// UNTRUSTPATH for untrusted ones, then rebuilds the hash links in
-// /etc/ssl/certs. A certificate is trusted unless an untrusted file holds
-// the same certificate.
+// The FreeBSD platform store sits on certctl(8). certctl rehash scans every
+// directory in its trusted path for trusted certificate files and every
+// directory in its untrusted path for untrusted ones, then rebuilds the hash
+// links in /etc/ssl/certs. A certificate is trusted unless an untrusted file
+// holds the same certificate.
 //
-// certctl untrust <file> only links the file into /etc/ssl/untrusted, and
-// the next rehash deletes that link unless the file also sits in an
-// UNTRUSTPATH directory. So allowlist writes distrust files into
-// <localbase>/etc/ssl/blacklisted (scanned by 13.x and by 14.x, which also
-// reads .../untrusted) and runs certctl rehash. Files under /usr/share/certs
-// belong to the base system and are never written or deleted.
+// FreeBSD 13 and 14 ship certctl as a shell script. It reads files named
+// *.pem, *.crt, or *.cer (the first certificate in each) from the
+// directories in /usr/share/certs and <localbase>. FreeBSD 15 ships a C
+// rewrite that reads every certificate in every file, searches
+// subdirectories, uses different directories, and also writes a bundle at
+// /etc/ssl/cert.pem. freebsdLayoutFor picks the layout from the release.
+//
+// certctl untrust <file> does not last on any of them: the next rehash
+// forgets it unless the file also sits in an untrusted directory. So
+// allowlist writes distrust files into an untrusted directory that rehash
+// scans and then runs certctl rehash. Files under /usr/share/certs belong
+// to the base system and are never written or deleted.
 //
 // The layout and logic live in this file with no build constraint so that
 // unit tests run against fixture directories and a fake certctl on every
@@ -53,10 +58,10 @@ const (
 	freebsdPublicDirPerms  os.FileMode = 0o755
 	freebsdPublicFilePerms os.FileMode = 0o644
 
-	// freebsdMaxMajor is the newest FreeBSD major release with the layout
-	// below. FreeBSD 15 moved the untrusted directory, copies certificates
-	// instead of linking them, and writes a bundle.
-	freebsdMaxMajor = 14
+	// freebsdMinMajor and freebsdMaxMajor bound the releases with a known
+	// certctl layout.
+	freebsdMinMajor = 13
+	freebsdMaxMajor = 15
 )
 
 // freebsdLayout holds every path the store touches.
@@ -74,8 +79,12 @@ type freebsdLayout struct {
 	addDir string
 
 	// distrustDir receives distrust files from allowlist. It is in
-	// UNTRUSTPATH on every supported release.
+	// UNTRUSTPATH.
 	distrustDir string
+
+	// modern is the FreeBSD 15 certctl: any file name, every certificate in
+	// a file, and subdirectories are searched.
+	modern bool
 
 	version  string
 	needRoot bool
@@ -85,7 +94,7 @@ func freebsdLayoutFor(localbase, version string) freebsdLayout {
 	if localbase == "" {
 		localbase = "/usr/local"
 	}
-	return freebsdLayout{
+	l := freebsdLayout{
 		certctl: "/usr/sbin/certctl",
 		trusted: []string{
 			"/usr/share/certs/trusted",
@@ -104,6 +113,23 @@ func freebsdLayoutFor(localbase, version string) freebsdLayout {
 		version:     version,
 		needRoot:    true,
 	}
+	if freebsdMajor(version) >= 15 {
+		l.modern = true
+		l.trusted = []string{
+			"/usr/share/certs/trusted",
+			filepath.Join(localbase, "share/certs/trusted"),
+			filepath.Join(localbase, "share/certs"),
+		}
+		// /etc/ssl/blacklisted is the legacy directory 15 still reads.
+		l.untrusted = []string{
+			"/usr/share/certs/untrusted",
+			filepath.Join(localbase, "share/certs/untrusted"),
+			"/etc/ssl/blacklisted",
+		}
+		l.addDir = filepath.Join(localbase, "share/certs/trusted")
+		l.distrustDir = filepath.Join(localbase, "share/certs/untrusted")
+	}
+	return l
 }
 
 // freebsdMajor parses "14.2-RELEASE-p3" into 14. Unknown input is 0.
@@ -142,8 +168,9 @@ func (s freebsdStore) rehashCommand() string {
 }
 
 func (s freebsdStore) checkSupported() error {
-	if major := freebsdMajor(s.layout.version); major > freebsdMaxMajor {
-		return fmt.Errorf("FreeBSD %s uses a newer certctl layout than trustprune supports; FreeBSD 13 and 14 are supported", s.layout.version)
+	major := freebsdMajor(s.layout.version)
+	if major > freebsdMaxMajor || (major != 0 && major < freebsdMinMajor) {
+		return fmt.Errorf("FreeBSD %s has a certctl layout trustprune does not know; FreeBSD 13, 14, and 15 are supported", s.layout.version)
 	}
 	return nil
 }
@@ -184,40 +211,76 @@ type freebsdCertFile struct {
 
 var freebsdCertExts = map[string]bool{".pem": true, ".crt": true, ".cer": true}
 
-// scanCertFiles reads the certificate files certctl would read from dirs.
-// Like certctl it takes the first certificate in each file. Missing
-// directories and files that hold no certificate are skipped.
-func scanCertFiles(dirs []string) ([]freebsdCertFile, error) {
+// freebsdMaxDepth stops a symlink loop in a recursive scan.
+const freebsdMaxDepth = 8
+
+// scanCertFiles reads the certificates certctl would read from dirs.
+// With modern false it behaves like the FreeBSD 13 and 14 script: only
+// *.pem, *.crt, and *.cer files, the first certificate in each. With modern
+// true it behaves like FreeBSD 15: every regular file, every certificate in
+// it, and subdirectories too. Missing directories and files that hold no
+// certificate are skipped.
+func scanCertFiles(dirs []string, modern bool) ([]freebsdCertFile, error) {
 	var out []freebsdCertFile
 	for _, dir := range dirs {
-		entries, err := os.ReadDir(dir)
+		found, err := scanCertDir(dir, modern, 0)
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
 			return nil, err
 		}
-		for _, e := range entries {
-			if !freebsdCertExts[strings.ToLower(filepath.Ext(e.Name()))] {
-				continue
-			}
-			path := filepath.Join(dir, e.Name())
-			st, err := os.Stat(path)
-			if err != nil || !st.Mode().IsRegular() {
-				continue
-			}
-			bs, err := os.ReadFile(path)
-			if err != nil {
-				return nil, err
-			}
-			certs, err := certutil.Decode(bs)
-			if err != nil || len(certs) == 0 || certs[0] == nil {
-				if debug {
-					fmt.Printf("store/freebsd: skipping %s: no certificate\n", path)
+		out = append(out, found...)
+	}
+	return out, nil
+}
+
+func scanCertDir(dir string, modern bool, depth int) ([]freebsdCertFile, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []freebsdCertFile
+	for _, e := range entries {
+		path := filepath.Join(dir, e.Name())
+		st, err := os.Stat(path) // follows symlinks, like certctl
+		if err != nil {
+			continue
+		}
+		if st.IsDir() {
+			if modern && depth < freebsdMaxDepth {
+				sub, err := scanCertDir(path, modern, depth+1)
+				if err != nil {
+					return nil, err
 				}
-				continue
+				out = append(out, sub...)
 			}
-			out = append(out, freebsdCertFile{path: path, cert: certs[0]})
+			continue
+		}
+		if !st.Mode().IsRegular() {
+			continue
+		}
+		if !modern && !freebsdCertExts[strings.ToLower(filepath.Ext(e.Name()))] {
+			continue
+		}
+		bs, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		certs, err := certutil.Decode(bs)
+		if err != nil || len(certs) == 0 {
+			if debug {
+				fmt.Printf("store/freebsd: skipping %s: no certificate\n", path)
+			}
+			continue
+		}
+		if !modern {
+			certs = certs[:1]
+		}
+		for _, c := range certs {
+			if c != nil {
+				out = append(out, freebsdCertFile{path: path, cert: c})
+			}
 		}
 	}
 	return out, nil
@@ -225,7 +288,7 @@ func scanCertFiles(dirs []string) ([]freebsdCertFile, error) {
 
 // untrustedFiles maps a certificate SHA-256 to the untrusted file holding it.
 func (s freebsdStore) untrustedFiles() (map[string]string, error) {
-	files, err := scanCertFiles(s.layout.untrusted)
+	files, err := scanCertFiles(s.layout.untrusted, s.layout.modern)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +313,7 @@ func (s freebsdStore) List(_ *ListOptions) ([]*x509.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
-	files, err := scanCertFiles(s.layout.trusted)
+	files, err := scanCertFiles(s.layout.trusted, s.layout.modern)
 	if err != nil {
 		return nil, err
 	}
@@ -456,15 +519,27 @@ func checkFreebsdBackup(dir string) error {
 }
 
 type freebsdRestoreDir struct {
-	src, live, tmp, aside string
-	liveExists, swapped   bool
+	src, live, tmp, aside, failed string
+	liveExists, swapped           bool
+}
+
+// scratchPath names a sibling of a managed directory for restore to stage
+// in. certctl searches the directories it reads, so on FreeBSD 15, which
+// recurses, the scratch path sits one level above them, where a leftover
+// copy is never read as a trusted or untrusted certificate.
+func (l freebsdLayout) scratchPath(live, kind string) string {
+	parent := filepath.Dir(live)
+	if l.modern {
+		parent = filepath.Dir(parent)
+	}
+	return filepath.Join(parent, "."+filepath.Base(live)+".trustprune-"+kind)
 }
 
 func (d *freebsdRestoreDir) undo() error {
 	if !d.swapped {
 		return nil
 	}
-	failed := d.live + ".restore-failed"
+	failed := d.failed
 	_ = os.RemoveAll(failed)
 	if err := renameDir(d.live, failed); err != nil {
 		return err
@@ -529,8 +604,9 @@ func (s freebsdStore) Restore(where string) error {
 		d := &freebsdRestoreDir{
 			src:        filepath.Join(dir, m.name),
 			live:       m.dir,
-			tmp:        m.dir + ".restore-tmp",
-			aside:      m.dir + ".restore-old",
+			tmp:        s.layout.scratchPath(m.dir, "tmp"),
+			aside:      s.layout.scratchPath(m.dir, "old"),
+			failed:     s.layout.scratchPath(m.dir, "failed"),
 			liveExists: file.Exists(m.dir),
 		}
 		dirs = append(dirs, d)

@@ -37,6 +37,12 @@ type freebsdEnv struct {
 
 	// rehashErr makes the fake certctl fail.
 	rehashErr error
+
+	// onRehash runs inside the fake certctl rehash, like the real one
+	// reading the directories at that moment.
+	onRehash func()
+
+	root string
 }
 
 func newFreebsdEnv(t *testing.T) *freebsdEnv {
@@ -46,7 +52,7 @@ func newFreebsdEnv(t *testing.T) *freebsdEnv {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 
-	e := &freebsdEnv{base: filepath.Join(root, "usr/share/certs")}
+	e := &freebsdEnv{base: filepath.Join(root, "usr/share/certs"), root: root}
 	certctl := filepath.Join(root, "certctl")
 	if err := os.WriteFile(certctl, []byte("#!/bin/sh\n"), 0o755); err != nil { //nolint:gosec // test fixture
 		t.Fatal(err)
@@ -64,12 +70,31 @@ func newFreebsdEnv(t *testing.T) *freebsdEnv {
 		},
 		run: func(bin string, args ...string) ([]byte, error) {
 			e.calls = append(e.calls, append([]string{filepath.Base(bin)}, args...))
+			if e.onRehash != nil {
+				e.onRehash()
+			}
 			if e.rehashErr != nil {
 				return []byte("rehash exploded\n"), e.rehashErr
 			}
 			return nil, nil
 		},
 	}
+	return e
+}
+
+// newFreebsdEnv15 is the FreeBSD 15 layout: certctl reads any file, every
+// certificate in it, and subdirectories.
+func newFreebsdEnv15(t *testing.T) *freebsdEnv {
+	t.Helper()
+	e := newFreebsdEnv(t)
+	local := filepath.Join(e.root, "usr/local")
+	l := &e.store.layout
+	l.modern = true
+	l.version = "15.1-RELEASE-p6"
+	l.trusted = []string{filepath.Join(e.base, "trusted"), filepath.Join(local, "share/certs/trusted"), filepath.Join(local, "share/certs")}
+	l.untrusted = []string{filepath.Join(e.base, "untrusted"), filepath.Join(local, "share/certs/untrusted"), filepath.Join(e.root, "etc/ssl/blacklisted")}
+	l.addDir = filepath.Join(local, "share/certs/trusted")
+	l.distrustDir = filepath.Join(local, "share/certs/untrusted")
 	return e
 }
 
@@ -135,6 +160,145 @@ func TestFreebsdLayoutFor(t *testing.T) {
 	}
 }
 
+func TestFreebsdLayoutFor_WritableDirsAreScanned(t *testing.T) {
+	t.Parallel()
+	under := func(dir string, roots []string) bool {
+		for _, r := range roots {
+			if dir == r || strings.HasPrefix(dir, r+string(filepath.Separator)) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, version := range []string{"13.4-RELEASE", "14.2-RELEASE-p3", "14.3-RELEASE", "15.0-RELEASE", "15.1-RELEASE-p6"} {
+		l := freebsdLayoutFor("/usr/local", version)
+		if !under(l.addDir, l.trusted) {
+			t.Errorf("%s: addDir %s is not read by certctl rehash (%v)", version, l.addDir, l.trusted)
+		}
+		if !under(l.distrustDir, l.untrusted) {
+			t.Errorf("%s: distrustDir %s is not read by certctl rehash (%v)", version, l.distrustDir, l.untrusted)
+		}
+		if l.modern != (freebsdMajor(version) >= 15) {
+			t.Errorf("%s: modern = %v", version, l.modern)
+		}
+		// Restore stages outside every directory certctl reads.
+		for _, live := range []string{l.addDir, l.distrustDir} {
+			for _, kind := range []string{"tmp", "old", "failed"} {
+				if p := l.scratchPath(live, kind); under(p, l.trusted) || under(p, l.untrusted) {
+					t.Errorf("%s: scratch %s would be read by certctl", version, p)
+				}
+			}
+		}
+	}
+}
+
+func TestFreebsdList_LegacyScriptReadsFirstCertOfNamedFilesOnly(t *testing.T) {
+	e := newFreebsdEnv(t)
+	certs := freebsdTestCerts(t, 4)
+	dir := e.store.layout.trusted[0]
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	two := []byte(certPEM(t, certs[0]) + certPEM(t, certs[1]))
+	for name, body := range map[string][]byte{"two.pem": two, "noext": []byte(certPEM(t, certs[2])), "sub/nested.pem": []byte(certPEM(t, certs[3]))} {
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil { //nolint:gosec // test fixture
+			t.Fatal(err)
+		}
+	}
+	got, err := e.store.List(nil)
+	if err != nil || len(got) != 1 || !fingerprints(got)[certutil.GetHexSHA256Fingerprint(*certs[0])] {
+		t.Fatalf("13/14 should list only the first cert of two.pem: len=%d err=%v", len(got), err)
+	}
+}
+
+func TestFreebsd15List(t *testing.T) {
+	e := newFreebsdEnv15(t)
+	certs := freebsdTestCerts(t, 6)
+	l := e.store.layout
+	fp := func(i int) string { return certutil.GetHexSHA256Fingerprint(*certs[i]) }
+
+	// A bundle like ca-root-nss.crt: every certificate counts.
+	bundle := []byte(certPEM(t, certs[0]) + certPEM(t, certs[1]))
+	if err := os.MkdirAll(l.trusted[2], 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.trusted[2], "ca-root-nss.crt"), bundle, 0o644); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	// No extension, and a nested directory.
+	if err := os.MkdirAll(l.trusted[0], 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.trusted[0], "noext"), []byte(certPEM(t, certs[2])), 0o644); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	writeFreebsdPEM(t, filepath.Join(l.trusted[2], "nested", "deeper"), "n.pem", certs[3])
+	// Untrusted: one in the new directory, one in the legacy directory.
+	// The new directory sits under a trusted one and must not count as trusted.
+	writeFreebsdPEM(t, l.untrusted[1], "u.crt", certs[1])
+	writeFreebsdPEM(t, l.untrusted[2], "legacy.crt", certs[3])
+	writeFreebsdPEM(t, l.untrusted[1], "u2.crt", certs[4])
+
+	got, err := e.store.List(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fps := fingerprints(got)
+	if len(got) != 2 || !fps[fp(0)] || !fps[fp(2)] {
+		t.Fatalf("want certs 0 and 2 (1, 3, 4 are untrusted), got %d", len(got))
+	}
+}
+
+func TestFreebsd15AddAllowlistRestore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("backups live under a unix home")
+	}
+	e := newFreebsdEnv15(t)
+	l := e.store.layout
+	certs := freebsdTestCerts(t, 4)
+
+	if err := e.store.Add(certs[:2]); err != nil {
+		t.Fatal(err)
+	}
+	if names, _ := listDirBasenames(l.addDir); len(names) != 2 {
+		t.Fatalf("add wrote %v into %s", names, l.addDir)
+	}
+	if err := e.store.Backup(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Allowlist one of them: the other is distrusted in the untrusted dir.
+	if err := e.store.Remove(allowlist.FromCertificates(certs[:1])); err != nil {
+		t.Fatal(err)
+	}
+	if names, _ := listDirBasenames(l.distrustDir); len(names) != 1 {
+		t.Fatalf("allowlist wrote %v into %s", names, l.distrustDir)
+	}
+	if got, _ := e.store.List(nil); len(got) != 1 {
+		t.Fatalf("after allowlist: %d trusted", len(got))
+	}
+
+	// Restore returns both directories. While certctl rehash runs, nothing
+	// from the old state may remain anywhere it searches.
+	var during int
+	e.onRehash = func() {
+		got, err := e.store.List(nil)
+		if err != nil {
+			t.Error(err)
+		}
+		during = len(got)
+	}
+	if err := e.store.Restore(""); err != nil {
+		t.Fatal(err)
+	}
+	if during != 2 {
+		t.Fatalf("certctl rehash would have seen %d trusted certificates, want 2 (old copy leaked into a scanned directory?)", during)
+	}
+	if names, _ := listDirBasenames(l.distrustDir); len(names) != 0 {
+		t.Fatalf("restore kept distrust files %v", names)
+	}
+}
+
 func TestFreebsdList_TrustedMinusUntrusted(t *testing.T) {
 	e := newFreebsdEnv(t)
 	certs := freebsdTestCerts(t, 5)
@@ -170,7 +334,7 @@ func TestFreebsdList_NothingInstalled(t *testing.T) {
 
 func TestFreebsdUnsupportedRelease(t *testing.T) {
 	e := newFreebsdEnv(t)
-	e.store.layout.version = "15.0-RELEASE"
+	e.store.layout.version = "16.0-CURRENT"
 	cert := freebsdTestCerts(t, 1)
 	for name, err := range map[string]error{
 		"list":      func() error { _, err := e.store.List(nil); return err }(),
@@ -178,7 +342,7 @@ func TestFreebsdUnsupportedRelease(t *testing.T) {
 		"allowlist": e.store.Remove(allowlist.Allowlist{}),
 		"restore":   e.store.Restore(t.TempDir()),
 	} {
-		if err == nil || !strings.Contains(err.Error(), "FreeBSD 13 and 14 are supported") {
+		if err == nil || !strings.Contains(err.Error(), "FreeBSD 13, 14, and 15 are supported") {
 			t.Errorf("%s: want unsupported release error, got %v", name, err)
 		}
 	}
@@ -442,9 +606,9 @@ func TestFreebsdBackupRestore(t *testing.T) {
 		t.Fatalf("calls = %v", e.calls)
 	}
 	for _, p := range []string{e.store.layout.addDir, e.store.layout.distrustDir} {
-		for _, suffix := range []string{".restore-tmp", ".restore-old", ".restore-failed"} {
-			if pathExists(p + suffix) {
-				t.Fatalf("restore left %s", p+suffix)
+		for _, kind := range []string{"tmp", "old", "failed"} {
+			if path := e.store.layout.scratchPath(p, kind); pathExists(path) {
+				t.Fatalf("restore left %s", path)
 			}
 		}
 	}

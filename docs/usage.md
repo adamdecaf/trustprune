@@ -584,7 +584,7 @@ A certificate whose SHA-256 is already in an openssl or certifi PEM bundle, an `
 
 On macOS, `add` installs into the login keychain with `security add-trusted-cert`. If that command fails, `add` exits 1 with an `ERROR:` that names the certificate and includes the command output. `--dry-run` still prints the plan and does not run `security`.
 
-On FreeBSD 13 and 14, `add` writes the certificate into `<localbase>/share/certs` and runs `certctl rehash`. It needs root and exits 1 with a `sudo trustprune add` hint without it. See [FreeBSD](platforms.md#freebsd).
+On FreeBSD 13, 14, and 15, `add` writes the certificate under `<localbase>/share/certs` (`.../trusted` on 15) and runs `certctl rehash`. It needs root and exits 1 with a `sudo trustprune add` hint without it. See [FreeBSD](platforms.md#freebsd).
 
 ## connect
 

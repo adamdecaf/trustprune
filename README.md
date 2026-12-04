@@ -81,7 +81,7 @@ Honest status as of November 2026. Levels match what the code does today.
 | **Supported** | Linux (Alpine, Debian, Ubuntu, Rocky, Fedora/RHEL, Arch) | System CA dir list, add, allowlist, backup, restore (see Safety) |
 | **Partial** | Darwin / macOS | Keychain-backed list/add/allowlist/backup/restore; system roots are SIP-protected; restore honors `--backup` for login-keychain backups |
 | **List-only** | Windows | `list` works (PowerShell export of machine stores); `add`, `backup`, `allowlist`, and `restore` exit 1 with an error until they are implemented |
-| **Supported** | FreeBSD 13 and 14 | System CA store through `certctl`: list, add, allowlist, backup, restore (see Safety). Live changes need root. FreeBSD 15 is not supported yet. CI runs unit/CLI tests and a read-only `list` plus a dry-run allowlist in a FreeBSD guest via `vmactions/freebsd-vm` |
+| **Supported** | FreeBSD 13, 14, and 15 | System CA store through `certctl`: list, add, allowlist, backup, restore (see Safety). Live changes need root. CI runs unit/CLI tests and a read-only `list` plus a dry-run allowlist in a FreeBSD guest via `vmactions/freebsd-vm` |
 | **Documented** | iOS | No live system store and no silent add or remove of preinstalled roots. `list --file` reads `.mobileconfig` certificate payloads, including signed CMS/PKCS#7 profiles (the signature is not verified). `create --format mobileconfig` writes an unsigned profile that adds allowlisted roots. On-device audit and guided distrust steps are in the [research note](docs/research/ios.md). |
 
 ### Applications
