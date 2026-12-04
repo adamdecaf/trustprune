@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -122,6 +123,16 @@ func writeFreebsdPEM(t *testing.T, dir, name string, c *x509.Certificate) string
 		t.Fatal(err)
 	}
 	return path
+}
+
+func commandExitError(code int) error {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd", "/c", "exit "+strconv.Itoa(code))
+	} else {
+		cmd = exec.Command("sh", "-c", "exit "+strconv.Itoa(code))
+	}
+	return cmd.Run()
 }
 
 func fingerprints(certs []*x509.Certificate) map[string]bool {
@@ -875,7 +886,7 @@ func TestFreebsd14_3List_RecursiveAndEveryCert(t *testing.T) {
 func TestFreebsdAdd_RehashSkipExitIsSuccessWhenDestUpdated(t *testing.T) {
 	e := newFreebsdEnv(t)
 	certs := freebsdTestCerts(t, 2)
-	e.rehashErr = errors.New("exit status 1")
+	e.rehashErr = commandExitError(1)
 	e.onRehash = func() {
 		for _, c := range certs {
 			writeFreebsdPEM(t, e.store.layout.certDest, certutil.GetHexSHA256Fingerprint(*c)+".0", c)
@@ -940,13 +951,17 @@ func TestFreebsdBackup_StatErrorIsNotRecordedEmpty(t *testing.T) {
 	}
 	e := newFreebsdEnv(t)
 	blocked := filepath.Join(e.root, "blocked")
-	if err := os.Mkdir(blocked, 0o000); err != nil { //nolint:gosec // test fixture
+	if err := os.Mkdir(blocked, 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	child := filepath.Join(blocked, "untrusted")
+	if err := os.Mkdir(child, 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := os.Chmod(blocked, 0o000); err != nil { //nolint:gosec // test fixture
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(blocked, 0o755) })
-	// Stat the directory itself can succeed when the parent is searchable;
-	// a child path requires search permission on blocked.
-	child := filepath.Join(blocked, "untrusted")
 	if _, err := os.Stat(child); err == nil {
 		t.Skip("this process can stat through a 000 directory")
 	}
@@ -1049,7 +1064,7 @@ func TestFreebsdAllowlist_SkipExitSucceedsWhenDestMatches(t *testing.T) {
 	certs := freebsdTestCerts(t, 2)
 	writeFreebsdPEM(t, e.store.layout.trusted[0], "a.pem", certs[0])
 	writeFreebsdPEM(t, e.store.layout.trusted[0], "b.pem", certs[1])
-	e.rehashErr = errors.New("exit status 1")
+	e.rehashErr = commandExitError(1)
 	e.onRehash = func() {
 		writeFreebsdPEM(t, e.store.layout.certDest, certutil.GetHexSHA256Fingerprint(*certs[0])+".0", certs[0])
 	}
@@ -1058,5 +1073,15 @@ func TestFreebsdAllowlist_SkipExitSucceedsWhenDestMatches(t *testing.T) {
 	}
 	if names, _ := listDirBasenames(e.store.layout.distrustDir); len(names) != 1 {
 		t.Fatalf("distrust files were rolled back: %v", names)
+	}
+}
+
+func TestFreebsdAdd_CertctlPermissionErrorIsNotSuccess(t *testing.T) {
+	e := newFreebsdEnv(t)
+	certs := freebsdTestCerts(t, 1)
+	writeFreebsdPEM(t, e.store.layout.certDest, certutil.GetHexSHA256Fingerprint(*certs[0])+".0", certs[0])
+	e.rehashErr = &os.PathError{Op: "fork/exec", Path: e.store.layout.certctl, Err: os.ErrPermission}
+	if err := e.store.Add(certs); err == nil {
+		t.Fatal("permission error starting certctl must not be treated as success")
 	}
 }

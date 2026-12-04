@@ -413,14 +413,11 @@ func certctlStartError(err error) bool {
 	if err == nil {
 		return false
 	}
-	var ee *exec.Error
-	if errors.As(err, &ee) {
-		return true
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return false
 	}
-	msg := err.Error()
-	return strings.Contains(msg, "executable file not found") ||
-		strings.Contains(msg, "no such file or directory") ||
-		strings.Contains(msg, "The system cannot find the file")
+	return true
 }
 
 func (s freebsdStore) rehashUnlessApplied(added, removed []*x509.Certificate) error {
