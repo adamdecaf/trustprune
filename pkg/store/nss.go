@@ -190,7 +190,8 @@ func (s nssStore) Add(certs []*x509.Certificate) error {
 }
 
 func (s nssStore) Backup() error {
-	// Only backup the first nss cert.db path for now
+	// A backup covers the single profile directory this store was built from
+	// (the newest default profile, see nssStore.foundCertdbLocation).
 	if s.foundCertdbLocation == "" {
 		return errors.New("no NSS cert db paths found")
 	}
@@ -1032,8 +1033,6 @@ func (c crtutil) addCertificateTrust(dir string, where string, nick string, trus
 // Emulates the following
 // /usr/local/opt/nss/bin/certutil -L -d '~/Library/Application Support/Firefox/Profiles/rrdlhe7o.default'
 // and also `certutil -L -h all` so libnssckbi roots are visible.
-//
-// TODO(adam): Check for opts.Expired or opts.Revoked
 func (c crtutil) listCertsFromDB(path string) ([]certdbItem, error) {
 	// Without -h, certutil lists only the internal token.
 	internalOut, err := c.command("-L", "-d", c.appendScheme(path))

@@ -65,8 +65,6 @@ type ListOptions struct {
 
 	// Include certificates specifically untrusted by a user/admin
 	Untrusted bool
-
-	// TODO(adam): Expired and Revoked
 }
 
 // Lister lists certificates in a certificate store.

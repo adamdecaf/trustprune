@@ -349,7 +349,7 @@ func getChainReason(u *url.URL, roots *x509.CertPool, stats *ScanStats) (chain, 
 }
 
 // gate is a worker pool impl
-type gate struct { // TODO(adam): replace with go4.org/sync.Gate
+type gate struct {
 	c chan struct{}
 }
 

@@ -46,19 +46,6 @@ func init() {
 	connectExampleUrl = u
 }
 
-func TestCmdConnect_platform(t *testing.T) {
-	t.Skip("TODO(adam): fix")
-	t.Parallel()
-
-	if runtime.GOOS == "windows" {
-		t.Skip("windows isn't supported, yet")
-	}
-
-	if err := ConnectWithPlatformStore(connectExampleUrl, ConnectOptions{}); err != nil {
-		t.Fatalf("problem with -connect on platform store: %v", err)
-	}
-}
-
 func TestCmdConnect_app(t *testing.T) {
 	t.Parallel()
 

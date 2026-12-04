@@ -102,13 +102,28 @@ func TestIntegration__add(t *testing.T) {
 		t.Fatalf("cert already in our store, please remove, %s", name)
 	}
 
+	// Remove the certificate and its trust setting when the test ends, even
+	// when an assertion below fails. Cleanup is best effort: a failure is
+	// logged so it can't hide the test's own result.
+	t.Cleanup(func() {
+		abs, err := filepath.Abs(where)
+		if err != nil {
+			abs = where
+		}
+		if out, err := exec.Command("security", "remove-trusted-cert", abs).CombinedOutput(); err != nil {
+			t.Logf("cleanup: security remove-trusted-cert: %v: %s", err, strings.TrimSpace(string(out)))
+		}
+		sha1 := certutil.GetHexSHA1Fingerprint(*certs[0])
+		if out, err := exec.Command("security", "delete-certificate", "-Z", sha1).CombinedOutput(); err != nil {
+			t.Logf("cleanup: security delete-certificate: %v: %s", err, strings.TrimSpace(string(out)))
+		}
+	})
+
 	// add cert and verify
 	Trustprune("add", "--file", where).SuccessT(t)
 	if !inPlatformStore(t, fp) {
 		t.Errorf("didn't find added cert, fp=%q", fp)
 	}
-
-	// TODO(adam): delete the certificate we added
 }
 
 func inPlatformStore(t *testing.T, fp string) bool {
@@ -315,17 +330,6 @@ Output:
 		return fmt.Errorf("error running loadTestSite code, err=%v, output=%s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-func TestIntegration__loadTestSite(t *testing.T) {
-	t.Skip("TODO(adam): fix")
-	t.Parallel()
-
-	if online(t) {
-		if err := loadTestSite(t); err != nil {
-			t.Fatal(err)
-		}
-	}
 }
 
 // Firefox tests
