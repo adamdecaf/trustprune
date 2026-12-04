@@ -181,9 +181,10 @@ func (s opensslStore) addToDir(dir string, certs []*x509.Certificate) error {
 		return err
 	}
 	add, present := partitionNewCerts(existing, certs)
+	pending := opensslDirRehashPending(dir, present)
 	if DryRun() {
 		var extras []string
-		if len(add) > 0 {
+		if len(add) > 0 || pending {
 			if cmd := rehashCommandDisplay(dir); cmd != "" {
 				extras = append(extras, "then run "+cmd)
 			}
@@ -192,11 +193,11 @@ func (s opensslStore) addToDir(dir string, certs []*x509.Certificate) error {
 		return nil
 	}
 	reportAlreadyPresent(present)
-	if len(add) == 0 && len(present) == 0 {
+	if len(add) == 0 && !pending {
 		return nil
 	}
-	// When every cert is already on disk, still rehash so a retry after
-	// a failed rehash can finish without writing a second copy.
+	// Rehash when writing new files, or when files are already on disk
+	// but hash links are missing (a retry after a failed rehash).
 	if _, _, ok := rehashInvoke(dir); !ok {
 		return errors.New("unable to find openssl c_rehash binary")
 	}
@@ -977,6 +978,67 @@ func opensslPathIsDir(path string) (bool, error) {
 		return false, err
 	}
 	return st.IsDir(), nil
+}
+
+// opensslDirRehashPending reports that at least one already-present
+// certificate file in dir has no hash symlink pointing at it, so a
+// previous add may have written the file but not finished rehash.
+func opensslDirRehashPending(dir string, present []*x509.Certificate) bool {
+	if len(present) == 0 {
+		return false
+	}
+	linked := opensslDirHashLinkTargets(dir)
+	for _, c := range present {
+		if c == nil {
+			continue
+		}
+		fp := certutil.GetHexSHA256Fingerprint(*c)
+		hasLink := false
+		for _, ext := range []string{".crt", ".pem"} {
+			p := filepath.Join(dir, fp+ext)
+			st, err := os.Lstat(p)
+			if err != nil || st.IsDir() {
+				continue
+			}
+			resolved := p
+			if rp, err := filepath.EvalSymlinks(p); err == nil {
+				resolved = rp
+			}
+			if _, ok := linked[resolved]; ok {
+				hasLink = true
+				break
+			}
+		}
+		if !hasLink {
+			return true
+		}
+	}
+	return false
+}
+
+func opensslDirHashLinkTargets(dir string) map[string]struct{} {
+	out := make(map[string]struct{})
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return out
+	}
+	for _, e := range ents {
+		name := e.Name()
+		if strings.HasSuffix(name, ".pem") || strings.HasSuffix(name, ".crt") {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		st, err := os.Lstat(p)
+		if err != nil || st.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			continue
+		}
+		out[target] = struct{}{}
+	}
+	return out
 }
 
 func listOpenSSLDir(dir string) ([]*x509.Certificate, error) {

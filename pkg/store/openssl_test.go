@@ -656,6 +656,74 @@ func TestOpenSSLStore_AddToDirectorySkipsAlreadyPresent(t *testing.T) {
 	}
 }
 
+func TestOpenSSLStore_AddToDirectoryRetriesPendingRehash(t *testing.T) {
+	skipIfNoCRehash(t)
+	s, dir, certs := opensslDirEnv(t)
+	extra := extraExampleCert(t)
+	fp := certutil.GetHexSHA256Fingerprint(*extra[0])
+	path := filepath.Join(dir, fp+opensslDirCertExt())
+	refuseIfSystemOpenSSL(t, path)
+	if err := certutil.ToFile(path, extra); err != nil {
+		t.Fatal(err)
+	}
+	if !opensslDirRehashPending(dir, extra) {
+		t.Fatal("expected rehash to be pending after a write without rehash")
+	}
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRun(true)
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("dry-run: %v", err)
+	}
+	SetDryRun(false)
+	out := buf.String()
+	if !strings.Contains(out, "already present") {
+		t.Fatalf("dry-run missing already present: %q", out)
+	}
+	if !strings.Contains(out, "then run ") {
+		t.Fatalf("dry-run should mention rehash when it is pending: %q", out)
+	}
+	SetDryRunOutput(nil)
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if opensslDirRehashPending(dir, extra) {
+		t.Fatal("rehash should have completed")
+	}
+	got, err := s.List(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(certs)+len(extra) {
+		t.Fatalf("len=%d want %d", len(got), len(certs)+len(extra))
+	}
+}
+
+func TestOpenSSLStore_AddToDirectoryAlreadyPresentSkipsRehash(t *testing.T) {
+	skipIfNoCRehash(t)
+	s, dir, _ := opensslDirEnv(t)
+	extra := extraExampleCert(t)
+	SetDryRun(false)
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("first add: %v", err)
+	}
+	if opensslDirRehashPending(dir, extra) {
+		t.Fatal("rehash should be complete after a successful add")
+	}
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	defer SetDryRunOutput(nil)
+	if err := s.Add(extra); err != nil {
+		t.Fatalf("second add: %v", err)
+	}
+	if opensslDirRehashPending(dir, extra) {
+		t.Fatal("completed rehash should stay complete")
+	}
+	if !strings.Contains(buf.String(), "already present") {
+		t.Fatalf("second add should say already present, got %q", buf.String())
+	}
+}
+
 func TestOpenSSLStore_DryRunDoesNotWrite(t *testing.T) {
 	s, path, certs := opensslFileEnv(t)
 	before, err := os.ReadFile(path)
