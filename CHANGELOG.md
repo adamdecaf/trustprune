@@ -4,6 +4,7 @@
 
 ### Added
 
+- FreeBSD 13 and 14: `list`, `add`, `allowlist`, `backup`, and `restore` work on the system CA store through `certctl`, replacing the stub that listed nothing and failed with "not implemented". `add` writes the certificate under `/usr/local/share/certs` and `allowlist` writes distrust files under `/usr/local/etc/ssl/blacklisted`, then each runs `certctl rehash`, so base-system files are never touched. Live changes need root and print a `sudo trustprune` hint without it. FreeBSD 15 exits 1 with a message that 13 and 14 are supported. `--dry-run` prints the files and the `certctl rehash` step. Backups go to `~/.trustprune/freebsd/<timestamp>`.
 - `list --ui web` has a Dark / Light button that saves the choice in the browser and follows the system appearance until then, without a flash of the other appearance on load.
 - `gen-allowlist --from browsers` reads history from Brave, Edge, Arc, Vivaldi, Opera, Chromium, and Chrome Beta as well as Chrome, from every profile, on macOS, Linux, and Windows. Arc is read on macOS and Windows only, because it has no Linux build. Each can be selected on its own, for example `--from brave`. The `History` file is copied before it is read because the browser keeps it locked.
 

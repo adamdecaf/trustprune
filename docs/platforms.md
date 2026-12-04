@@ -28,9 +28,21 @@ Status matches what the code on `master` does today.
 | **Supported** | Linux (Arch layout) | CA dir `/etc/ca-certificates/trust-source`; add dir `/etc/ca-certificates/trust-source/anchors`; bundle `/etc/ca-certificates/extracted/tls-ca-bundle.pem`; allowlist writes distrust PEMs to `/etc/ca-certificates/trust-source/blocklist`; refresh `/usr/bin/update-ca-trust` | same |
 | **Partial** | Darwin / macOS | System roots `/System/Library/Keychains/SystemRootCertificates.keychain` (SIP-protected); system keychain `/Library/Keychains/System.keychain`; login `~/Library/Keychains/login.keychain` (or `login.keychain-db`). CLI PEM bundle is a separate store: `--app ssl` → `/etc/ssl/cert.pem` (see Applications). | list, add, allowlist, backup, restore; system roots are not rewritten; restore honors `--backup` for the login-keychain backup path. `add` uses `security add-trusted-cert` on the login keychain and exits 1 if that command fails |
 | **List-only** | Windows | Machine stores via PowerShell: `Cert:\LocalMachine\My`, `Root`, `Trust`, `CA`, `AuthRoot` | `list` only; `add`, `allowlist`, `backup`, and `restore` exit 1 with an error until they are implemented |
-| **Stub (CI)** | FreeBSD | No system CA dir probe yet. `Platform()` is a stub: list returns empty; live add/allowlist/backup/restore return "not implemented". CI runs unit/CLI tests in a FreeBSD guest with an empty HOME so nothing touches guest system trust. | compile + test only; no platform mutations |
+| **Supported** | FreeBSD 13 and 14 | `certctl`-managed store. Trusted dirs `/usr/share/certs/trusted`, `<localbase>/share/certs`, `<localbase>/etc/ssl/certs`; add dir `<localbase>/share/certs`; allowlist writes distrust PEMs to `<localbase>/etc/ssl/blacklisted`; hash links `/etc/ssl/certs`; refresh `/usr/sbin/certctl rehash`. `<localbase>` is `sysctl -n user.localbase`, normally `/usr/local`. See [FreeBSD](#freebsd). | list, add, allowlist (Remove), backup, restore |
 
 Linux picks the first `cadir` whose bundle file exists, in this order: Fedora/RHEL/Rocky, Arch, then Debian/Ubuntu/Alpine/Gentoo. Fedora and Arch also ship `/etc/ssl/certs/ca-certificates.crt` as a compatibility symlink, so their unique bundle paths are checked first. Backups of the Linux CA **directory** go under `~/.trustprune/linux/<unix-timestamp>/`. Refresh (`update-ca-certificates` / `update-ca-trust`) and root-owned file copies escalate with `sudo` when present on `PATH`, otherwise `su`; already-root processes run the command directly (issue #134).
+
+### FreeBSD
+
+FreeBSD 13 and 14 ship `certctl(8)`. `certctl rehash` reads every certificate file in its trusted directories, drops any that an untrusted file also holds (matched by the certificate itself, not the file name), and rebuilds the hash links in `/etc/ssl/certs`. trustprune writes only the two directories below `<localbase>` and then runs `certctl rehash`. It never edits or deletes anything under `/usr/share/certs`, which belongs to the base system.
+
+- `list` shows the certificates `certctl` trusts: the trusted directories minus anything an untrusted file holds. It does not read `/etc/ssl/cert.pem`, which the `ca_root_nss` package manages.
+- `add` writes `<sha256>.crt` into `<localbase>/share/certs`, then runs `certctl rehash`. A certificate that is already trusted prints `already present`. A certificate that an untrusted file holds is an error that names the file, because `certctl rehash` would skip it.
+- `allowlist` writes each certificate it removes as `<sha256>.crt` into `<localbase>/etc/ssl/blacklisted`, then runs `certctl rehash`. That directory is the one every supported release scans for untrusted certificates (FreeBSD 13 reads only `blacklisted`; 14 also reads `untrusted`). Running `certctl untrust` alone does not last: the next `certctl rehash` deletes its link unless the file also sits in an untrusted directory. To trust a certificate again, delete its file there and run `certctl rehash`, or `restore` a backup.
+- `backup` copies `<localbase>/share/certs` and `<localbase>/etc/ssl/blacklisted` to `~/.trustprune/freebsd/<unix-timestamp>/trusted` and `.../untrusted`. `restore` stages both copies, swaps them in, runs `certctl rehash`, and puts the old directories back if that fails. It refuses before writing when there is no backup.
+- `add`, `allowlist`, and `restore` need root, and `certctl` must be installed. Without root the error says to re-run with `sudo trustprune <command>`. If `certctl rehash` fails, the files the run wrote are removed and the error includes the command output.
+- FreeBSD 15 changed the untrusted directory and generates a bundle, so every operation there exits 1 with a message that FreeBSD 13 and 14 are supported.
+- `--dry-run` prints the files and the `certctl rehash` step and changes nothing.
 
 ### iOS
 
@@ -178,7 +190,7 @@ NSS modifications use Mozilla `certutil`: Darwin probes `/usr/local/opt/nss/bin/
 | Linux / Windows / FreeBSD | `~/.trustprune/` (read-only fallback `~/.cert-manage/`) |
 | Darwin | `~/Library/trustprune/` (read-only fallback `~/Library/cert-manage/`) |
 
-Per-store subfolders include `linux/`, `darwin/`, `java/`, `chrome/`, `firefox/`, `okular/`, `poppler/`, `ssl/`, `openssl/`, `certifi/`, `acrobat/`.
+Per-store subfolders include `linux/`, `darwin/`, `freebsd/`, `java/`, `chrome/`, `firefox/`, `okular/`, `poppler/`, `ssl/`, `openssl/`, `certifi/`, `acrobat/`.
 
 ## Future stores
 
@@ -186,7 +198,7 @@ Researched but not yet supported:
 
 - Container images
 - Thunderbird and Chromium browsers on NSS
-- FreeBSD system CA store (platform stub + CI only today)
+- FreeBSD 15 system CA store (13 and 14 are supported through `certctl`)
 - Node
 - Registry CAs
 - .NET
