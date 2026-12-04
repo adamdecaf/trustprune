@@ -91,54 +91,6 @@ func runDarwinAddTrustedCert(resultType, keychain, certPath string) ([]byte, err
 	return cmd.CombinedOutput()
 }
 
-// darwinHasRequestedTrust reports that cert is already in the login
-// keychain with the trust add would request. Tests replace this.
-var darwinHasRequestedTrust = darwinLoginHasRequestedTrust
-
-func darwinLoginHasRequestedTrust(cert *x509.Certificate) bool {
-	if cert == nil {
-		return false
-	}
-	installed, err := readInstalledCerts(loginKeychainFile())
-	if err != nil {
-		return false
-	}
-	fp := certutil.GetHexSHA256Fingerprint(*cert)
-	found := false
-	for _, c := range installed {
-		if c == nil {
-			continue
-		}
-		if certutil.GetHexSHA256Fingerprint(*c) == fp {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return false
-	}
-	// User-domain trust settings only (the login keychain). Empty
-	// settings often make dump-trust-settings exit non-zero.
-	out, err := exec.Command("/usr/bin/security", "dump-trust-settings").CombinedOutput()
-	if err != nil {
-		return false
-	}
-	t := darwinTrustSettings{
-		trusted: make(map[string]struct{}),
-		denied:  make(map[string]struct{}),
-	}
-	parseDarwinTrustSettings(string(out), &t)
-	if t.certDenied(cert) {
-		return false
-	}
-	for _, n := range darwinCertNames(cert) {
-		if t.isTrusted(n) {
-			return true
-		}
-	}
-	return false
-}
-
 func darwinAddTrustedCertError(cert *x509.Certificate, out []byte, err error) error {
 	name := "certificate"
 	if cert != nil {
@@ -165,11 +117,6 @@ func (s darwinStore) Add(certs []*x509.Certificate) error {
 	defer os.RemoveAll(dir)
 
 	for i := range certs {
-		if darwinHasRequestedTrust(certs[i]) {
-			reportAlreadyPresent(certs[i : i+1])
-			continue
-		}
-
 		// Write each cert to its own file and then add it
 		fp := certutil.GetHexSHA256Fingerprint(*certs[i])
 		path := filepath.Join(dir, fmt.Sprintf("%s.pem", fp))

@@ -389,7 +389,6 @@ func TestDarwinBackupCertFingerprint(t *testing.T) {
 func TestDarwinStore_AddReturnsErrorWhenSecurityFails(t *testing.T) {
 	certs := extraExampleCert(t)
 	var ran bool
-	darwinHasRequestedTrust = func(*x509.Certificate) bool { return false }
 	darwinAddTrustedCert = func(resultType, keychain, certPath string) ([]byte, error) {
 		ran = true
 		if resultType != "trustAsRoot" {
@@ -401,7 +400,6 @@ func TestDarwinStore_AddReturnsErrorWhenSecurityFails(t *testing.T) {
 		return []byte("SecTrustSettingsSetTrustSettings: The authorization was canceled by the user.\n"), errors.New("exit status 1")
 	}
 	t.Cleanup(func() {
-		darwinHasRequestedTrust = darwinLoginHasRequestedTrust
 		darwinAddTrustedCert = runDarwinAddTrustedCert
 	})
 
@@ -424,41 +422,13 @@ func TestDarwinStore_AddReturnsErrorWhenSecurityFails(t *testing.T) {
 	}
 }
 
-func TestDarwinStore_AddAlreadyTrustedIsSuccess(t *testing.T) {
-	certs := extraExampleCert(t)
-	darwinHasRequestedTrust = func(*x509.Certificate) bool { return true }
-	darwinAddTrustedCert = func(string, string, string) ([]byte, error) {
-		t.Fatal("add should not run security when the certificate already has the requested trust")
-		return nil, nil
-	}
-	t.Cleanup(func() {
-		darwinHasRequestedTrust = darwinLoginHasRequestedTrust
-		darwinAddTrustedCert = runDarwinAddTrustedCert
-		SetDryRunOutput(nil)
-	})
-	var buf bytes.Buffer
-	SetDryRunOutput(&buf)
-	SetDryRun(false)
-	if err := (darwinStore{}).Add(certs); err != nil {
-		t.Fatalf("already-trusted add: %v", err)
-	}
-	if !strings.Contains(buf.String(), "already present") {
-		t.Fatalf("want already present, got %q", buf.String())
-	}
-}
-
 func TestDarwinStore_AddDryRunDoesNotRunSecurity(t *testing.T) {
 	certs := extraExampleCert(t)
-	darwinHasRequestedTrust = func(*x509.Certificate) bool {
-		t.Fatal("dry-run should not inspect keychain trust")
-		return false
-	}
 	darwinAddTrustedCert = func(string, string, string) ([]byte, error) {
 		t.Fatal("dry-run should not run security")
 		return nil, nil
 	}
 	t.Cleanup(func() {
-		darwinHasRequestedTrust = darwinLoginHasRequestedTrust
 		darwinAddTrustedCert = runDarwinAddTrustedCert
 		SetDryRun(false)
 		SetDryRunOutput(nil)
