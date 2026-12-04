@@ -15,7 +15,9 @@
 package store
 
 import (
+	"bytes"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -1000,7 +1002,7 @@ func opensslDirRehashPending(dir string, present []*x509.Certificate) bool {
 	if err != nil {
 		return true
 	}
-	linked := opensslDirHashLinkTargets(dir)
+	links := opensslDirCertHashLinks(dir)
 	found := make(map[string]struct{})
 	for _, p := range files {
 		certs, err := certutil.FromFile(p)
@@ -1011,14 +1013,25 @@ func opensslDirRehashPending(dir string, present []*x509.Certificate) bool {
 		if rp, err := filepath.EvalSymlinks(p); err == nil {
 			resolved = rp
 		}
-		if _, ok := linked[resolved]; !ok {
+		hashes, ok := links[resolved]
+		if !ok || len(hashes) == 0 {
 			continue
 		}
 		for _, c := range certs {
 			if c == nil {
 				continue
 			}
-			found[certutil.GetHexSHA256Fingerprint(*c)] = struct{}{}
+			fp := certutil.GetHexSHA256Fingerprint(*c)
+			sub := opensslSubjectHashHex(c)
+			if sub == "" {
+				// Cannot verify the subject hash; any cert hash link
+				// pointing at the source file still indicates a finished rehash.
+				found[fp] = struct{}{}
+				continue
+			}
+			if _, ok := hashes[sub]; ok {
+				found[fp] = struct{}{}
+			}
 		}
 	}
 	for fp := range need {
@@ -1054,17 +1067,43 @@ func isOpenSSLHashLinkName(name string) bool {
 	return true
 }
 
-func opensslDirHashLinkTargets(dir string) map[string]struct{} {
-	out := make(map[string]struct{})
+// isOpenSSLCertHashLinkName reports certificate hash links such as
+// ce100da1.0. CRL links such as ce100da1.r0 are not certificate links.
+func isOpenSSLCertHashLinkName(name string) bool {
+	if len(name) < 10 || name[8] != '.' {
+		return false
+	}
+	for i := 0; i < 8; i++ {
+		c := name[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	if name[9] == 'r' {
+		return false
+	}
+	for i := 9; i < len(name); i++ {
+		if name[i] < '0' || name[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// opensslDirCertHashLinks maps a resolved source-file path to the
+// 8-hex subject hashes of certificate hash symlinks that point at it.
+func opensslDirCertHashLinks(dir string) map[string]map[string]struct{} {
+	out := make(map[string]map[string]struct{})
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return out
 	}
 	for _, e := range ents {
-		if !isOpenSSLHashLinkName(e.Name()) {
+		name := e.Name()
+		if !isOpenSSLCertHashLinkName(name) {
 			continue
 		}
-		p := filepath.Join(dir, e.Name())
+		p := filepath.Join(dir, name)
 		st, err := os.Lstat(p)
 		if err != nil || st.Mode()&os.ModeSymlink == 0 {
 			continue
@@ -1073,9 +1112,59 @@ func opensslDirHashLinkTargets(dir string) map[string]struct{} {
 		if err != nil {
 			continue
 		}
-		out[target] = struct{}{}
+		if out[target] == nil {
+			out[target] = make(map[string]struct{})
+		}
+		out[target][name[:8]] = struct{}{}
 	}
 	return out
+}
+
+func opensslSubjectHashHex(cert *x509.Certificate) string {
+	if cert == nil || len(cert.Raw) == 0 {
+		return ""
+	}
+	bin := opensslX509Bin()
+	if bin == "" {
+		return ""
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+	if len(pemBytes) == 0 {
+		return ""
+	}
+	cmd := exec.Command(bin, "x509", "-subject_hash", "-noout")
+	cmd.Stdin = bytes.NewReader(pemBytes)
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	h := strings.ToLower(strings.TrimSpace(string(out)))
+	if len(h) != 8 {
+		return ""
+	}
+	for i := 0; i < 8; i++ {
+		c := h[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return ""
+		}
+	}
+	return h
+}
+
+func opensslX509Bin() string {
+	if p := findLibreSSLBin(); p != "" {
+		return p
+	}
+	if p, err := opensslLookPath("openssl"); err == nil && p != "" {
+		return p
+	}
+	if c := findCRehash(); c != "" {
+		cand := filepath.Join(filepath.Dir(c), "openssl")
+		if file.Exists(cand) {
+			return cand
+		}
+	}
+	return ""
 }
 
 func listOpenSSLDir(dir string) ([]*x509.Certificate, error) {

@@ -739,7 +739,8 @@ func TestOpenSSLStore_AddToDirectoryNamedSourceSkipsRehash(t *testing.T) {
 	if err := certutil.ToFile(src, extra); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Base(src), filepath.Join(dir, "4a6481c9.0")); err != nil {
+	hash := exampleCertSubjectHash(t)
+	if err := os.Symlink(filepath.Base(src), filepath.Join(dir, hash+".0")); err != nil {
 		t.Fatal(err)
 	}
 	s := opensslStoreAt(dir)
@@ -812,6 +813,56 @@ func TestOpenSSLStore_AddToDirectoryIgnoresNonHashSymlink(t *testing.T) {
 	if opensslDirRehashPending(dir, extra) {
 		t.Fatal("rehash should have completed")
 	}
+}
+
+func TestOpenSSLStore_AddToDirectoryStaleHashLinkIsPending(t *testing.T) {
+	opensslTestHome(t)
+	dir := t.TempDir()
+	refuseIfSystemOpenSSL(t, dir)
+	extra := extraExampleCert(t)
+	src := filepath.Join(dir, "company.pem")
+	if err := certutil.ToFile(src, extra); err != nil {
+		t.Fatal(err)
+	}
+	exampleCertSubjectHash(t)
+	if err := os.Symlink(filepath.Base(src), filepath.Join(dir, "deadbeef.0")); err != nil {
+		t.Fatal(err)
+	}
+	if !opensslDirRehashPending(dir, extra) {
+		t.Fatal("a stale hash link should leave rehash pending")
+	}
+}
+
+func TestOpenSSLStore_AddToDirectoryCRLLinkIsPending(t *testing.T) {
+	opensslTestHome(t)
+	dir := t.TempDir()
+	refuseIfSystemOpenSSL(t, dir)
+	extra := extraExampleCert(t)
+	src := filepath.Join(dir, "company.pem")
+	if err := certutil.ToFile(src, extra); err != nil {
+		t.Fatal(err)
+	}
+	hash := exampleCertSubjectHash(t)
+	if err := os.Symlink(filepath.Base(src), filepath.Join(dir, hash+".r0")); err != nil {
+		t.Fatal(err)
+	}
+	if !opensslDirRehashPending(dir, extra) {
+		t.Fatal("a CRL hash link should leave rehash pending")
+	}
+}
+
+func exampleCertSubjectHash(t *testing.T) string {
+	t.Helper()
+	certs := extraExampleCert(t)
+	hash := opensslSubjectHashHex(certs[0])
+	if hash == "" {
+		t.Skip("openssl x509 -subject_hash is not available")
+	}
+	const want = "ce100da1"
+	if hash != want {
+		t.Fatalf("example.crt subject hash %s, want %s", hash, want)
+	}
+	return hash
 }
 
 func TestOpenSSLStore_DryRunDoesNotWrite(t *testing.T) {
