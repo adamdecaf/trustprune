@@ -15,7 +15,9 @@
 package store
 
 import (
+	"bytes"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -162,42 +164,53 @@ func (s opensslStore) addToFile(path string, certs []*x509.Certificate) error {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
+	add, present := partitionNewCerts(existing.Certs, certs)
 	if DryRun() {
-		details := reportDryRunCerts("add", certs)
-		details = append(details, reportKeptRawPEM(existing.Entries)...)
-		reportDryRun("add certificates to", "openssl", path, details...)
+		details := reportKeptRawPEM(existing.Entries)
+		reportDryRunAdd("openssl", path, add, present, details...)
 		return nil
 	}
-	return s.replaceBundle(path, existing.AppendCerts(certs))
+	reportAlreadyPresent(present)
+	if len(add) == 0 {
+		return nil
+	}
+	return s.replaceBundle(path, existing.AppendCerts(add))
 }
 
 func (s opensslStore) addToDir(dir string, certs []*x509.Certificate) error {
+	existing, err := listOpenSSLDir(dir)
+	if err != nil {
+		return err
+	}
+	add, present := partitionNewCerts(existing, certs)
+	pending := opensslDirRehashPending(dir, present)
 	if DryRun() {
-		details := reportDryRunCerts("add", certs)
-		if len(certs) > 0 {
+		var extras []string
+		if len(add) > 0 || pending {
 			if cmd := rehashCommandDisplay(dir); cmd != "" {
-				details = append(details, "then run "+cmd)
+				extras = append(extras, "then run "+cmd)
 			}
 		}
-		reportDryRun("add certificates to", "openssl", dir, details...)
+		reportDryRunAdd("openssl", dir, add, present, extras...)
 		return nil
 	}
-	if len(certs) > 0 {
-		if _, _, ok := rehashInvoke(dir); !ok {
-			return errors.New("unable to find openssl c_rehash binary")
-		}
+	reportAlreadyPresent(present)
+	if len(add) == 0 && !pending {
+		return nil
 	}
-	for i := range certs {
-		fp := certutil.GetHexSHA256Fingerprint(*certs[i])
+	// Rehash when writing new files, or when files are already on disk
+	// but hash links are missing (a retry after a failed rehash).
+	if _, _, ok := rehashInvoke(dir); !ok {
+		return errors.New("unable to find openssl c_rehash binary")
+	}
+	for i := range add {
+		fp := certutil.GetHexSHA256Fingerprint(*add[i])
 		path := filepath.Join(dir, fp+opensslDirCertExt())
-		if err := certutil.ToFile(path, certs[i:i+1]); err != nil {
+		if err := certutil.ToFile(path, add[i:i+1]); err != nil {
 			return err
 		}
 	}
-	if len(certs) > 0 {
-		return s.rehash(dir, true)
-	}
-	return nil
+	return s.rehash(dir, true)
 }
 
 func (s opensslStore) Backup() error {
@@ -969,6 +982,189 @@ func opensslPathIsDir(path string) (bool, error) {
 	return st.IsDir(), nil
 }
 
+// opensslDirRehashPending reports that at least one already-present
+// certificate in dir has no hash symlink pointing at its source file,
+// so a previous add may have written the file but not finished rehash.
+// Source files may use any name listOpenSSLDir accepts, not only a
+// fingerprint-based name from add.
+func opensslDirRehashPending(dir string, present []*x509.Certificate) bool {
+	if len(present) == 0 {
+		return false
+	}
+	need := make(map[string]struct{}, len(present))
+	for _, c := range present {
+		if c == nil {
+			continue
+		}
+		need[certutil.GetHexSHA256Fingerprint(*c)] = struct{}{}
+	}
+	files, err := opensslCertFiles(dir)
+	if err != nil {
+		return true
+	}
+	links := opensslDirCertHashLinks(dir)
+	found := make(map[string]struct{})
+	for _, p := range files {
+		certs, err := certutil.FromFile(p)
+		if err != nil {
+			continue
+		}
+		resolved := p
+		if rp, err := filepath.EvalSymlinks(p); err == nil {
+			resolved = rp
+		}
+		hashes, ok := links[resolved]
+		if !ok || len(hashes) == 0 {
+			continue
+		}
+		for _, c := range certs {
+			if c == nil {
+				continue
+			}
+			fp := certutil.GetHexSHA256Fingerprint(*c)
+			sub := opensslSubjectHashHex(c)
+			if sub == "" {
+				// Unverifiable subject hash is not proof that rehash finished.
+				continue
+			}
+			if _, ok := hashes[sub]; ok {
+				found[fp] = struct{}{}
+			}
+		}
+	}
+	for fp := range need {
+		if _, ok := found[fp]; !ok {
+			return true
+		}
+	}
+	return false
+}
+
+// isOpenSSLHashLinkName reports c_rehash / certhash names such as
+// 4a6481c9.0 (and CRL links such as 4a6481c9.r0). Other symlinks,
+// including a name like backup, are not hash links.
+func isOpenSSLHashLinkName(name string) bool {
+	if len(name) < 10 || name[8] != '.' {
+		return false
+	}
+	for i := 0; i < 8; i++ {
+		c := name[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	rest := strings.TrimPrefix(name[9:], "r")
+	if rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// isOpenSSLCertHashLinkName reports certificate hash links such as
+// ce100da1.0. CRL links such as ce100da1.r0 are not certificate links.
+func isOpenSSLCertHashLinkName(name string) bool {
+	if len(name) < 10 || name[8] != '.' {
+		return false
+	}
+	for i := 0; i < 8; i++ {
+		c := name[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	if name[9] == 'r' {
+		return false
+	}
+	for i := 9; i < len(name); i++ {
+		if name[i] < '0' || name[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// opensslDirCertHashLinks maps a resolved source-file path to the
+// 8-hex subject hashes of certificate hash symlinks that point at it.
+func opensslDirCertHashLinks(dir string) map[string]map[string]struct{} {
+	out := make(map[string]map[string]struct{})
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return out
+	}
+	for _, e := range ents {
+		name := e.Name()
+		if !isOpenSSLCertHashLinkName(name) {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		st, err := os.Lstat(p)
+		if err != nil || st.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			continue
+		}
+		if out[target] == nil {
+			out[target] = make(map[string]struct{})
+		}
+		out[target][name[:8]] = struct{}{}
+	}
+	return out
+}
+
+func opensslSubjectHashHex(cert *x509.Certificate) string {
+	if cert == nil || len(cert.Raw) == 0 {
+		return ""
+	}
+	bin := opensslX509Bin()
+	if bin == "" {
+		return ""
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+	if len(pemBytes) == 0 {
+		return ""
+	}
+	cmd := exec.Command(bin, "x509", "-subject_hash", "-noout")
+	cmd.Stdin = bytes.NewReader(pemBytes)
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	h := strings.ToLower(strings.TrimSpace(string(out)))
+	if len(h) != 8 {
+		return ""
+	}
+	for i := 0; i < 8; i++ {
+		c := h[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return ""
+		}
+	}
+	return h
+}
+
+func opensslX509Bin() string {
+	if p := findLibreSSLBin(); p != "" {
+		return p
+	}
+	if p, err := opensslLookPath("openssl"); err == nil && p != "" {
+		return p
+	}
+	if c := findCRehash(); c != "" {
+		cand := filepath.Join(filepath.Dir(c), "openssl")
+		if file.Exists(cand) {
+			return cand
+		}
+	}
+	return ""
+}
+
 func listOpenSSLDir(dir string) ([]*x509.Certificate, error) {
 	files, err := opensslCertFiles(dir)
 	if err != nil {
@@ -1111,7 +1307,12 @@ func findCRehash() string {
 	return ""
 }
 
+var rehashHook func(dir string)
+
 func (s opensslStore) rehash(dir string, required bool) error {
+	if rehashHook != nil {
+		rehashHook(dir)
+	}
 	bin, args, ok := rehashInvoke(dir)
 	if !ok {
 		if required {

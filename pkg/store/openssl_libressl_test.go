@@ -934,28 +934,6 @@ func pemsWithHashLinks(t *testing.T, dir string) map[string]bool {
 	return out
 }
 
-func isOpenSSLHashLinkName(name string) bool {
-	if len(name) < 10 || name[8] != '.' {
-		return false
-	}
-	for i := 0; i < 8; i++ {
-		c := name[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	rest := strings.TrimPrefix(name[9:], "r")
-	if rest == "" {
-		return false
-	}
-	for i := 0; i < len(rest); i++ {
-		if rest[i] < '0' || rest[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 func writeFakeSSL(t *testing.T, version string, versionExit, certhashExit int) (bin, logPath string) {
 	t.Helper()
 	dir := t.TempDir()

@@ -580,6 +580,8 @@ trustprune add --file cert.pem --app openssl --bundle /path/to/ca-bundle.pem
 | `--app <name>` | Target an application store |
 | `--dry-run` | Print the plan without writing |
 
+A certificate whose SHA-256 is already in an openssl or certifi PEM bundle, an `--app ssl` bundle, or an openssl cert directory is skipped. The command prints `already present` and does not append a second copy. `--dry-run` lists that certificate as `already present` instead of `would add`.
+
 ## connect
 
 Attempt an HTTPS connection using the platform store or an app store. Useful after allowlist or restore.

@@ -152,13 +152,17 @@ func (s certifiStore) Add(certs []*x509.Certificate) error {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
+	add, present := partitionNewCerts(existing.Certs, certs)
 	if DryRun() {
-		details := reportDryRunCerts("add", certs)
-		details = append(details, reportKeptRawPEM(existing.Entries)...)
-		reportDryRun("add certificates to", "certifi", path, details...)
+		details := reportKeptRawPEM(existing.Entries)
+		reportDryRunAdd("certifi", path, add, present, details...)
 		return nil
 	}
-	return s.replaceBundle(path, existing.AppendCerts(certs))
+	reportAlreadyPresent(present)
+	if len(add) == 0 {
+		return nil
+	}
+	return s.replaceBundle(path, existing.AppendCerts(add))
 }
 
 func (s certifiStore) Backup() error {

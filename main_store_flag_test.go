@@ -421,6 +421,70 @@ func TestCLIOpenSSLBundleAddAndConnect(t *testing.T) {
 	}
 }
 
+func TestCLIAddSkipsAlreadyPresent(t *testing.T) {
+	bin := cliBinary(t)
+	home := t.TempDir()
+	src, err := os.ReadFile(filepath.Join("testdata", "lots.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(t.TempDir(), "ca-bundle.pem")
+	if err := os.WriteFile(bundle, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cert := filepath.Join("testdata", "example.crt")
+
+	res := runCLI(t, bin, home, "add", "--file", cert, "--app", "openssl", "--bundle", bundle)
+	if res.code != 0 {
+		t.Fatalf("first add: code=%d\nstdout=%s\nstderr=%s", res.code, res.stdout, res.stderr)
+	}
+	afterFirst := mustRead(t, bundle)
+	if bytes.Equal(src, afterFirst) {
+		t.Fatal("first add did not change the bundle")
+	}
+
+	res = runCLI(t, bin, home, "add", "--file", cert, "--app", "openssl", "--bundle", bundle)
+	if res.code != 0 {
+		t.Fatalf("second add: code=%d\nstdout=%s\nstderr=%s", res.code, res.stdout, res.stderr)
+	}
+	if !strings.Contains(res.stdout, "already present") {
+		t.Fatalf("second add should say already present:\nstdout=%s\nstderr=%s", res.stdout, res.stderr)
+	}
+	if !bytes.Equal(afterFirst, mustRead(t, bundle)) {
+		t.Fatal("second add rewrote the bundle")
+	}
+
+	res = runCLI(t, bin, home, "add", "--file", cert, "--app", "openssl", "--bundle", bundle, "--dry-run")
+	if res.code != 0 {
+		t.Fatalf("dry-run add: code=%d\nstdout=%s\nstderr=%s", res.code, res.stdout, res.stderr)
+	}
+	if strings.Contains(res.stdout, "would add") || strings.Contains(res.stderr, "would add") {
+		t.Fatalf("dry-run of an already-present cert should not say would add:\nstdout=%s\nstderr=%s", res.stdout, res.stderr)
+	}
+	if !strings.Contains(res.stdout, "already present") {
+		t.Fatalf("dry-run missing already present:\nstdout=%s\nstderr=%s", res.stdout, res.stderr)
+	}
+	if !bytes.Equal(afterFirst, mustRead(t, bundle)) {
+		t.Fatal("dry-run add mutated the bundle")
+	}
+
+	// certifi --store follows the same skip rule.
+	certifiBundle := filepath.Join(t.TempDir(), "cacert.pem")
+	if err := os.WriteFile(certifiBundle, afterFirst, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = runCLI(t, bin, home, "add", "--file", cert, "--app", "certifi", "--store", certifiBundle)
+	if res.code != 0 {
+		t.Fatalf("certifi add: code=%d\nstdout=%s\nstderr=%s", res.code, res.stdout, res.stderr)
+	}
+	if !strings.Contains(res.stdout, "already present") {
+		t.Fatalf("certifi add should say already present:\nstdout=%s\nstderr=%s", res.stdout, res.stderr)
+	}
+	if !bytes.Equal(afterFirst, mustRead(t, certifiBundle)) {
+		t.Fatal("certifi add rewrote the bundle")
+	}
+}
+
 func mustRead(t *testing.T, path string) []byte {
 	t.Helper()
 	// #nosec G304 -- test fixture path
