@@ -582,6 +582,8 @@ trustprune add --file cert.pem --app openssl --bundle /path/to/ca-bundle.pem
 
 A certificate whose SHA-256 is already in an openssl or certifi PEM bundle, an `--app ssl` bundle, or an openssl cert directory is skipped. The command prints `already present` and does not append a second copy. `--dry-run` lists that certificate as `already present` instead of `would add`.
 
+On macOS, `add` installs into the login keychain with `security add-trusted-cert`. If that command fails, `add` exits 1 with an `ERROR:` that names the certificate and includes the command output. A certificate already in the login keychain with the requested trust is printed as `already present` and is success. `--dry-run` still prints the plan and does not run `security`.
+
 ## connect
 
 Attempt an HTTPS connection using the platform store or an app store. Useful after allowlist or restore.

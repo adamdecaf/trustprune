@@ -9,6 +9,8 @@
 
 ### Fixed
 
+- On macOS, `add` exits 1 with an error that names the certificate and includes the `security add-trusted-cert` output when that command fails, instead of reporting success. A certificate already in the login keychain with the requested trust is printed as `already present`. `--dry-run` still prints the plan and does not run `security`.
+
 - `add` skips a certificate whose SHA-256 is already in an openssl or certifi PEM bundle, an `--app ssl` bundle, or an openssl cert directory, and prints `already present`. `--dry-run` says `already present` instead of `would add` for that certificate, and no second copy is written.
 
 - Trailing-slash docs URLs such as `/usage/`, `/platforms/`, and `/basics/` redirect to the existing pages instead of returning 404. `/usage` and `/usage.html` are unchanged.

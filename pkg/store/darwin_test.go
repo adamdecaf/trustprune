@@ -24,6 +24,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -382,5 +383,97 @@ func TestDarwinBackupCertFingerprint(t *testing.T) {
 				t.Fatalf("darwinBackupCertFingerprint(%q)=(%q,%v) want (%q,%v)", tt.in, got, ok, tt.fp, tt.ok)
 			}
 		})
+	}
+}
+
+func TestDarwinStore_AddReturnsErrorWhenSecurityFails(t *testing.T) {
+	certs := extraExampleCert(t)
+	var ran bool
+	darwinHasRequestedTrust = func(*x509.Certificate) bool { return false }
+	darwinAddTrustedCert = func(resultType, keychain, certPath string) ([]byte, error) {
+		ran = true
+		if resultType != "trustAsRoot" {
+			t.Errorf("resultType=%s want trustAsRoot", resultType)
+		}
+		if keychain == "" || certPath == "" {
+			t.Errorf("keychain=%q certPath=%q", keychain, certPath)
+		}
+		return []byte("SecTrustSettingsSetTrustSettings: The authorization was canceled by the user.\n"), errors.New("exit status 1")
+	}
+	t.Cleanup(func() {
+		darwinHasRequestedTrust = darwinLoginHasRequestedTrust
+		darwinAddTrustedCert = runDarwinAddTrustedCert
+	})
+
+	err := darwinStore{}.Add(certs)
+	if err == nil {
+		t.Fatal("expected add to fail when security add-trusted-cert fails")
+	}
+	if !ran {
+		t.Fatal("expected security add-trusted-cert to be invoked")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, certs[0].Subject.String()) {
+		t.Fatalf("error should name the certificate, got %q", msg)
+	}
+	if !strings.Contains(msg, "security add-trusted-cert") {
+		t.Fatalf("error should name the command, got %q", msg)
+	}
+	if !strings.Contains(msg, "authorization was canceled") {
+		t.Fatalf("error should include command output, got %q", msg)
+	}
+}
+
+func TestDarwinStore_AddAlreadyTrustedIsSuccess(t *testing.T) {
+	certs := extraExampleCert(t)
+	darwinHasRequestedTrust = func(*x509.Certificate) bool { return true }
+	darwinAddTrustedCert = func(string, string, string) ([]byte, error) {
+		t.Fatal("add should not run security when the certificate already has the requested trust")
+		return nil, nil
+	}
+	t.Cleanup(func() {
+		darwinHasRequestedTrust = darwinLoginHasRequestedTrust
+		darwinAddTrustedCert = runDarwinAddTrustedCert
+		SetDryRunOutput(nil)
+	})
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRun(false)
+	if err := (darwinStore{}).Add(certs); err != nil {
+		t.Fatalf("already-trusted add: %v", err)
+	}
+	if !strings.Contains(buf.String(), "already present") {
+		t.Fatalf("want already present, got %q", buf.String())
+	}
+}
+
+func TestDarwinStore_AddDryRunDoesNotRunSecurity(t *testing.T) {
+	certs := extraExampleCert(t)
+	darwinHasRequestedTrust = func(*x509.Certificate) bool {
+		t.Fatal("dry-run should not inspect keychain trust")
+		return false
+	}
+	darwinAddTrustedCert = func(string, string, string) ([]byte, error) {
+		t.Fatal("dry-run should not run security")
+		return nil, nil
+	}
+	t.Cleanup(func() {
+		darwinHasRequestedTrust = darwinLoginHasRequestedTrust
+		darwinAddTrustedCert = runDarwinAddTrustedCert
+		SetDryRun(false)
+		SetDryRunOutput(nil)
+	})
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRun(true)
+	if err := (darwinStore{}).Add(certs); err != nil {
+		t.Fatalf("dry-run: %v", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "dry-run: would add") {
+		t.Fatalf("want dry-run plan, got %q", out)
+	}
+	if strings.Contains(out, "already present") {
+		t.Fatalf("dry-run should stay a would-add plan, got %q", out)
 	}
 }
