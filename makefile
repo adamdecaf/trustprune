@@ -123,9 +123,10 @@ generate:
 # chrome-root-store downloads the current Chrome Root Store from Chromium main
 # (net/data/ssl/chrome_root_store) into pkg/store/testdata/chrome_root_store,
 # verifies every certificate against the store's SHA-256 list and the files
-# against Gitiles' git blob ids, and rewrites the embedded snapshot. Afterward
-# copy the printed commit, date and blob ids into the generate target above,
-# which rebuilds the same snapshot offline. It is not part of make generate.
+# against Gitiles' git blob ids, and rewrites the embedded snapshot. It prints
+# the -commit, -date, -certs-blob and -textproto-blob flags on success. Copy
+# all four into the generate target above, which rebuilds the same snapshot
+# offline. It is not part of make generate.
 chrome-root-store:
 	CGO_ENABLED=0 go run pkg/store/chrome_root_store_gen.go -fetch
 

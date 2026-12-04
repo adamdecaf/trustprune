@@ -30,6 +30,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/adamdecaf/trustprune/pkg/store"
 )
 
 var (
@@ -1191,5 +1193,24 @@ func TestPresentedChainFromError(t *testing.T) {
 	}
 	if certs := presentedChainFromError(errors.New("connection refused")).certs; len(certs) != 0 {
 		t.Fatalf("non-verification error: %v", certs)
+	}
+}
+
+// The add hint is for stores trustprune can change. The Chrome Root Store on
+// macOS and Windows cannot be changed, so the hint says so instead.
+func TestConnectVerifyHint_readOnlyChromeStore(t *testing.T) {
+	err := x509.UnknownAuthorityError{}
+	fp := strings.Repeat("ab", 32)
+
+	got := connectVerifyHint(err, fp, "chrome", "", "")
+	if store.ReadOnlyApp("chrome") {
+		if !strings.Contains(got, "read-only") || strings.Contains(got, "trustprune add") {
+			t.Fatalf("hint %q", got)
+		}
+	} else if !strings.Contains(got, "trustprune add --file <cert> --app chrome") {
+		t.Fatalf("hint %q", got)
+	}
+	if got := connectVerifyHint(err, fp, "firefox", "", ""); !strings.Contains(got, "trustprune add --file <cert> --app firefox") {
+		t.Fatalf("firefox hint %q", got)
 	}
 }

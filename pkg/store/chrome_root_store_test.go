@@ -148,12 +148,14 @@ func TestChromeRootStore__list(t *testing.T) {
 		t.Fatalf("untrusted only: %d certs, err=%v", len(none), err)
 	}
 
-	// The caller owns the returned slice.
-	first := all[0]
-	all[0] = nil
+	// The caller owns the certificates: editing one does not change what
+	// the next call returns.
+	want := all[0].Subject.CommonName
+	all[0].Subject.CommonName = "edited"
+	all[0].Raw[0] ^= 0xff
 	again, _ := s.List(&ListOptions{Trusted: true})
-	if again[0] != first {
-		t.Fatal("List returned a slice that aliases the cached roots")
+	if again[0].Subject.CommonName != want || again[0].Raw[0] == all[0].Raw[0] {
+		t.Fatal("List shares certificates between calls")
 	}
 }
 
@@ -176,8 +178,12 @@ func TestChromeRootStore__readOnly(t *testing.T) {
 	if where != "" || !errors.Is(err, ErrChromeRootStoreReadOnly) || !errors.Is(err, ErrNoBackupFound) {
 		t.Errorf("GetLatestBackup: %q, %v", where, err)
 	}
-	if !strings.Contains(ErrChromeRootStoreReadOnly.Error(), "run trustprune without --app chrome") {
-		t.Errorf("error does not say what to run instead: %v", ErrChromeRootStoreReadOnly)
+	hint := "run trustprune without --app chrome"
+	if runtime.GOOS == "windows" {
+		hint = "Windows platform store does not support"
+	}
+	if err := chromeReadOnlyError(); !strings.Contains(err.Error(), hint) || !errors.Is(err, ErrChromeRootStoreReadOnly) {
+		t.Errorf("error %q does not say what to do instead (%q)", err, hint)
 	}
 }
 
@@ -212,6 +218,20 @@ func TestChromeStore__rootStoreOnDarwinAndWindows(t *testing.T) {
 	if want {
 		if st := detectChrome(); st != chromeRootStoreStatus() {
 			t.Fatalf("detectChrome = %#v", st)
+		}
+	}
+}
+
+func TestReadOnlyApp(t *testing.T) {
+	want := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	for _, app := range []string{"chrome", " Chrome "} {
+		if got := ReadOnlyApp(app); got != want {
+			t.Errorf("ReadOnlyApp(%q) = %v on %s, want %v", app, got, runtime.GOOS, want)
+		}
+	}
+	for _, app := range []string{"", "firefox", "java", runtime.GOOS} {
+		if ReadOnlyApp(app) {
+			t.Errorf("ReadOnlyApp(%q) = true", app)
 		}
 	}
 }

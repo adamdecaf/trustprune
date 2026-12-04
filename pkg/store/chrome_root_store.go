@@ -19,7 +19,8 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"sync"
+	"runtime"
+	"strings"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -33,27 +34,35 @@ var chromeRootStorePEM []byte
 
 // ErrChromeRootStoreReadOnly is returned by add, allowlist, backup, and
 // restore on the Chrome Root Store. Chrome ships the store inside the
-// browser, so there is no file to change. Local trust decisions live in the
-// platform store: use trustprune without --app to work on that.
-var ErrChromeRootStoreReadOnly = errors.New("chrome: the Chrome Root Store is built into Chrome and read-only, so add, allowlist, backup, and restore do not apply to it; run trustprune without --app chrome to change the platform store")
+// browser, so there is no file to change. The error also says what to do
+// instead on this OS (see chromeReadOnlyError).
+var ErrChromeRootStoreReadOnly = errors.New("chrome: the Chrome Root Store is built into Chrome and read-only, so add, allowlist, backup, and restore do not apply to it")
 
-var (
-	chromeRootsOnce sync.Once
-	chromeRoots     []*x509.Certificate
-	chromeRootsErr  error
-)
+// chromeReadOnlyError wraps ErrChromeRootStoreReadOnly with the next step
+// for this OS. Local trust decisions live in the platform store, which
+// trustprune can change on macOS. The Windows platform store is list-only.
+func chromeReadOnlyError() error {
+	if runtime.GOOS == "windows" {
+		return fmt.Errorf("%w; the Windows platform store does not support these operations either", ErrChromeRootStoreReadOnly)
+	}
+	return fmt.Errorf("%w; run trustprune without --app chrome to change the platform store", ErrChromeRootStoreReadOnly)
+}
 
-// chromeRootCerts parses the embedded snapshot once.
+// ReadOnlyApp reports whether --app app is a store trustprune lists but can
+// never change on this OS: the Chrome Root Store on macOS and Windows.
+func ReadOnlyApp(app string) bool {
+	return strings.ToLower(strings.TrimSpace(app)) == "chrome" && (runtime.GOOS == "darwin" || runtime.GOOS == "windows")
+}
+
+// chromeRootCerts parses the embedded snapshot. Every call returns new
+// certificates, so a caller that edits one cannot change what the next
+// caller sees.
 func chromeRootCerts() ([]*x509.Certificate, error) {
-	chromeRootsOnce.Do(func() {
-		res := certutil.ParsePEMResult(chromeRootStorePEM)
-		if res.Skipped != 0 || len(res.Certs) != len(chromeRootStoreSHA256) {
-			chromeRootsErr = fmt.Errorf("chrome: embedded Chrome Root Store has %d certificates (%d unreadable), want %d", len(res.Certs), res.Skipped, len(chromeRootStoreSHA256))
-			return
-		}
-		chromeRoots = res.Certs
-	})
-	return chromeRoots, chromeRootsErr
+	res := certutil.ParsePEMResult(chromeRootStorePEM)
+	if res.Skipped != 0 || len(res.Certs) != len(chromeRootStoreSHA256) {
+		return nil, fmt.Errorf("chrome: embedded Chrome Root Store has %d certificates (%d unreadable), want %d", len(res.Certs), res.Skipped, len(chromeRootStoreSHA256))
+	}
+	return res.Certs, nil
 }
 
 // chromeRootStore lists the roots Chrome trusts for public TLS, from an
@@ -79,11 +88,7 @@ func (chromeRootStore) List(opts *ListOptions) ([]*x509.Certificate, error) {
 	if opts != nil && !opts.Trusted {
 		return nil, nil
 	}
-	certs, err := chromeRootCerts()
-	if err != nil {
-		return nil, err
-	}
-	return append([]*x509.Certificate(nil), certs...), nil
+	return chromeRootCerts()
 }
 
 func (chromeRootStore) GetInfo() *Info {
@@ -98,14 +103,14 @@ func (chromeRootStore) GetInfo() *Info {
 	}
 }
 
-func (chromeRootStore) Add([]*x509.Certificate) error { return ErrChromeRootStoreReadOnly }
+func (chromeRootStore) Add([]*x509.Certificate) error { return chromeReadOnlyError() }
 
-func (chromeRootStore) Remove(allowlist.Allowlist) error { return ErrChromeRootStoreReadOnly }
+func (chromeRootStore) Remove(allowlist.Allowlist) error { return chromeReadOnlyError() }
 
-func (chromeRootStore) Backup() error { return ErrChromeRootStoreReadOnly }
+func (chromeRootStore) Backup() error { return chromeReadOnlyError() }
 
-func (chromeRootStore) Restore(string) error { return ErrChromeRootStoreReadOnly }
+func (chromeRootStore) Restore(string) error { return chromeReadOnlyError() }
 
 func (chromeRootStore) GetLatestBackup() (string, error) {
-	return "", fmt.Errorf("%w: %w", ErrChromeRootStoreReadOnly, ErrNoBackupFound)
+	return "", fmt.Errorf("%w: %w", chromeReadOnlyError(), ErrNoBackupFound)
 }

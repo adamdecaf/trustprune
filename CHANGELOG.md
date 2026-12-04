@@ -12,7 +12,7 @@
 
 ### Changed
 
-- On macOS and Windows, `add`, `allowlist`, `backup`, and `restore` with `--app chrome` exit 1 and say the Chrome Root Store is read-only. They used to act on the operating system's store under the Chrome name, which is not where Chrome gets its public roots. Run them without `--app` to change the platform store.
+- On macOS and Windows, `add`, `allowlist`, `backup`, and `restore` with `--app chrome` exit 1 and say the Chrome Root Store is read-only. They used to act on the operating system's store under the Chrome name, which is not where Chrome gets its public roots. On macOS, run them without `--app` to change the platform store. On Windows the platform store does not support them either.
 
 ### Fixed
 

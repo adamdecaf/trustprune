@@ -48,7 +48,10 @@ func ChromeStore() Store {
 
 // chromeMissingLooked says what ChromeStore searched for on this OS.
 func chromeMissingLooked() string {
-	return "NSS database at ~/.pki/nssdb"
+	if runtime.GOOS == "linux" {
+		return "NSS database at ~/.pki/nssdb"
+	}
+	return "supported Chrome trust store on " + runtime.GOOS + " (Chrome uses NSS on Linux and its own root store on macOS and Windows)"
 }
 
 func chromeVersion() string {

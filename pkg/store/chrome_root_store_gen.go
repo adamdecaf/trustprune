@@ -206,7 +206,8 @@ var chromeRootStoreSHA256 = []string{
 	if err := os.WriteFile(*outGo, formatted, 0o644); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("chrome root store v%d: %d roots, commit %s\n", version, len(want), *commit)
+	fmt.Printf("chrome root store v%d: %d roots\n", version, len(want))
+	fmt.Printf("offline pins for make generate:\n  -commit %s -date %s -certs-blob %s -textproto-blob %s\n", *commit, *date, *certsBlob, *textprotoBlob)
 }
 
 func mustRead(path string) []byte {
@@ -290,10 +291,11 @@ func fetchFiles(dir string) (commit, date, certsBlob, textprotoBlob string, err 
 		err = fmt.Errorf("commit %s has no root_store files", commit)
 		return
 	}
-	if err = os.MkdirAll(dir, 0o755); err != nil {
-		return
-	}
-	for _, name := range []string{"root_store.certs", "root_store.textproto"} {
+	// Download and decode both files before touching dir, so a failed
+	// download cannot leave a new certs file next to the old textproto.
+	names := []string{"root_store.certs", "root_store.textproto"}
+	contents := make(map[string][]byte)
+	for _, name := range names {
 		var b64 []byte
 		b64, err = get(fmt.Sprintf("%s/%s/%s/%s?format=TEXT", gitilesBase, commit, storeDir, name))
 		if err != nil {
@@ -304,9 +306,36 @@ func fetchFiles(dir string) (commit, date, certsBlob, textprotoBlob string, err 
 		if err != nil {
 			return
 		}
-		if err = os.WriteFile(filepath.Join(dir, name), bs, 0o644); err != nil {
+		contents[name] = bs
+	}
+	if err = os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	tmp := make(map[string]string)
+	defer func() {
+		for _, p := range tmp {
+			os.Remove(p) // only exists if a rename did not happen
+		}
+	}()
+	for _, name := range names {
+		var f *os.File
+		f, err = os.CreateTemp(dir, name+".tmp*")
+		if err != nil {
 			return
 		}
+		tmp[name] = f.Name()
+		_, werr := f.Write(contents[name])
+		cerr := f.Close()
+		if werr != nil || cerr != nil {
+			err = fmt.Errorf("writing %s: %v %v", name, werr, cerr)
+			return
+		}
+	}
+	for _, name := range names {
+		if err = os.Rename(tmp[name], filepath.Join(dir, name)); err != nil {
+			return
+		}
+		delete(tmp, name)
 	}
 	return
 }
