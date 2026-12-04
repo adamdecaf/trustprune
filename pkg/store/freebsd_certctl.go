@@ -347,13 +347,35 @@ func (s freebsdStore) rehash() error {
 // destFingerprints is the set of certificates currently in /etc/ssl/certs
 // (or the configured dest). Used to tell a finished rehash that exited
 // nonzero on 13.x/14.2 from a rehash that did not apply.
+func isCertctlHashName(name string) bool {
+	dot := strings.LastIndex(name, ".")
+	if dot <= 0 || dot == len(name)-1 {
+		return false
+	}
+	for _, c := range name[:dot] {
+		hex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		if !hex {
+			return false
+		}
+	}
+	for _, c := range name[dot+1:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func (s freebsdStore) destFingerprints() (map[string]struct{}, error) {
 	files, err := scanCertDir(s.layout.certDest, freebsdLayout{anyName: true, allCerts: true}, map[string]struct{}{})
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]struct{}, len(files))
+	out := make(map[string]struct{})
 	for _, f := range files {
+		if !isCertctlHashName(filepath.Base(f.path)) {
+			continue
+		}
 		out[certutil.GetHexSHA256Fingerprint(*f.cert)] = struct{}{}
 	}
 	return out, nil
@@ -417,15 +439,34 @@ func certctlStartError(err error) bool {
 	return !errors.As(err, &exit)
 }
 
+// legacySkipExit is the 13.x and 14.0–14.2 script, which can exit 1 after
+// a finished rehash when the last trusted file was skipped as untrusted.
+func (l freebsdLayout) legacySkipExit() bool {
+	major, minor := freebsdVersionParts(l.version)
+	return major == 13 || (major == 14 && minor < 3)
+}
+
+func certctlExitCode(err error) (int, bool) {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return 0, false
+	}
+	code := exit.ExitCode()
+	if code < 0 { // killed by a signal
+		return code, false
+	}
+	return code, true
+}
+
 func (s freebsdStore) rehashUnlessApplied(added, removed []*x509.Certificate) error {
 	err := s.rehash()
 	if err == nil {
 		return nil
 	}
-	if certctlStartError(err) || !s.destHasExpected(added, removed) {
-		return err
+	if code, ran := certctlExitCode(err); ran && code == 1 && s.layout.legacySkipExit() && s.destHasExpected(added, removed) {
+		return nil
 	}
-	return nil
+	return err
 }
 
 // repairRehash runs certctl rehash after a failed change was undone, so

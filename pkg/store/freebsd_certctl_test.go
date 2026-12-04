@@ -1085,3 +1085,43 @@ func TestFreebsdAdd_CertctlPermissionErrorIsNotSuccess(t *testing.T) {
 		t.Fatal("permission error starting certctl must not be treated as success")
 	}
 }
+
+func TestFreebsd15_RehashExitIsNeverSkipSuccess(t *testing.T) {
+	e := newFreebsdEnv15(t)
+	certs := freebsdTestCerts(t, 1)
+	e.rehashErr = commandExitError(1)
+	e.onRehash = func() {
+		writeFreebsdPEM(t, e.store.layout.certDest, certutil.GetHexSHA256Fingerprint(*certs[0])+".0", certs[0])
+	}
+	if err := e.store.Add(certs); err == nil {
+		t.Fatal("FreeBSD 15 must not treat a nonzero certctl exit as success")
+	}
+}
+
+func TestFreebsdAdd_RehashExit3IsNotSkipSuccess(t *testing.T) {
+	e := newFreebsdEnv(t) // 14.2
+	certs := freebsdTestCerts(t, 1)
+	e.rehashErr = commandExitError(3)
+	e.onRehash = func() {
+		writeFreebsdPEM(t, e.store.layout.certDest, certutil.GetHexSHA256Fingerprint(*certs[0])+".0", certs[0])
+	}
+	if err := e.store.Add(certs); err == nil {
+		t.Fatal("exit status 3 must not be treated as the legacy skip exit")
+	}
+}
+
+func TestIsCertctlHashName(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]bool{
+		"05a6db38.0":  true,
+		"ABCDEF01.12": true,
+		"ca.pem":      false,
+		"foo.1":       false,
+		".0":          false,
+		"ab.":         false,
+	} {
+		if got := isCertctlHashName(name); got != want {
+			t.Errorf("isCertctlHashName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
