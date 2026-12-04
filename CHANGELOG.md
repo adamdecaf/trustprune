@@ -9,6 +9,8 @@
 
 ### Fixed
 
+- Trailing-slash docs URLs such as `/usage/`, `/platforms/`, and `/basics/` redirect to the existing pages instead of returning 404. `/usage` and `/usage.html` are unchanged.
+
 - `gen-allowlist --help` lists every supported `--from` source, including Chromium-family browsers such as `brave`, `edge`, and `chrome-beta`.
 
 - `gen-allowlist --from` with an unknown source prints the valid sources and exits 2, and writes no allowlist. A typo next to a valid source is rejected the same way.

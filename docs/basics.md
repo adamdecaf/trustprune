@@ -3,6 +3,8 @@ layout: default
 title: Basics
 description: "A walkthrough of list, add, backup, allowlist, restore, and connect, including dry-run, before you change a live CA store."
 nav_order: 3
+redirect_from:
+  - /basics/
 ---
 
 # Basics

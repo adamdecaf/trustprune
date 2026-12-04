@@ -3,6 +3,8 @@ layout: default
 title: Allowlists
 description: "Allowlist file format, hosted baseline downloads, gen-allowlist, and built-in denylist and blocklist behavior."
 nav_order: 5
+redirect_from:
+  - /allowlists/
 ---
 
 # Allowlists

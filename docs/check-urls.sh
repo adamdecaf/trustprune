@@ -8,22 +8,24 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 base="${BASE_URL:-}"
 site="${root}/docs/_site"
 
+# Trailing-slash aliases such as /usage/ are redirect stubs from
+# jekyll-redirect-from. They must keep working alongside /usage and /usage.html.
 paths=(
   /
   /index.html
-  /install /install.html
-  /basics /basics.html
-  /usage /usage.html
-  /allowlists /allowlists.html
-  /backup-restore /backup-restore.html
-  /platforms /platforms.html
-  /why /why.html
-  /blog /blog.html
-  /whitelists /whitelists.html
+  /install /install/ /install.html
+  /basics /basics/ /basics.html
+  /usage /usage/ /usage.html
+  /allowlists /allowlists/ /allowlists.html
+  /backup-restore /backup-restore/ /backup-restore.html
+  /platforms /platforms/ /platforms.html
+  /why /why/ /why.html
+  /blog /blog/ /blog.html
+  /whitelists /whitelists/ /whitelists.html
   /research /research/ /research/index.html
-  /research/pdf-readers /research/pdf-readers.html
-  /research/ios /research/ios.html
-  /research/android /research/android.html
+  /research/pdf-readers /research/pdf-readers/ /research/pdf-readers.html
+  /research/ios /research/ios/ /research/ios.html
+  /research/android /research/android/ /research/android.html
   /papers /papers/ /papers/index.html
   /papers/on-removing-unused-certs.pdf
   /llms.txt
@@ -47,6 +49,9 @@ for path in "${paths[@]}"; do
     # Map URL path to a file under _site.
     if [[ "$path" == "/" ]]; then
       file="${site}/index.html"
+    elif [[ "$path" == */ ]]; then
+      # trailing slash: directory index (page or redirect stub)
+      file="${site}${path}index.html"
     elif [[ "$path" == *.html ]]; then
       file="${site}${path}"
     else
@@ -91,5 +96,37 @@ else
   echo "FAIL missing $stub"
   fail=1
 fi
+
+# Source pages that are served as foo.html must declare a trailing-slash
+# alias so /foo/ does not 404 on GitHub Pages.
+slash_aliases=(
+  /install/
+  /basics/
+  /usage/
+  /allowlists/
+  /backup-restore/
+  /platforms/
+  /why/
+  /blog/
+  /whitelists/
+  /research/android/
+  /research/ios/
+  /research/pdf-readers/
+)
+for alias in "${slash_aliases[@]}"; do
+  src="${root}/docs${alias%/}.md"
+  if [[ ! -f "$src" ]]; then
+    echo "FAIL missing $src (for $alias)"
+    fail=1
+    continue
+  fi
+  fm=$(awk 'NR==1 && /^---$/ {p=1; next} p && /^---$/ {exit} p' "$src")
+  if ! grep -q '^redirect_from:' <<<"$fm" || ! grep -Fq -- "$alias" <<<"$fm"; then
+    echo "FAIL $src missing redirect_from $alias"
+    fail=1
+  else
+    echo "OK   front matter $src → $alias"
+  fi
+done
 
 exit "$fail"

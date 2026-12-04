@@ -4,6 +4,8 @@ title: Android (research)
 description: "How Android system and user CA stores work, and a guide-only path to audit or disable roots with trustprune."
 parent: Research
 nav_order: 1
+redirect_from:
+  - /research/android/
 ---
 
 # Android trusted roots
