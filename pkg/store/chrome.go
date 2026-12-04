@@ -36,11 +36,8 @@ var (
 func ChromeStore() Store {
 	switch runtime.GOOS {
 	case "darwin", "windows":
-		// we need to wrap the platform store and override GetInfo() for
-		// chrome's name/version
-		return chromeStore{
-			Platform(),
-		}
+		// Chrome verifies against its own root store here, not the OS store.
+		return chromeRootStore{}
 	case "linux":
 		if where, ok := locateChromeNSS(file.HomeDir()); ok {
 			return NssStore("chrome", chromeVersion(), where)
@@ -54,32 +51,7 @@ func chromeMissingLooked() string {
 	if runtime.GOOS == "linux" {
 		return "NSS database at ~/.pki/nssdb"
 	}
-	return "Chrome trust store on " + runtime.GOOS
-}
-
-type chromeStore struct {
-	Store
-}
-
-var (
-	_ Store    = chromeStore{}
-	_ Lister   = chromeStore{}
-	_ Modifier = chromeStore{}
-	_ Saver    = chromeStore{}
-	_ Informer = chromeStore{}
-)
-
-func (s chromeStore) GetInfo() *Info {
-	info := &Info{
-		Name:    "Chrome",
-		Version: chromeVersion(),
-	}
-	if s.Store != nil {
-		if inner := s.Store.GetInfo(); inner != nil {
-			info.Path = inner.Path
-		}
-	}
-	return info
+	return "supported Chrome trust store on " + runtime.GOOS + " (Chrome uses NSS on Linux and its own root store on macOS and Windows)"
 }
 
 func chromeVersion() string {

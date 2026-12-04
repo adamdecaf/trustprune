@@ -9,8 +9,8 @@ https://raw.githubusercontent.com/mozilla-firefox/firefox/main/security/nss/lib/
 That file is subject to the Mozilla Public License, v. 2.0. You can obtain
 a copy of the license at https://www.mozilla.org/MPL/2.0/.
 
-This product includes certificate fingerprints derived from the Chromium
-project (net/data/ssl/blocklist), distributed under the following license:
+This product includes certificates and certificate fingerprints derived from the Chromium
+project (net/data/ssl/blocklist and net/data/ssl/chrome_root_store), distributed under the following license:
 
 Copyright 2015 The Chromium Authors
 

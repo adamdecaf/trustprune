@@ -416,6 +416,9 @@ func connectVerifyHint(err error, fp, app, storePath, bundle string) string {
 
 	var unknown x509.UnknownAuthorityError
 	if errors.As(err, &unknown) && fp != "" {
+		if store.ReadOnlyApp(app) {
+			return "the Chrome Root Store is built into Chrome and read-only, so a missing CA cannot be added to it"
+		}
 		return connectTrustHint(fp, app, storePath, bundle)
 	}
 	return ""

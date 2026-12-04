@@ -18,6 +18,7 @@
 package store
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
@@ -37,7 +38,7 @@ func TestFreebsdGuest_ListAndDetect(t *testing.T) {
 	}
 	t.Logf("%d trusted certificates", len(certs))
 
-	st := detectPlatform()
+	st := detectFreebsd(hostFreebsdLayout(), runtime.GOOS)
 	if !st.Found || st.Path == "" {
 		t.Fatalf("detectPlatform: %+v", st)
 	}

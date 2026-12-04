@@ -155,9 +155,14 @@ func TestAllowlist_NoBackupRefusesBeforeWrite(t *testing.T) {
 				if err == nil {
 					t.Fatal("expected an error with no backup")
 				}
-				if runtime.GOOS == "windows" && (app == "" || app == "chrome") {
+				if runtime.GOOS == "windows" && app == "" {
 					if !errors.Is(err, store.ErrWindowsNotImplemented) {
 						t.Fatalf("got %v, want ErrWindowsNotImplemented", err)
+					}
+				} else if app == "chrome" && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
+					// The Chrome Root Store is built in and read-only here.
+					if !errors.Is(err, store.ErrChromeRootStoreReadOnly) {
+						t.Fatalf("got %v, want ErrChromeRootStoreReadOnly", err)
 					}
 				} else if app == "java" && (strings.Contains(err.Error(), "never found java") || strings.Contains(err.Error(), "has no cacerts")) {
 					// No JDK keystore on this machine: still refused, nothing written.
@@ -722,5 +727,32 @@ func TestNormalizeAllowlistFormat(t *testing.T) {
 		if err != nil || got != tc.want {
 			t.Errorf("%q = %q, %v, want %q", tc.in, got, err, tc.want)
 		}
+	}
+}
+
+// readOnlyBackupStore reports its backup lookup the way the Chrome Root
+// Store does: read-only, which also means no backup exists.
+type readOnlyBackupStore struct {
+	noWriteStore
+}
+
+func (s *readOnlyBackupStore) GetLatestBackup() (string, error) {
+	return "", fmt.Errorf("%w: %w", store.ErrChromeRootStoreReadOnly, store.ErrNoBackupFound)
+}
+
+// allowlist on a read-only store returns that error as is, not the "run
+// trustprune backup" hint, which could never be followed.
+func TestAllowlist_ReadOnlyStoreIsNotAskedForBackup(t *testing.T) {
+	_, _, alPath := allowlistNoBackupEnv(t)
+	g := &readOnlyBackupStore{}
+	err := allowlistStore(g, "chrome", alPath, allowlist.FetchOptions{}, nil)
+	if !errors.Is(err, store.ErrChromeRootStoreReadOnly) {
+		t.Fatalf("got %v, want ErrChromeRootStoreReadOnly", err)
+	}
+	if strings.Contains(err.Error(), "run: trustprune backup") {
+		t.Fatalf("error suggests a backup that can't be made: %v", err)
+	}
+	if g.removed {
+		t.Fatal("Remove was called")
 	}
 }

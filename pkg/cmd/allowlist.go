@@ -75,7 +75,7 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 		label = runtime.GOOS
 	}
 	latest, err := s.GetLatestBackup()
-	if errors.Is(err, store.ErrWindowsNotImplemented) {
+	if errors.Is(err, store.ErrWindowsNotImplemented) || errors.Is(err, store.ErrChromeRootStoreReadOnly) {
 		return err
 	}
 	if errors.Is(err, store.ErrNoBackupFound) {

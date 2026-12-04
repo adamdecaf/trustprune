@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 GOARCH ?= $(shell go env GOARCH)
 
-.PHONY: build check test dist linux osx win lint coverage-floor leaks leaks-git generate allowlists denylists web-allowlist
+.PHONY: build check test dist linux osx win lint coverage-floor leaks leaks-git generate allowlists denylists web-allowlist chrome-root-store
 
 linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) go build -trimpath -o bin/trustprune-linux-$(GOARCH) github.com/adamdecaf/trustprune
@@ -116,8 +116,19 @@ generate:
 	CGO_ENABLED=0 go run pkg/allowlist/mozilla_blocklist_gen.go
 	CGO_ENABLED=0 go run pkg/allowlist/apple_blocklist_gen.go -file pkg/allowlist/testdata/apple-blocked-certificates.html
 	CGO_ENABLED=0 go run pkg/allowlist/onecrl_gen.go -file pkg/allowlist/testdata/onecrl-records.json.gz -etag 1795116559417 -date 2026-11-19T19:29:19Z
+	CGO_ENABLED=0 go run pkg/store/chrome_root_store_gen.go -commit 03b9cad96af1bffa513852cb4274dc701c0ae263 -date 2026-12-04T17:08:57Z -certs-blob d074dff60cee494c6c345eb17d78d038db79e0d4 -textproto-blob a01872f9a137448d26065c32e1035373610fb0f4
 	$(MAKE) denylists
 	$(MAKE) allowlists
+
+# chrome-root-store downloads the current Chrome Root Store from Chromium main
+# (net/data/ssl/chrome_root_store) into pkg/store/testdata/chrome_root_store,
+# verifies every certificate against the store's SHA-256 list and the files
+# against Gitiles' git blob ids, and rewrites the embedded snapshot. It prints
+# the -commit, -date, -certs-blob and -textproto-blob flags on success. Copy
+# all four into the generate target above, which rebuilds the same snapshot
+# offline. It is not part of make generate.
+chrome-root-store:
+	CGO_ENABLED=0 go run pkg/store/chrome_root_store_gen.go -fetch
 
 # generate refreshes embedded blocklists and allowlists from checked-in
 # testdata. It does not download. The Chromium target uses
@@ -128,6 +139,8 @@ generate:
 # 2026-11-19T19:29:19Z). The Microsoft disabled list uses
 # pkg/allowlist/testdata/microsoft-included-ca-certificates.csv
 # (CCADB Microsoft Included CA Certificate Report, as of 2026-11-28).
+# The Chrome Root Store snapshot uses pkg/store/testdata/chrome_root_store
+# (Chromium src commit 03b9cad96af1bffa513852cb4274dc701c0ae263, version 45).
 
 # denylists writes CCADB Mozilla Removed CA Certificate Report fingerprints
 # and Microsoft Trusted Root Program Disabled CA fingerprints (from the
