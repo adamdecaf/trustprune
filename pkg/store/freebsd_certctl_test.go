@@ -19,6 +19,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -152,10 +153,10 @@ func TestFreebsdMajor(t *testing.T) {
 func TestFreebsdLayoutFor(t *testing.T) {
 	t.Parallel()
 	l := freebsdLayoutFor("/opt", "14.2-RELEASE")
-	if l.addDir != filepath.Join("/opt", "share/certs") || l.distrustDir != filepath.Join("/opt", "etc/ssl/blacklisted") {
+	if l.addDir != "/opt/share/certs" || l.distrustDir != "/opt/etc/ssl/blacklisted" {
 		t.Fatalf("localbase not used: %+v", l)
 	}
-	if got := freebsdLayoutFor("", "").addDir; got != filepath.Join("/usr/local", "share/certs") {
+	if got := freebsdLayoutFor("", "").addDir; got != "/usr/local/share/certs" {
 		t.Fatalf("default localbase: %s", got)
 	}
 	// The distrust directory must be one certctl rehash scans.
@@ -943,10 +944,13 @@ func TestFreebsdBackup_StatErrorIsNotRecordedEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(blocked, 0o755) })
-	if _, err := os.Stat(blocked); err == nil {
-		t.Skip("this process can stat a 000 directory")
+	// Stat the directory itself can succeed when the parent is searchable;
+	// a child path requires search permission on blocked.
+	child := filepath.Join(blocked, "untrusted")
+	if _, err := os.Stat(child); err == nil {
+		t.Skip("this process can stat through a 000 directory")
 	}
-	e.store.layout.distrustDir = blocked
+	e.store.layout.distrustDir = child
 	err := e.store.Backup()
 	if err == nil || !strings.Contains(err.Error(), "stat") {
 		t.Fatalf("want stat error, got %v", err)
@@ -969,7 +973,7 @@ func TestFreebsdLayoutFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.addDir != filepath.Join("/opt/local", "share/certs") {
+	if l.addDir != "/opt/local/share/certs" {
 		t.Fatalf("LOCALBASE not applied: %s", l.addDir)
 	}
 	if !equalStrings(l.trusted, []string{"/custom/trusted"}) || l.certDest != "/custom/certs" {
@@ -1011,5 +1015,48 @@ func TestFreebsdBackup_FollowsFileSymlink(t *testing.T) {
 	got, err := certutil.FromFile(copied)
 	if err != nil || len(got) != 1 || certutil.GetHexSHA256Fingerprint(*got[0]) != certutil.GetHexSHA256Fingerprint(*certs[0]) {
 		t.Fatalf("copied content: len=%d err=%v", len(got), err)
+	}
+}
+
+func TestFreebsdAllowlist_MissingDestDoesNotHideRehashFailure(t *testing.T) {
+	e := newFreebsdEnv(t)
+	certs := freebsdTestCerts(t, 2)
+	writeFreebsdPEM(t, e.store.layout.trusted[0], "a.pem", certs[0])
+	writeFreebsdPEM(t, e.store.layout.trusted[0], "b.pem", certs[1])
+	e.rehashErr = errors.New("exit status 1")
+	// No kept certificates, and certDest does not exist.
+	if err := e.store.Remove(allowlist.Allowlist{}); err == nil {
+		t.Fatal("missing dest must not count as a successful rehash")
+	}
+	if names, _ := listDirBasenames(e.store.layout.distrustDir); len(names) != 0 {
+		t.Fatalf("distrust files should have been rolled back: %v", names)
+	}
+}
+
+func TestFreebsdAdd_CertctlStartFailureIsNotSuccess(t *testing.T) {
+	e := newFreebsdEnv(t)
+	certs := freebsdTestCerts(t, 1)
+	// dest already has the cert, but certctl never ran.
+	writeFreebsdPEM(t, e.store.layout.certDest, certutil.GetHexSHA256Fingerprint(*certs[0])+".0", certs[0])
+	e.rehashErr = &exec.Error{Name: e.store.layout.certctl, Err: exec.ErrNotFound}
+	if err := e.store.Add(certs); err == nil || !certctlStartError(err) && !strings.Contains(err.Error(), "not found") && !strings.Contains(err.Error(), "certctl") {
+		t.Fatalf("start failure should be an error, got %v", err)
+	}
+}
+
+func TestFreebsdAllowlist_SkipExitSucceedsWhenDestMatches(t *testing.T) {
+	e := newFreebsdEnv(t)
+	certs := freebsdTestCerts(t, 2)
+	writeFreebsdPEM(t, e.store.layout.trusted[0], "a.pem", certs[0])
+	writeFreebsdPEM(t, e.store.layout.trusted[0], "b.pem", certs[1])
+	e.rehashErr = errors.New("exit status 1")
+	e.onRehash = func() {
+		writeFreebsdPEM(t, e.store.layout.certDest, certutil.GetHexSHA256Fingerprint(*certs[0])+".0", certs[0])
+	}
+	if err := e.store.Remove(allowlist.FromCertificates(certs[:1])); err != nil {
+		t.Fatalf("finished rehash with skip exit should succeed: %v", err)
+	}
+	if names, _ := listDirBasenames(e.store.layout.distrustDir); len(names) != 1 {
+		t.Fatalf("distrust files were rolled back: %v", names)
 	}
 }

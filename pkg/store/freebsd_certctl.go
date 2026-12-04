@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -117,17 +118,17 @@ func freebsdLayoutFor(localbase, version string) freebsdLayout {
 		certctl: "/usr/sbin/certctl",
 		trusted: []string{
 			"/usr/share/certs/trusted",
-			filepath.Join(localbase, "share/certs"),
-			filepath.Join(localbase, "etc/ssl/certs"),
+			path.Join(localbase, "share/certs"),
+			path.Join(localbase, "etc/ssl/certs"),
 		},
 		untrusted: []string{
 			"/usr/share/certs/untrusted",
-			filepath.Join(localbase, "etc/ssl/untrusted"),
-			filepath.Join(localbase, "etc/ssl/blacklisted"),
+			path.Join(localbase, "etc/ssl/untrusted"),
+			path.Join(localbase, "etc/ssl/blacklisted"),
 		},
 		certDest:    "/etc/ssl/certs",
-		addDir:      filepath.Join(localbase, "share/certs"),
-		distrustDir: filepath.Join(localbase, "etc/ssl/blacklisted"),
+		addDir:      path.Join(localbase, "share/certs"),
+		distrustDir: path.Join(localbase, "etc/ssl/blacklisted"),
 		version:     version,
 		needRoot:    true,
 	}
@@ -136,7 +137,7 @@ func freebsdLayoutFor(localbase, version string) freebsdLayout {
 	case major == 13:
 		l.untrusted = []string{
 			"/usr/share/certs/blacklisted",
-			filepath.Join(localbase, "etc/ssl/blacklisted"),
+			path.Join(localbase, "etc/ssl/blacklisted"),
 		}
 	case major == 14 && minor >= 3:
 		l.recursive = true
@@ -147,17 +148,17 @@ func freebsdLayoutFor(localbase, version string) freebsdLayout {
 		l.anyName = true
 		l.trusted = []string{
 			"/usr/share/certs/trusted",
-			filepath.Join(localbase, "share/certs/trusted"),
-			filepath.Join(localbase, "share/certs"),
+			path.Join(localbase, "share/certs/trusted"),
+			path.Join(localbase, "share/certs"),
 		}
 		// /etc/ssl/blacklisted is the legacy directory 15 still reads.
 		l.untrusted = []string{
 			"/usr/share/certs/untrusted",
-			filepath.Join(localbase, "share/certs/untrusted"),
+			path.Join(localbase, "share/certs/untrusted"),
 			"/etc/ssl/blacklisted",
 		}
-		l.addDir = filepath.Join(localbase, "share/certs/trusted")
-		l.distrustDir = filepath.Join(localbase, "share/certs/untrusted")
+		l.addDir = path.Join(localbase, "share/certs/trusted")
+		l.distrustDir = path.Join(localbase, "share/certs/untrusted")
 	}
 	return l
 }
@@ -362,6 +363,9 @@ func (s freebsdStore) destHasExpected(added, removed []*x509.Certificate) bool {
 	if len(added) == 0 && len(removed) == 0 {
 		return false
 	}
+	if _, err := os.Stat(s.layout.certDest); err != nil {
+		return false
+	}
 	fps, err := s.destFingerprints()
 	if err != nil {
 		return false
@@ -380,6 +384,9 @@ func (s freebsdStore) destHasExpected(added, removed []*x509.Certificate) bool {
 }
 
 func (s freebsdStore) destMatches(want []*x509.Certificate) bool {
+	if _, err := os.Stat(s.layout.certDest); err != nil {
+		return false
+	}
 	fps, err := s.destFingerprints()
 	if err != nil {
 		return false
@@ -402,12 +409,29 @@ func (s freebsdStore) destMatches(want []*x509.Certificate) bool {
 // rehashUnlessApplied runs certctl rehash. A nonzero exit is success when
 // the destination already contains added and no longer contains removed,
 // which is how 13.x and 14.0–14.2 report a skipped untrusted certificate.
+func certctlStartError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var ee *exec.Error
+	if errors.As(err, &ee) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "executable file not found") ||
+		strings.Contains(msg, "no such file or directory") ||
+		strings.Contains(msg, "The system cannot find the file")
+}
+
 func (s freebsdStore) rehashUnlessApplied(added, removed []*x509.Certificate) error {
 	err := s.rehash()
-	if err == nil || s.destHasExpected(added, removed) {
+	if err == nil {
 		return nil
 	}
-	return err
+	if certctlStartError(err) || !s.destHasExpected(added, removed) {
+		return err
+	}
+	return nil
 }
 
 // repairRehash runs certctl rehash after a failed change was undone, so
