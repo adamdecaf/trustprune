@@ -192,9 +192,11 @@ func (s opensslStore) addToDir(dir string, certs []*x509.Certificate) error {
 		return nil
 	}
 	reportAlreadyPresent(present)
-	if len(add) == 0 {
+	if len(add) == 0 && len(present) == 0 {
 		return nil
 	}
+	// When every cert is already on disk, still rehash so a retry after
+	// a failed rehash can finish without writing a second copy.
 	if _, _, ok := rehashInvoke(dir); !ok {
 		return errors.New("unable to find openssl c_rehash binary")
 	}
