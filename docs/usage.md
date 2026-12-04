@@ -435,7 +435,7 @@ trustprune gen-allowlist --out allowlist.yaml --hosts example.com --no-presets -
 | `--hosts <hosts>` | Comma-separated hostnames or https URLs to include (`example.com` becomes `https://example.com`) |
 | `--presets <names>` | Comma-separated preset names to include (default: this OS platform preset). Names: `apple`, `apt`, `darwin`, `linux`, `macos`, `macos-update`, `windows`, `windows-update` |
 | `--no-presets` | Do not include the default platform preset |
-| `--from <types>` | Comma-separated sources: `browser` / `browsers` (every browser listed here), `chrome`, `chrome-beta`, `chromium`, `brave`, `edge`, `vivaldi`, `arc`, `opera`, `firefox`, `safari`, `file` |
+| `--from <types>` | Comma-separated sources: `browser` / `browsers` (every browser listed here), `chrome`, `chrome-beta`, `chromium`, `brave`, `edge`, `vivaldi`, `arc`, `opera`, `firefox`, `safari`, `file`. `gen-allowlist --help` lists the same names |
 | `--file <path>` | Newline- or comma-delimited URLs (plain text or gzip CSV-style “top N” lists) |
 | `-v`, `--verbose` | Show full fingerprints in the summary table. The default prints the first 16 characters |
 | `--stats` | Print connection and timing stats to stderr after hosts are dialed. The summary table is unchanged. The block lists URLs read, unique hosts, TLS attempts, successes, and failures (failed hosts, at most 20), hosts answered from a CA already recorded for that name, total and average DNS and connect+TLS times, unique roots, and wall time. Omitted when `--stats` is not set |

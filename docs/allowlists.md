@@ -205,7 +205,7 @@ Generation verifies chains against the system trust store, not against a PEM bun
 
 ### Browser history
 
-Either all browsers `--from browser` or specific browsers `--from chrome`. An unknown `--from` value is a usage error (exit 2) that lists the valid sources and writes no allowlist.
+Either all browsers `--from browser` or a specific browser such as `--from chrome`, `--from brave`, or `--from firefox`. `gen-allowlist --help` lists every supported `--from` source, including `chrome-beta`, `chromium`, `edge`, `vivaldi`, `arc`, `opera`, and `safari`. An unknown `--from` value is a usage error (exit 2) that lists the valid sources and writes no allowlist.
 
 ```
 $ trustprune gen-allowlist --from browser --out wh.yaml
