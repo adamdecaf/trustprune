@@ -161,7 +161,7 @@ There is no stock `adb` command for steps 1–3. The screen names move on vendor
 
 ## What could be automated (only on rooted or managed devices)
 
-Not the default, and not implemented.
+Not the default. trustprune has no code for this.
 
 On a rooted phone, or on a `userdebug` image where `adb root` is accepted:
 

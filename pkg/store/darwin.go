@@ -522,8 +522,8 @@ func defaultCertTrustPolicy(certPath string, cert *x509.Certificate) error {
 	return nil
 }
 
-// No idea why, but there are some Apple certificates which don't get allowlisted.
-// For now, let's force them to be fixed up
+// Some Apple roots are not picked up by the normal restore path, so restore
+// re-adds these explicitly (see getAppleRootCertificates).
 var appleRootFingerprints = []string{
 	"b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024", // CN=Apple Root CA
 	"c2b9b042dd57830e7d117dac55ac8ae19407d38e41d88f3215bc3a890444a050", // CN=Apple Root CA - G2
@@ -558,8 +558,6 @@ func (c *appleRoot) cleanup() error {
 
 // getAppleRootCertificates returns the known Apple roots so they can be explicitly restored along with
 // anything from the system roots.
-//
-// TODO(adam): Figure out why these aren't normally being restored
 func getAppleRootCertificates() []*appleRoot {
 	installed, err := readInstalledCerts(systemRootCertificates)
 	if err != nil {

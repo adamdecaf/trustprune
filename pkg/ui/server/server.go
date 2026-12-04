@@ -26,6 +26,9 @@ import (
 	"time"
 )
 
+// shutdownTimeout bounds how long Stop waits for in-flight requests.
+const shutdownTimeout = 5 * time.Second
+
 var (
 	srv *http.Server
 	wg  sync.WaitGroup
@@ -105,7 +108,9 @@ func Stop() error {
 	wg.Wait()
 
 	if srv != nil {
-		return srv.Shutdown(context.TODO())
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		return srv.Shutdown(ctx)
 	}
 	return nil
 }

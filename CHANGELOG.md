@@ -10,6 +10,12 @@
 
 ### Fixed
 
+- `gen-allowlist --from safari` applies the 90-day window using the real visit times in `History.db`. It stamped every address with the current time before, so old history was never cut off. An address with no recorded visit is skipped.
+
+- `list --ui web` shuts its local server down with a 5-second limit instead of waiting without one.
+
+- `go test` checks that Go code and docs have no stub or "not implemented" message (Windows platform add, allowlist, backup, and restore are the intentional exception, tracked in #556 and #557) and that every TODO names an issue. Unfinished-work notes in the code were resolved or removed, and the permanently skipped placeholder tests were deleted.
+
 - On macOS, `add` exits 1 with an error that names the certificate and includes the `security add-trusted-cert` output when that command fails, instead of reporting success. `--dry-run` still prints the plan and does not run `security`.
 
 - `add` skips a certificate whose SHA-256 is already in an openssl or certifi PEM bundle, an `--app ssl` bundle, or an openssl cert directory, and prints `already present`. `--dry-run` says `already present` instead of `would add` for that certificate, and no second copy is written.

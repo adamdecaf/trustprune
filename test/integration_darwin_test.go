@@ -75,8 +75,9 @@ func TestIntegration__listFromFile(t *testing.T) {
 func TestIntegration__add(t *testing.T) {
 	t.Parallel()
 
-	// don't signal we're done until this test completes
-	defer darwinKeychainWG.Done()
+	// Signal only after every cleanup registered below has run. Cleanups run
+	// in reverse order, so this one runs last, including on skip and failure.
+	t.Cleanup(darwinKeychainWG.Done)
 
 	if !inCI() {
 		t.Skip("not mutating non-CI login keychain")
@@ -96,28 +97,54 @@ func TestIntegration__add(t *testing.T) {
 	}
 	fp := certutil.GetHexSHA256Fingerprint(*certs[0])
 
-	// verify cert doesn't exist already
-	if inPlatformStore(t, fp) {
+	// Verify the cert doesn't exist already, trusted or not. A copy with a
+	// denied trust setting must stop the test before the cleanup below is
+	// registered, so the cleanup never deletes a certificate we didn't add.
+	if platformStoreHas(t, fp, &store.ListOptions{Trusted: true, Untrusted: true}) {
 		name := certutil.StringifyPKIXName(certs[0].Subject)
 		t.Fatalf("cert already in our store, please remove, %s", name)
 	}
+
+	// Remove the certificate and its trust setting when the test ends, even
+	// when an assertion below fails. Cleanup is best effort: a failure is
+	// logged so it can't hide the test's own result.
+	t.Cleanup(func() {
+		abs, err := filepath.Abs(where)
+		if err != nil {
+			abs = where
+		}
+		if out, err := exec.Command("security", "remove-trusted-cert", abs).CombinedOutput(); err != nil {
+			t.Logf("cleanup: security remove-trusted-cert: %v: %s", err, strings.TrimSpace(string(out)))
+		}
+		sha1 := certutil.GetHexSHA1Fingerprint(*certs[0])
+		// Name the login keychain so the delete can't match another keychain
+		// on the search list. Only this test, which runs solely on disposable
+		// CI runners (see inCI), adds a certificate there.
+		login := filepath.Join(file.HomeDir(), "Library", "Keychains", "login.keychain")
+		if out, err := exec.Command("security", "delete-certificate", "-Z", sha1, login).CombinedOutput(); err != nil {
+			t.Logf("cleanup: security delete-certificate: %v: %s", err, strings.TrimSpace(string(out)))
+		}
+	})
 
 	// add cert and verify
 	Trustprune("add", "--file", where).SuccessT(t)
 	if !inPlatformStore(t, fp) {
 		t.Errorf("didn't find added cert, fp=%q", fp)
 	}
-
-	// TODO(adam): delete the certificate we added
 }
 
 func inPlatformStore(t *testing.T, fp string) bool {
 	t.Helper()
+	return platformStoreHas(t, fp, &store.ListOptions{Trusted: true})
+}
+
+// platformStoreHas reports whether the platform store lists a certificate
+// with the given SHA-256 fingerprint under opts.
+func platformStoreHas(t *testing.T, fp string, opts *store.ListOptions) bool {
+	t.Helper()
 
 	// Grab platform certs and verify ours is added
-	found, err := store.Platform().List(&store.ListOptions{
-		Trusted: true,
-	})
+	found, err := store.Platform().List(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,17 +342,6 @@ Output:
 		return fmt.Errorf("error running loadTestSite code, err=%v, output=%s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-func TestIntegration__loadTestSite(t *testing.T) {
-	t.Skip("TODO(adam): fix")
-	t.Parallel()
-
-	if online(t) {
-		if err := loadTestSite(t); err != nil {
-			t.Fatal(err)
-		}
-	}
 }
 
 // Firefox tests

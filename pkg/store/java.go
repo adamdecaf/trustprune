@@ -836,7 +836,6 @@ func (k keytool) getCertificates() ([]*x509.Certificate, error) {
 		return nil, err
 	}
 
-	// TODO(adam): Filter out expired and revoked certs, based on ListOptions
 	certs, err := certutil.ParsePEM(out)
 	if err != nil {
 		return nil, err

@@ -241,7 +241,6 @@ func (s linuxStore) List(_ *ListOptions) ([]*x509.Certificate, error) {
 		return nil, err
 	}
 
-	// TODO(adam): Filter out expired and revoked certs, based on ListOptions
 	certs, err := certutil.ParsePEM(bytes)
 	if err != nil {
 		return nil, err
