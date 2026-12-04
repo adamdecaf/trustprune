@@ -75,8 +75,9 @@ func TestIntegration__listFromFile(t *testing.T) {
 func TestIntegration__add(t *testing.T) {
 	t.Parallel()
 
-	// don't signal we're done until this test completes
-	defer darwinKeychainWG.Done()
+	// Signal only after every cleanup registered below has run. Cleanups run
+	// in reverse order, so this one runs last, including on skip and failure.
+	t.Cleanup(darwinKeychainWG.Done)
 
 	if !inCI() {
 		t.Skip("not mutating non-CI login keychain")
@@ -96,8 +97,10 @@ func TestIntegration__add(t *testing.T) {
 	}
 	fp := certutil.GetHexSHA256Fingerprint(*certs[0])
 
-	// verify cert doesn't exist already
-	if inPlatformStore(t, fp) {
+	// Verify the cert doesn't exist already, trusted or not. A copy with a
+	// denied trust setting must stop the test before the cleanup below is
+	// registered, so the cleanup never deletes a certificate we didn't add.
+	if platformStoreHas(t, fp, &store.ListOptions{Trusted: true, Untrusted: true}) {
 		name := certutil.StringifyPKIXName(certs[0].Subject)
 		t.Fatalf("cert already in our store, please remove, %s", name)
 	}
@@ -128,11 +131,16 @@ func TestIntegration__add(t *testing.T) {
 
 func inPlatformStore(t *testing.T, fp string) bool {
 	t.Helper()
+	return platformStoreHas(t, fp, &store.ListOptions{Trusted: true})
+}
+
+// platformStoreHas reports whether the platform store lists a certificate
+// with the given SHA-256 fingerprint under opts.
+func platformStoreHas(t *testing.T, fp string, opts *store.ListOptions) bool {
+	t.Helper()
 
 	// Grab platform certs and verify ours is added
-	found, err := store.Platform().List(&store.ListOptions{
-		Trusted: true,
-	})
+	found, err := store.Platform().List(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
