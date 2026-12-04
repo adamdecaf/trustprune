@@ -1024,9 +1024,7 @@ func opensslDirRehashPending(dir string, present []*x509.Certificate) bool {
 			fp := certutil.GetHexSHA256Fingerprint(*c)
 			sub := opensslSubjectHashHex(c)
 			if sub == "" {
-				// Cannot verify the subject hash; any cert hash link
-				// pointing at the source file still indicates a finished rehash.
-				found[fp] = struct{}{}
+				// Unverifiable subject hash is not proof that rehash finished.
 				continue
 			}
 			if _, ok := hashes[sub]; ok {

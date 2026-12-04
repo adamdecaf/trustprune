@@ -851,6 +851,44 @@ func TestOpenSSLStore_AddToDirectoryCRLLinkIsPending(t *testing.T) {
 	}
 }
 
+func TestOpenSSLStore_AddToDirectoryUnverifiableHashIsPending(t *testing.T) {
+	opensslTestHome(t)
+	dir := t.TempDir()
+	refuseIfSystemOpenSSL(t, dir)
+	extra := extraExampleCert(t)
+	src := filepath.Join(dir, "company.pem")
+	if err := certutil.ToFile(src, extra); err != nil {
+		t.Fatal(err)
+	}
+	hash := exampleCertSubjectHash(t)
+	if err := os.Symlink(filepath.Base(src), filepath.Join(dir, hash+".0")); err != nil {
+		t.Fatal(err)
+	}
+	if opensslDirRehashPending(dir, extra) {
+		t.Fatal("verified hash link should not be pending")
+	}
+	origLook := opensslLookPath
+	origLibre := libreSSLBinPaths
+	origRehash := openSSLRehashPaths
+	origCLook := cRehashLookPath
+	defer func() {
+		opensslLookPath = origLook
+		libreSSLBinPaths = origLibre
+		openSSLRehashPaths = origRehash
+		cRehashLookPath = origCLook
+	}()
+	opensslLookPath = func(string) (string, error) { return "", errors.New("hidden") }
+	cRehashLookPath = func(string) (string, error) { return "", errors.New("hidden") }
+	libreSSLBinPaths = nil
+	openSSLRehashPaths = nil
+	if opensslSubjectHashHex(extra[0]) != "" {
+		t.Fatal("expected subject hash lookup to fail after hiding openssl")
+	}
+	if !opensslDirRehashPending(dir, extra) {
+		t.Fatal("unverifiable subject hash should leave rehash pending")
+	}
+}
+
 func exampleCertSubjectHash(t *testing.T) string {
 	t.Helper()
 	certs := extraExampleCert(t)
