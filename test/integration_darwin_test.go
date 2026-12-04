@@ -117,7 +117,11 @@ func TestIntegration__add(t *testing.T) {
 			t.Logf("cleanup: security remove-trusted-cert: %v: %s", err, strings.TrimSpace(string(out)))
 		}
 		sha1 := certutil.GetHexSHA1Fingerprint(*certs[0])
-		if out, err := exec.Command("security", "delete-certificate", "-Z", sha1).CombinedOutput(); err != nil {
+		// Name the login keychain so the delete can't match another keychain
+		// on the search list. Only this test, which runs solely on disposable
+		// CI runners (see inCI), adds a certificate there.
+		login := filepath.Join(file.HomeDir(), "Library", "Keychains", "login.keychain")
+		if out, err := exec.Command("security", "delete-certificate", "-Z", sha1, login).CombinedOutput(); err != nil {
 			t.Logf("cleanup: security delete-certificate: %v: %s", err, strings.TrimSpace(string(out)))
 		}
 	})
