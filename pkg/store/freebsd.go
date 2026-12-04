@@ -51,7 +51,8 @@ func freebsdHost() (localbase, version string) {
 
 func hostFreebsdLayout() freebsdLayout {
 	base, version := freebsdHost()
-	return freebsdLayoutFor(base, version)
+	l, _ := freebsdLayoutFromEnv(base, version, nil)
+	return l
 }
 
 func platform() Store {

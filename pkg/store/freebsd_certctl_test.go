@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,12 +90,24 @@ func newFreebsdEnv15(t *testing.T) *freebsdEnv {
 	e := newFreebsdEnv(t)
 	local := filepath.Join(e.root, "usr/local")
 	l := &e.store.layout
-	l.modern = true
+	l.recursive = true
+	l.allCerts = true
+	l.anyName = true
 	l.version = "15.1-RELEASE-p6"
 	l.trusted = []string{filepath.Join(e.base, "trusted"), filepath.Join(local, "share/certs/trusted"), filepath.Join(local, "share/certs")}
 	l.untrusted = []string{filepath.Join(e.base, "untrusted"), filepath.Join(local, "share/certs/untrusted"), filepath.Join(e.root, "etc/ssl/blacklisted")}
 	l.addDir = filepath.Join(local, "share/certs/trusted")
 	l.distrustDir = filepath.Join(local, "share/certs/untrusted")
+	return e
+}
+
+func newFreebsdEnv14_3(t *testing.T) *freebsdEnv {
+	t.Helper()
+	e := newFreebsdEnv(t)
+	e.store.layout.version = "14.3-RELEASE"
+	e.store.layout.recursive = true
+	e.store.layout.allCerts = true
+	e.store.layout.anyName = false
 	return e
 }
 
@@ -158,6 +171,27 @@ func TestFreebsdLayoutFor(t *testing.T) {
 	if !l.needRoot {
 		t.Fatal("host layout should need root")
 	}
+
+	l13 := freebsdLayoutFor("/usr/local", "13.5-RELEASE")
+	if got, want := l13.untrusted, []string{"/usr/share/certs/blacklisted", "/usr/local/etc/ssl/blacklisted"}; !equalStrings(got, want) {
+		t.Fatalf("13 untrusted = %v, want %v", got, want)
+	}
+	if l13.recursive || l13.allCerts {
+		t.Fatal("13 must use the legacy scan")
+	}
+	l142 := freebsdLayoutFor("/usr/local", "14.2-RELEASE-p3")
+	want14 := []string{"/usr/share/certs/untrusted", "/usr/local/etc/ssl/untrusted", "/usr/local/etc/ssl/blacklisted"}
+	if !equalStrings(l142.untrusted, want14) || l142.recursive {
+		t.Fatalf("14.2 untrusted/scan = %v recursive=%v", l142.untrusted, l142.recursive)
+	}
+	l143 := freebsdLayoutFor("/usr/local", "14.3-RELEASE")
+	if !equalStrings(l143.untrusted, want14) || !l143.recursive || !l143.allCerts || l143.anyName {
+		t.Fatalf("14.3 layout = recursive=%v allCerts=%v anyName=%v untrusted=%v", l143.recursive, l143.allCerts, l143.anyName, l143.untrusted)
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	return slices.Equal(a, b)
 }
 
 func TestFreebsdLayoutFor_WritableDirsAreScanned(t *testing.T) {
@@ -178,8 +212,10 @@ func TestFreebsdLayoutFor_WritableDirsAreScanned(t *testing.T) {
 		if !under(l.distrustDir, l.untrusted) {
 			t.Errorf("%s: distrustDir %s is not read by certctl rehash (%v)", version, l.distrustDir, l.untrusted)
 		}
-		if l.modern != (freebsdMajor(version) >= 15) {
-			t.Errorf("%s: modern = %v", version, l.modern)
+		major, minor := freebsdVersionParts(version)
+		wantRecurse := major >= 15 || (major == 14 && minor >= 3)
+		if l.recursive != wantRecurse || l.allCerts != wantRecurse || l.anyName != (major >= 15) {
+			t.Errorf("%s: recursive=%v allCerts=%v anyName=%v", version, l.recursive, l.allCerts, l.anyName)
 		}
 		// Restore stages outside every directory certctl reads.
 		for _, live := range []string{l.addDir, l.distrustDir} {
@@ -730,7 +766,7 @@ func TestFreebsdRehash_RealExec(t *testing.T) {
 	ok := filepath.Join(dir, "certctl-ok")
 	bad := filepath.Join(dir, "certctl-bad")
 	script := func(body string) []byte { return []byte("#!/bin/sh\n" + body + "\n") }
-	if err := os.WriteFile(ok, script(`echo "$@" >> `+log), 0o755); err != nil { //nolint:gosec // test fixture
+	if err := os.WriteFile(ok, script(`echo "$@" >> "$(dirname "$0")/log"`), 0o755); err != nil { //nolint:gosec // test fixture
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(bad, script(`echo "no permission to write /etc/ssl/certs" >&2; exit 3`), 0o755); err != nil { //nolint:gosec // test fixture
@@ -778,4 +814,202 @@ func freebsdTestCerts(t *testing.T, n int) []*x509.Certificate {
 		return distinctStoreCerts(t, 2)[:n]
 	}
 	return distinctStoreCerts(t, n)
+}
+
+func TestFreebsdVersionParts(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in           string
+		major, minor int
+	}{
+		{"14.2-RELEASE-p3", 14, 2},
+		{"14.3-RELEASE", 14, 3},
+		{"13.5-RELEASE", 13, 5},
+		{"15.1-RELEASE-p6", 15, 1},
+		{"14", 14, 0},
+		{"", 0, 0},
+		{"not-a-version", 0, 0},
+	}
+	for _, tc := range cases {
+		major, minor := freebsdVersionParts(tc.in)
+		if major != tc.major || minor != tc.minor {
+			t.Errorf("freebsdVersionParts(%q) = %d,%d want %d,%d", tc.in, major, minor, tc.major, tc.minor)
+		}
+	}
+}
+
+func TestFreebsdUnknownReleaseIsRejected(t *testing.T) {
+	e := newFreebsdEnv(t)
+	e.store.layout.version = ""
+	if _, err := e.store.List(nil); err == nil || !strings.Contains(err.Error(), "FreeBSD 13, 14, and 15 are supported") {
+		t.Fatalf("empty version: %v", err)
+	}
+}
+
+func TestFreebsd14_3List_RecursiveAndEveryCert(t *testing.T) {
+	e := newFreebsdEnv14_3(t)
+	certs := freebsdTestCerts(t, 5)
+	dir := e.store.layout.trusted[0]
+	bundle := []byte(certPEM(t, certs[0]) + certPEM(t, certs[1]))
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bundle.crt"), bundle, 0o644); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	writeFreebsdPEM(t, filepath.Join(dir, "nested", "deeper"), "n.pem", certs[2])
+	if err := os.WriteFile(filepath.Join(dir, "noext"), []byte(certPEM(t, certs[3])), 0o644); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	got, err := e.store.List(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fps := fingerprints(got)
+	if len(got) != 3 || !fps[certutil.GetHexSHA256Fingerprint(*certs[0])] || !fps[certutil.GetHexSHA256Fingerprint(*certs[1])] || !fps[certutil.GetHexSHA256Fingerprint(*certs[2])] {
+		t.Fatalf("14.3 should list both bundle certs and the nested cert, not noext: %d", len(got))
+	}
+}
+
+func TestFreebsdAdd_RehashSkipExitIsSuccessWhenDestUpdated(t *testing.T) {
+	e := newFreebsdEnv(t)
+	certs := freebsdTestCerts(t, 2)
+	e.rehashErr = errors.New("exit status 1")
+	e.onRehash = func() {
+		for _, c := range certs {
+			writeFreebsdPEM(t, e.store.layout.certDest, certutil.GetHexSHA256Fingerprint(*c)+".0", c)
+		}
+	}
+	if err := e.store.Add(certs); err != nil {
+		t.Fatalf("finished rehash with skip exit should succeed: %v", err)
+	}
+	names, _ := listDirBasenames(e.store.layout.addDir)
+	if len(names) != 2 {
+		t.Fatalf("add files were rolled back: %v", names)
+	}
+}
+
+func TestFreebsdAdd_RefusesToOverwriteDifferentCert(t *testing.T) {
+	e := newFreebsdEnv(t)
+	certs := freebsdTestCerts(t, 2)
+	path := filepath.Join(e.store.layout.addDir, certutil.GetHexSHA256Fingerprint(*certs[0])+".crt")
+	writeFreebsdPEM(t, e.store.layout.addDir, filepath.Base(path), certs[1])
+	err := e.store.Add(certs[:1])
+	if err == nil || !strings.Contains(err.Error(), "refusing to overwrite") || !strings.Contains(err.Error(), path) {
+		t.Fatalf("want overwrite error naming %s, got %v", path, err)
+	}
+}
+
+func TestFreebsdBackup_IncompleteSnapshotIsIgnored(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("backups live under a unix home")
+	}
+	e := newFreebsdEnv(t)
+	parent, err := getBackupDir(freebsdBackupDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	incomplete := filepath.Join(parent, "1000000000")
+	if err := os.MkdirAll(filepath.Join(incomplete, "trusted"), 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(incomplete, "untrusted"), 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	dir, err := e.store.GetLatestBackup()
+	if err != nil || dir != "" {
+		t.Fatalf("incomplete snapshot should be ignored, got %q err=%v", dir, err)
+	}
+	if err := e.store.Restore(""); err == nil || !strings.Contains(err.Error(), "backup") {
+		t.Fatalf("restore of incomplete snapshot: %v", err)
+	}
+	writeFreebsdPEM(t, e.store.layout.addDir, "keep.crt", freebsdTestCerts(t, 1)[0])
+	if err := e.store.Backup(); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := e.store.GetLatestBackup()
+	if err != nil || latest == "" || latest == incomplete {
+		t.Fatalf("complete backup should win: %q %v", latest, err)
+	}
+}
+
+func TestFreebsdBackup_StatErrorIsNotRecordedEmpty(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("backups live under a unix home")
+	}
+	e := newFreebsdEnv(t)
+	blocked := filepath.Join(e.root, "blocked")
+	if err := os.Mkdir(blocked, 0o000); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0o755) })
+	if _, err := os.Stat(blocked); err == nil {
+		t.Skip("this process can stat a 000 directory")
+	}
+	e.store.layout.distrustDir = blocked
+	err := e.store.Backup()
+	if err == nil || !strings.Contains(err.Error(), "stat") {
+		t.Fatalf("want stat error, got %v", err)
+	}
+	if dir, _ := e.store.GetLatestBackup(); dir != "" {
+		t.Fatalf("failed backup was published: %s", dir)
+	}
+}
+
+func TestFreebsdLayoutFromEnv(t *testing.T) {
+	t.Parallel()
+	env := map[string]string{
+		"LOCALBASE":   "/opt/local",
+		"TRUSTPATH":   "/custom/trusted",
+		"UNTRUSTPATH": "/custom/untrusted",
+		"CERTDESTDIR": "/custom/certs",
+	}
+	getenv := func(k string) string { return env[k] }
+	l, err := freebsdLayoutFromEnv("", "14.2-RELEASE", getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.addDir != filepath.Join("/opt/local", "share/certs") {
+		t.Fatalf("LOCALBASE not applied: %s", l.addDir)
+	}
+	if !equalStrings(l.trusted, []string{"/custom/trusted"}) || l.certDest != "/custom/certs" {
+		t.Fatalf("path overrides: trusted=%v dest=%s", l.trusted, l.certDest)
+	}
+	env["DESTDIR"] = "/mnt"
+	_, err = freebsdLayoutFromEnv("", "14.2-RELEASE", getenv)
+	if err == nil || !strings.Contains(err.Error(), "DESTDIR") {
+		t.Fatalf("want DESTDIR error, got %v", err)
+	}
+}
+
+func TestFreebsdBackup_FollowsFileSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	e := newFreebsdEnv(t)
+	certs := freebsdTestCerts(t, 1)
+	outside := writeFreebsdPEM(t, filepath.Join(e.root, "outside"), "real.pem", certs[0])
+	if err := os.MkdirAll(e.store.layout.addDir, 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	link := filepath.Join(e.store.layout.addDir, "site.crt")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.Backup(); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := e.store.GetLatestBackup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(dir, "trusted", "site.crt")
+	st, err := os.Lstat(copied)
+	if err != nil || st.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("backup should store file content, not a symlink: %v %v", st, err)
+	}
+	got, err := certutil.FromFile(copied)
+	if err != nil || len(got) != 1 || certutil.GetHexSHA256Fingerprint(*got[0]) != certutil.GetHexSHA256Fingerprint(*certs[0]) {
+		t.Fatalf("copied content: len=%d err=%v", len(got), err)
+	}
 }

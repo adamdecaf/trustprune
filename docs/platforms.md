@@ -36,20 +36,20 @@ Linux picks the first `cadir` whose bundle file exists, in this order: Fedora/RH
 
 `certctl(8)` reads certificate files from its trusted directories, drops any that an untrusted file also holds (matched by the certificate itself, not the file name), and rebuilds the hash links in `/etc/ssl/certs`. trustprune writes only two directories below `<localbase>` and then runs `certctl rehash`. It never edits or deletes anything under `/usr/share/certs`, which belongs to the base system.
 
-| | FreeBSD 13 and 14 (shell script) | FreeBSD 15 (C rewrite) |
-|---|---|---|
-| Trusted directories read | `/usr/share/certs/trusted`, `<localbase>/share/certs`, `<localbase>/etc/ssl/certs` | `/usr/share/certs/trusted`, `<localbase>/share/certs/trusted`, `<localbase>/share/certs` |
-| Untrusted directories read | `/usr/share/certs/untrusted`, `<localbase>/etc/ssl/untrusted`, `<localbase>/etc/ssl/blacklisted` (13 reads only the `blacklisted` names) | `/usr/share/certs/untrusted`, `<localbase>/share/certs/untrusted`, and the legacy `/etc/ssl/blacklisted` |
-| Files read | `*.pem`, `*.crt`, `*.cer`; the first certificate in each; no subdirectories | every file; every certificate in it; subdirectories too |
-| `add` writes to | `<localbase>/share/certs` | `<localbase>/share/certs/trusted` |
-| `allowlist` writes to | `<localbase>/etc/ssl/blacklisted` | `<localbase>/share/certs/untrusted` |
-| Bundle | none; `/etc/ssl/cert.pem` comes from the `ca_root_nss` package | `certctl rehash` also writes `/etc/ssl/cert.pem` |
+| | FreeBSD 13 | FreeBSD 14 | FreeBSD 15 (C rewrite) |
+|---|---|---|---|
+| Trusted directories read | `/usr/share/certs/trusted`, `<localbase>/share/certs`, `<localbase>/etc/ssl/certs` | same as 13 | `/usr/share/certs/trusted`, `<localbase>/share/certs/trusted`, `<localbase>/share/certs` |
+| Untrusted directories read | `/usr/share/certs/blacklisted`, `<localbase>/etc/ssl/blacklisted` | `/usr/share/certs/untrusted`, `<localbase>/etc/ssl/untrusted`, `<localbase>/etc/ssl/blacklisted` | `/usr/share/certs/untrusted`, `<localbase>/share/certs/untrusted`, and the legacy `/etc/ssl/blacklisted` |
+| Files read | `*.pem`, `*.crt`, `*.cer`; the first certificate in each; no subdirectories | 14.0–14.2: same as 13. 14.3 and later 14.x: those names, every certificate in the file, and subdirectories | every file; every certificate in it; subdirectories too |
+| `add` writes to | `<localbase>/share/certs` | `<localbase>/share/certs` | `<localbase>/share/certs/trusted` |
+| `allowlist` writes to | `<localbase>/etc/ssl/blacklisted` | `<localbase>/etc/ssl/blacklisted` | `<localbase>/share/certs/untrusted` |
+| Bundle | none; `/etc/ssl/cert.pem` comes from the `ca_root_nss` package | same as 13 | `certctl rehash` also writes `/etc/ssl/cert.pem` |
 
 - `list` shows the certificates `certctl` trusts: the trusted directories minus anything an untrusted file holds. It does not read `/etc/ssl/cert.pem`.
 - `add` writes `<sha256>.crt` into the add directory, then runs `certctl rehash`. A certificate that is already trusted prints `already present`. A certificate that an untrusted file holds is an error that names the file, because `certctl rehash` would skip it.
 - `allowlist` writes each certificate it removes as `<sha256>.crt` into the distrust directory, then runs `certctl rehash`. `certctl untrust` alone does not last: the next `certctl rehash` forgets it unless the file also sits in an untrusted directory, which is why the files are written there. To trust a certificate again, delete its file there and run `certctl rehash`, or `restore` a backup.
-- `backup` copies the add directory and the distrust directory to `~/.trustprune/freebsd/<unix-timestamp>/trusted` and `.../untrusted`. `restore` stages both copies, swaps them in, runs `certctl rehash`, and puts the old directories back if that fails. It refuses before writing when there is no backup. Staging happens beside the directories, outside everything `certctl` reads.
-- `add`, `allowlist`, and `restore` need root, and `certctl` must be installed. Without root the error says to re-run with `sudo trustprune <command>`. If `certctl rehash` fails, the files the run wrote are removed and the error includes the command output.
+- `backup` copies the add directory and the distrust directory to `~/.trustprune/freebsd/<unix-timestamp>/trusted` and `.../untrusted`. File symlinks are stored as the certificate content they point to. A snapshot is only used for restore after it is fully written. `restore` stages both copies, swaps them in, runs `certctl rehash`, and puts the old directories back if that fails, then runs `certctl rehash` again so `/etc/ssl/certs` (and on 15, `/etc/ssl/cert.pem`) is rebuilt from the restored inputs. It refuses before writing when there is no backup. Staging happens beside the directories, outside everything `certctl` reads. The bundle is not copied into the snapshot: 13 and 14 do not generate it, and on 15 `certctl rehash` rewrites it from the current inputs.
+- `add`, `allowlist`, and `restore` need root, and `certctl` must be installed. Without root the error says to re-run with `sudo trustprune <command>`. `LOCALBASE`, `TRUSTPATH`, `UNTRUSTPATH` / `BLACKLISTPATH`, and `CERTDESTDIR` / `TRUSTDESTDIR` are read the same way `certctl` reads them. `DESTDIR` and `DISTBASE` are refused so the two sides cannot silently use different paths. If `certctl rehash` exits nonzero after it has already applied the change (which 13.x and 14.0–14.2 do when the last trusted file is skipped as untrusted), the command still succeeds. A real failure removes the files the run wrote, runs `certctl rehash` again to rebuild the hash links, and includes the command output.
 - Any other release (12 or earlier, or 16 and later) exits 1 with a message that FreeBSD 13, 14, and 15 are supported.
 - `--dry-run` prints the files and the `certctl rehash` step and changes nothing.
 
