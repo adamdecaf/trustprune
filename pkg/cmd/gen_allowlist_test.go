@@ -65,6 +65,33 @@ func TestGenAllowlist_getChoices(t *testing.T) {
 	}
 }
 
+func TestUrlsFromChoicesUnknownFrom(t *testing.T) {
+	t.Parallel()
+
+	out := filepath.Join(t.TempDir(), "allowlist.yaml")
+	err := GenerateAllowlist(GenerateAllowlistOptions{
+		Output: out,
+		From:   "nope",
+	})
+	if err == nil || !strings.Contains(err.Error(), `unknown --from source "nope"`) {
+		t.Fatalf("nope: %v", err)
+	}
+	if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
+		t.Fatalf("allowlist should not be written: %v", statErr)
+	}
+
+	err = GenerateAllowlist(GenerateAllowlistOptions{
+		Output: out,
+		From:   "firefox,nope",
+	})
+	if err == nil || !strings.Contains(err.Error(), `unknown --from source "nope"`) {
+		t.Fatalf("typo beside valid: %v", err)
+	}
+	if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
+		t.Fatalf("allowlist should not be written: %v", statErr)
+	}
+}
+
 func TestGenAllowlist_accumulateUrls(t *testing.T) {
 	t.Parallel()
 
