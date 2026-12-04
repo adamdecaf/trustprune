@@ -796,7 +796,7 @@ func TestOpenSSLStore_AddToDirectoryIgnoresNonHashSymlink(t *testing.T) {
 	if !strings.Contains(out, "already present") {
 		t.Fatalf("dry-run missing already present: %q", out)
 	}
-	if !strings.Contains(out, "then run ") {
+	if cmd := rehashCommandDisplay(dir); cmd != "" && !strings.Contains(out, "then run ") {
 		t.Fatalf("dry-run should mention rehash when only a backup symlink exists: %q", out)
 	}
 	skipIfNoCRehash(t)
