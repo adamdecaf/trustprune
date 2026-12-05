@@ -121,11 +121,17 @@ func jsonBlockedCerts(removed []*x509.Certificate, al allowlist.Allowlist) []jso
 		if c == nil || !al.Named(c) {
 			continue
 		}
+		isBlocked := false
 		if denied, _ := allowlist.Denied(c); denied {
-			blocked = append(blocked, c)
-			continue
+			isBlocked = true
 		}
 		if len(allowlist.BlocklistIDs(c)) > 0 {
+			isBlocked = true
+		}
+		if al.Strict() && certutil.HasECDSAP256CAKey(c) {
+			isBlocked = true
+		}
+		if isBlocked {
 			blocked = append(blocked, c)
 		}
 	}
