@@ -152,6 +152,9 @@ func TestCLIAllowlistDryRunDefaultAndVerbose(t *testing.T) {
 	if !strings.Contains(helpBody, "--strict") || !strings.Contains(helpBody, "ECDSA P-256") {
 		t.Fatalf("allowlist help missing --strict:\n%s", helpBody)
 	}
+	if !strings.Contains(helpBody, "--strict-keys") || !strings.Contains(helpBody, "RSA-2048") || !strings.Contains(helpBody, "not a Chrome requirement") {
+		t.Fatalf("allowlist help missing --strict-keys:\n%s", helpBody)
+	}
 
 	bundle := filepath.Join(t.TempDir(), "cacert.pem")
 	src, err := os.ReadFile(filepath.Join("testdata", "lots.crt"))

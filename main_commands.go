@@ -97,7 +97,7 @@ func allowlistCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "allowlist",
 		Usage: "Remove trust from certificates which do not match the allowlist in <path>",
-		UsageText: `trustprune allowlist --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--dry-run] [--strict] [--force] [--count] [--format table|json] [-v]
+		UsageText: `trustprune allowlist --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--dry-run] [--strict] [--strict-keys] [--force] [--count] [--format table|json] [-v]
 
   Remove untrusted certificates from a store for the platform
     trustprune allowlist --file allowlist.json
@@ -154,6 +154,12 @@ func allowlistCommand(st *runState) *cli.Command {
   Chrome's planned distrust of those CA keys at 00:00:00 UTC on 15 March 2027.
     trustprune allowlist --file allowlist.yaml --strict --dry-run
 
+  --strict-keys drops CA certificates that use an RSA-2048 key, even when
+  this allowlist names them. A leaf (site) certificate with an RSA-2048
+  key is not dropped for this reason. The default is off. This is a fire
+  drill only; Chrome has not scheduled distrust of RSA-2048 CA keys.
+    trustprune allowlist --file allowlist.yaml --strict-keys --dry-run
+
   Remove untrusted certificates in an explicit OpenSSL PEM CA bundle
     trustprune allowlist --app openssl --file allowlist.json --bundle /path/to/ca-bundle.pem
 
@@ -170,6 +176,7 @@ APPS
 			flagAllowlistForce(),
 			flagDryRun(),
 			flagAllowlistStrict(),
+			flagAllowlistStrictKeys(),
 			flagAllowlistCount(),
 			flagAllowlistFormat(),
 		},
@@ -208,6 +215,7 @@ func allowlistAction(_ context.Context, c *cli.Command) error {
 	file := flagString(c, "file")
 	opts := allowlistFetchOpts(c)
 	opts.Strict = c.Bool("strict")
+	opts.StrictKeys = c.Bool("strict-keys")
 	app := flagString(c, "app")
 	bundle := flagString(c, "bundle")
 	path := storePath(c)
@@ -821,7 +829,7 @@ func genAllowlistCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "gen-allowlist",
 		Usage: "Create an allowlist from various sources",
-		UsageText: `trustprune gen-allowlist --out <where> [--hosts <hosts>] [--presets <names>] [--no-presets] [--file <file>] [--from <type>] [--strict] [--stats] [-v]
+		UsageText: `trustprune gen-allowlist --out <where> [--hosts <hosts>] [--presets <names>] [--no-presets] [--file <file>] [--from <type>] [--strict] [--strict-keys] [--stats] [-v]
 
   Generate an allowlist and write it to the filesystem. (At wherever --out points to.)
   The --out extension chooses the format: .json writes JSON; .yaml or .yml writes YAML.
@@ -862,6 +870,13 @@ func genAllowlistCommand(st *runState) *cli.Command {
   default is off.
     trustprune gen-allowlist --out allowlist.yaml --hosts example.com --strict
 
+  --strict-keys omits CA certificates that use an RSA-2048 key from the
+  generated file and prints a NOTE for each one. A leaf (site)
+  certificate with an RSA-2048 key is not omitted for this reason. The
+  default is off. This is a fire drill only; Chrome has not scheduled
+  distrust of RSA-2048 CA keys.
+    trustprune gen-allowlist --out allowlist.yaml --hosts example.com --strict-keys
+
 APPS
   Supported apps: ` + store.FormatAppsHelpLine(),
 		Flags: []cli.Flag{
@@ -872,6 +887,7 @@ APPS
 			flagFile("newline-delimited https URLs or a Tranco-style rank,domain CSV", false),
 			flagFrom(),
 			flagAllowlistStrict(),
+			flagAllowlistStrictKeys(),
 			flagGenAllowlistStats(),
 		},
 		ArgValidator: rejectPositionalArgs,
@@ -911,15 +927,16 @@ func genAllowlistAction(_ context.Context, c *cli.Command) error {
 		return cli.ShowSubcommandHelp(c)
 	}
 	return cmd.GenerateAllowlist(cmd.GenerateAllowlistOptions{
-		Output:    flagString(c, "out"),
-		From:      from,
-		File:      file,
-		Hosts:     hosts,
-		Presets:   presets,
-		NoPresets: c.Bool("no-presets"),
-		Strict:    c.Bool("strict"),
-		Verbose:   isVerbose(c),
-		Stats:     c.Bool("stats"),
+		Output:     flagString(c, "out"),
+		From:       from,
+		File:       file,
+		Hosts:      hosts,
+		Presets:    presets,
+		NoPresets:  c.Bool("no-presets"),
+		Strict:     c.Bool("strict"),
+		StrictKeys: c.Bool("strict-keys"),
+		Verbose:    isVerbose(c),
+		Stats:      c.Bool("stats"),
 	})
 }
 

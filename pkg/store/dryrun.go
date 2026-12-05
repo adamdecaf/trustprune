@@ -224,13 +224,16 @@ func allowlistBlockedClause(blocked int, sources []string) string {
 // AllowlistedButBlocked counts certificates that the allowlist names
 // but a built-in denylist or blocklist still caused to be removed,
 // or that strict mode dropped because the certificate is a CA with
-// an ECDSA P-256 key. Sources are unique short names in a stable
-// order: deny, then the BlocklistIDs order (chromium, mozilla, onecrl,
-// apple, ccadb, microsoft), then "p-256 ca" when strict mode applies.
+// an ECDSA P-256 key, or that strict-keys mode dropped because the
+// certificate is a CA with an RSA-2048 key. Sources are unique short
+// names in a stable order: deny, then the BlocklistIDs order (chromium,
+// mozilla, onecrl, apple, ccadb, microsoft), then "p-256 ca" when
+// strict mode applies, then "rsa-2048 ca" when strict-keys mode applies.
 func AllowlistedButBlocked(al allowlist.Allowlist, removed []*x509.Certificate) (int, []string) {
 	var n int
 	hasDeny := false
 	hasP256 := false
+	hasRSA2048 := false
 	blocklistSeen := make(map[string]struct{})
 	for _, c := range removed {
 		if c == nil || !al.Named(c) {
@@ -248,6 +251,10 @@ func AllowlistedButBlocked(al allowlist.Allowlist, removed []*x509.Certificate) 
 		if al.Strict() && certutil.HasECDSAP256CAKey(c) {
 			blocked = true
 			hasP256 = true
+		}
+		if al.StrictKeys() && certutil.HasRSA2048CAKey(c) {
+			blocked = true
+			hasRSA2048 = true
 		}
 		if blocked {
 			n++
@@ -275,6 +282,9 @@ func AllowlistedButBlocked(al allowlist.Allowlist, removed []*x509.Certificate) 
 	if hasP256 {
 		sources = append(sources, allowlist.ListLabelP256CA)
 	}
+	if hasRSA2048 {
+		sources = append(sources, allowlist.ListLabelRSA2048CA)
+	}
 	return n, sources
 }
 
@@ -294,6 +304,9 @@ func RemoveReasons(c *x509.Certificate, al allowlist.Allowlist) []string {
 		parts = append(parts, "not in allowlist")
 	}
 	parts = append(parts, allowlist.ListLabels(c, time.Time{})...)
+	if al.StrictKeys() && certutil.HasRSA2048CAKey(c) {
+		parts = append(parts, allowlist.ListLabelRSA2048CA)
+	}
 	return parts
 }
 

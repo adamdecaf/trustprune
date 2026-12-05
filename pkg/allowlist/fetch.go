@@ -73,6 +73,12 @@ type FetchOptions struct {
 	// It is applied after the file is parsed and is not stored in
 	// the allowlist document.
 	Strict bool
+	// StrictKeys causes Matches to reject CA certificates that use an
+	// RSA-2048 key, even when the loaded allowlist names them. It is
+	// applied after the file is parsed and is not stored in the
+	// allowlist document. This is a fire drill only; Chrome has not
+	// scheduled distrust of RSA-2048 CA keys.
+	StrictKeys bool
 }
 
 // FromPathOrURL loads ref and parses it with FromBytes.
@@ -121,7 +127,7 @@ func FromPathOrURL(ref string, opts FetchOptions) (Allowlist, error) {
 		}
 		return Allowlist{}, fmt.Errorf("%s: %w", ref, err)
 	}
-	return al.WithStrict(opts.Strict), nil
+	return al.WithStrict(opts.Strict).WithStrictKeys(opts.StrictKeys), nil
 }
 
 func validateFetchOptions(opts FetchOptions) error {

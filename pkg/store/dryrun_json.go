@@ -131,6 +131,9 @@ func jsonBlockedCerts(removed []*x509.Certificate, al allowlist.Allowlist) []jso
 		if al.Strict() && certutil.HasECDSAP256CAKey(c) {
 			isBlocked = true
 		}
+		if al.StrictKeys() && certutil.HasRSA2048CAKey(c) {
+			isBlocked = true
+		}
 		if isBlocked {
 			blocked = append(blocked, c)
 		}
