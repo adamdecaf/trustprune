@@ -8,6 +8,8 @@
 
 - `allowlist --strict` and `gen-allowlist --strict` drop CA certificates that use an ECDSA P-256 key, based on the certificate's key type, not a name or a fixed inventory. The default is off, so existing allowlist runs do not change until you opt in. A leaf (site) certificate with a P-256 key is not dropped for this reason. On `allowlist`, a named P-256 CA is reported as allowlisted but blocked (`p-256 ca`). On `gen-allowlist`, each skipped CA prints a `NOTE:` and is omitted from the written file. This is ahead of Chrome's planned distrust of those CA keys at 00:00 UTC on 15 March 2027. See [Keeping HTTPS Connections Safe in Chrome](https://blog.google/security/keeping-https-connections-safe-in-chrome/).
 
+- `allowlist --strict-keys` and `gen-allowlist --strict-keys` drop CA certificates that use an RSA-2048 key, based on the certificate's key type and modulus size, not a name or a fixed inventory. The default is off. A leaf (site) certificate with an RSA-2048 key is not dropped for this reason. On `allowlist`, a named RSA-2048 CA is reported as allowlisted but blocked (`rsa-2048 ca`). On `gen-allowlist`, each skipped CA prints a `NOTE:` and is omitted from the written file. This is a fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys. The announced 15 March 2027 change is only for ECDSA P-256 CA keys.
+
 ## 1.1.0 - 2026-12-04
 
 ### Added

@@ -407,3 +407,16 @@ func flagAllowlistStrict() *cli.BoolFlag {
 		Local:       true,
 	}
 }
+
+// flagAllowlistStrictKeys drops CA certificates that use an RSA-2048
+// key when applying or generating an allowlist. It defaults to off
+// and is a fire drill only; Chrome has not scheduled distrust of
+// those keys.
+func flagAllowlistStrictKeys() *cli.BoolFlag {
+	return &cli.BoolFlag{
+		Name:        "strict-keys",
+		Usage:       "drop CA certificates that use an RSA-2048 key (not a Chrome requirement)",
+		HideDefault: true,
+		Local:       true,
+	}
+}

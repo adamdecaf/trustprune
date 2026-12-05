@@ -129,6 +129,19 @@ func HasECDSAP256CAKey(cert *x509.Certificate) bool {
 	return ok && key.Curve == elliptic.P256()
 }
 
+// HasRSA2048CAKey reports whether cert is a CA certificate whose public
+// key is RSA with a 2048-bit modulus. A leaf (subscriber) certificate
+// with an RSA-2048 key is false. The check uses the key type, modulus
+// size, and the basic constraints CA bit, not a name or a published
+// inventory.
+func HasRSA2048CAKey(cert *x509.Certificate) bool {
+	if cert == nil || !cert.IsCA {
+		return false
+	}
+	key, ok := cert.PublicKey.(*rsa.PublicKey)
+	return ok && key.N != nil && key.N.BitLen() == 2048
+}
+
 // DaysUntilExpiry returns whole days from now until NotAfter (negative if expired).
 // Negative fractional days round down so a cert that expired an hour ago reports -1.
 func DaysUntilExpiry(c *x509.Certificate, now time.Time) int {

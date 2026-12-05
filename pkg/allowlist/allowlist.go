@@ -43,6 +43,13 @@ type Allowlist struct {
 	// uses an ECDSA P-256 key, even when this allowlist names it.
 	// It is a runtime option and is not read from or written to files.
 	strict bool `json:"-" yaml:"-"`
+
+	// strictKeys, when true, causes Matches to reject a CA certificate
+	// that uses an RSA-2048 key, even when this allowlist names it.
+	// It is a runtime option and is not read from or written to files.
+	// This is a fire drill only; Chrome has not scheduled distrust of
+	// RSA-2048 CA keys.
+	strictKeys bool `json:"-" yaml:"-"`
 }
 
 // WithStrict returns a copy of a with strict-mode matching enabled or
@@ -56,6 +63,19 @@ func (a Allowlist) WithStrict(strict bool) Allowlist {
 // ECDSA P-256 key.
 func (a Allowlist) Strict() bool {
 	return a.strict
+}
+
+// WithStrictKeys returns a copy of a with RSA-2048 CA key matching
+// enabled or disabled. Files are unchanged; only Matches is affected.
+func (a Allowlist) WithStrictKeys(strictKeys bool) Allowlist {
+	a.strictKeys = strictKeys
+	return a
+}
+
+// StrictKeys reports whether Matches rejects CA certificates that use
+// an RSA-2048 key.
+func (a Allowlist) StrictKeys() bool {
+	return a.strictKeys
 }
 
 // Matches checks a given x509 certificate against the criteria and
@@ -73,12 +93,18 @@ func (a Allowlist) Strict() bool {
 // never matches. When this allowlist is in strict mode, a CA certificate
 // that uses an ECDSA P-256 key never matches, even if it is named.
 // A leaf (subscriber) certificate with a P-256 key is not rejected
-// for that reason.
+// for that reason. When strict-keys mode is on, a CA certificate that
+// uses an RSA-2048 key never matches, even if it is named. A leaf with
+// an RSA-2048 key is not rejected for that reason. strict-keys is a
+// fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys.
 func (a Allowlist) Matches(inc *x509.Certificate) bool {
 	if inc == nil {
 		return false
 	}
 	if a.strict && certutil.HasECDSAP256CAKey(inc) {
+		return false
+	}
+	if a.strictKeys && certutil.HasRSA2048CAKey(inc) {
 		return false
 	}
 	if denied, _ := Denied(inc); denied {
@@ -91,9 +117,10 @@ func (a Allowlist) Matches(inc *x509.Certificate) bool {
 }
 
 // Named reports whether cert is listed by this allowlist's fingerprints
-// or countries, ignoring the denylist, blocklists, and strict mode.
+// or countries, ignoring the denylist, blocklists, and strict modes.
 // Matches is false for a named certificate that is denylisted,
-// blocklisted, or a P-256 CA in strict mode.
+// blocklisted, a P-256 CA in strict mode, or an RSA-2048 CA in
+// strict-keys mode.
 func (a Allowlist) Named(cert *x509.Certificate) bool {
 	if cert == nil {
 		return false
@@ -225,6 +252,10 @@ const (
 	ListLabelDeny       = "deny"
 	ListLabelDistrusted = "distrusted"
 	ListLabelP256CA     = "p-256 ca"
+	// ListLabelRSA2048CA is the allowlist --strict-keys remove reason
+	// and blocked-source name. It is not applied as a list label;
+	// RSA-2048 CA keys are a fire drill, not a Chrome policy.
+	ListLabelRSA2048CA  = "rsa-2048 ca"
 	ListBlocklistPrefix = "blocklist:"
 )
 

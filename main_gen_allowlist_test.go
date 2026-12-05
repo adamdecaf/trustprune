@@ -50,6 +50,9 @@ func TestCLIGenAllowlistFlags(t *testing.T) {
 		if !strings.Contains(body, "--strict") || !strings.Contains(body, "ECDSA P-256") {
 			t.Fatalf("help missing --strict:\n%s", body)
 		}
+		if !strings.Contains(body, "--strict-keys") || !strings.Contains(body, "RSA-2048") || !strings.Contains(body, "not a Chrome requirement") {
+			t.Fatalf("help missing --strict-keys:\n%s", body)
+		}
 	})
 
 	t.Run("unknown preset is exit 2", func(t *testing.T) {

@@ -19,6 +19,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -126,6 +127,32 @@ func mintAllowlistTestCA(t *testing.T, cn string, serial int64) *x509.Certificat
 func mintAllowlistTestCACurve(t *testing.T, cn string, serial int64, curve elliptic.Curve) *x509.Certificate {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(curve, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(serial),
+		Subject:               pkix.Name{CommonName: cn, Country: []string{"US"}},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
+
+func mintAllowlistTestRSACA(t *testing.T, cn string, serial int64, bits int) *x509.Certificate {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, bits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,6 +287,36 @@ func TestAllowlistedButBlockedSourceOrder(t *testing.T) {
 		t.Fatalf("n=%d", n)
 	}
 	want := []string{"deny", "mozilla", allowlist.ListLabelP256CA}
+	if len(sources) != len(want) {
+		t.Fatalf("sources %v, want %v", sources, want)
+	}
+	for i := range want {
+		if sources[i] != want[i] {
+			t.Fatalf("sources %v, want %v", sources, want)
+		}
+	}
+}
+
+func TestAllowlistedButBlockedSourceOrderStrictKeys(t *testing.T) {
+	// Documented order with both strict flags: deny, blocklist IDs, p-256 ca,
+	// then rsa-2048 ca, even when removed is inverted.
+	rsa2048 := mintAllowlistTestRSACA(t, "rsa2048-strict-keys.test", 33, 2048)
+	p256 := mintAllowlistTestCA(t, "p256-strict.test", 34)
+	denied := mintAllowlistTestCACurve(t, "denied-p384.test", 35, elliptic.P384())
+	blocklisted := mintAllowlistTestCACurve(t, "blocklisted-p384.test", 36, elliptic.P384())
+	rsaFP := certutil.GetHexSHA256Fingerprint(*rsa2048)
+	p256FP := certutil.GetHexSHA256Fingerprint(*p256)
+	deniedFP := certutil.GetHexSHA256Fingerprint(*denied)
+	blocklistedFP := certutil.GetHexSHA256Fingerprint(*blocklisted)
+	t.Cleanup(allowlist.AddDeniedForTest("test-denied-order-keys", deniedFP, ""))
+	t.Cleanup(allowlist.AddBlocklistedForTest("mozilla", blocklistedFP))
+
+	al := allowlist.Allowlist{Fingerprints: []string{rsaFP, p256FP, deniedFP, blocklistedFP}}.WithStrict(true).WithStrictKeys(true)
+	n, sources := AllowlistedButBlocked(al, []*x509.Certificate{rsa2048, p256, blocklisted, denied})
+	if n != 4 {
+		t.Fatalf("n=%d", n)
+	}
+	want := []string{"deny", "mozilla", allowlist.ListLabelP256CA, allowlist.ListLabelRSA2048CA}
 	if len(sources) != len(want) {
 		t.Fatalf("sources %v, want %v", sources, want)
 	}
@@ -817,6 +874,55 @@ func TestReportAllowlistDryRunJSONStrictBlocked(t *testing.T) {
 		t.Fatalf("blocked reason %q, want %q", plan.Blocked[0].Reason, allowlist.ListLabelP256CA)
 	}
 	if len(plan.BlockedSources) != 1 || plan.BlockedSources[0] != allowlist.ListLabelP256CA {
+		t.Fatalf("blocked_sources %v", plan.BlockedSources)
+	}
+}
+
+func TestReportAllowlistDryRunJSONStrictKeysBlocked(t *testing.T) {
+	rsa2048 := mintAllowlistTestRSACA(t, "rsa2048-strict-keys.test", 42, 2048)
+	rsa3072 := mintAllowlistTestRSACA(t, "rsa3072-kept.test", 43, 3072)
+	rsa2048FP := certutil.GetHexSHA256Fingerprint(*rsa2048)
+	rsa3072FP := certutil.GetHexSHA256Fingerprint(*rsa3072)
+	al := allowlist.Allowlist{Fingerprints: []string{rsa2048FP, rsa3072FP}}.WithStrictKeys(true)
+
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRunVerbose(false)
+	SetAllowlistFormat(AllowlistFormatJSON)
+	t.Cleanup(func() {
+		SetDryRunOutput(nil)
+		SetDryRunVerbose(false)
+		SetAllowlistFormat("")
+	})
+
+	details := reportDryRunCertDetails("remove", []*x509.Certificate{rsa2048})
+	reportAllowlistDryRun("certifi", "/tmp/ca.pem",
+		[]*x509.Certificate{rsa3072},
+		[]*x509.Certificate{rsa2048},
+		nil, nil, details, nil,
+		1, []string{allowlist.ListLabelRSA2048CA}, al,
+	)
+	out := buf.String()
+	var plan jsonAllowlistPlan
+	if err := json.Unmarshal([]byte(out), &plan); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, out)
+	}
+	if len(plan.Kept) != 1 || plan.Kept[0].SHA256 != rsa3072FP {
+		t.Fatalf("kept %+v, want RSA-3072 %s", plan.Kept, rsa3072FP)
+	}
+	if len(plan.Removed) != 1 || plan.Removed[0].SHA256 != rsa2048FP {
+		t.Fatalf("removed %+v, want RSA-2048 %s", plan.Removed, rsa2048FP)
+	}
+	if !strings.Contains(plan.Removed[0].Reason, allowlist.ListLabelRSA2048CA) {
+		t.Fatalf("removed reason %q, want %q", plan.Removed[0].Reason, allowlist.ListLabelRSA2048CA)
+	}
+	if len(plan.Blocked) != 1 || plan.Blocked[0].SHA256 != rsa2048FP {
+		t.Fatalf("blocked %+v, want RSA-2048 %s", plan.Blocked, rsa2048FP)
+	}
+	if !strings.Contains(plan.Blocked[0].Reason, allowlist.ListLabelRSA2048CA) {
+		t.Fatalf("blocked reason %q, want %q", plan.Blocked[0].Reason, allowlist.ListLabelRSA2048CA)
+	}
+	if len(plan.BlockedSources) != 1 || plan.BlockedSources[0] != allowlist.ListLabelRSA2048CA {
 		t.Fatalf("blocked_sources %v", plan.BlockedSources)
 	}
 }
