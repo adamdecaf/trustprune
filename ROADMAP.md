@@ -18,7 +18,7 @@ A focused set, not a dump of every open issue.
 
 1. **New store: list the Chrome Root Store on macOS and Windows** ([#539](https://github.com/adamdecaf/trustprune/issues/539)). Today `--app chrome` wraps the platform store on those OSes; that is not Chrome's own root inventory.
 
-The release also carries the work already merged on `master`: the FreeBSD system store, explicit errors for unsupported Windows platform operations, and the cleanup of unfinished code paths. See the Unreleased section of [CHANGELOG.md](CHANGELOG.md).
+The release also carries the work already merged on `master`: the FreeBSD system store, explicit errors for unsupported Windows platform operations, and the cleanup of unfinished code paths. See the 1.1.0 section of [CHANGELOG.md](CHANGELOG.md).
 
 ## v1.2.0
 
