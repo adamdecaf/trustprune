@@ -18,6 +18,7 @@ import (
 	"crypto/dsa" //nolint:staticcheck // DSA still appears in legacy certificates
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha1"
@@ -114,6 +115,18 @@ func FormatKeyLabel(c *x509.Certificate) string {
 		return algo
 	}
 	return fmt.Sprintf("%s-%d", algo, bits)
+}
+
+// HasECDSAP256CAKey reports whether cert is a CA certificate whose public
+// key is ECDSA P-256 (secp256r1). A leaf (subscriber) certificate with a
+// P-256 key is false. The check uses the key type and the basic
+// constraints CA bit, not a name or a published inventory.
+func HasECDSAP256CAKey(cert *x509.Certificate) bool {
+	if cert == nil || !cert.IsCA {
+		return false
+	}
+	key, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	return ok && key.Curve == elliptic.P256()
 }
 
 // DaysUntilExpiry returns whole days from now until NotAfter (negative if expired).

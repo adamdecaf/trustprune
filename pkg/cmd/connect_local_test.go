@@ -152,7 +152,7 @@ func TestConnectPresentedChain(t *testing.T) {
 		if !strings.Contains(out, "0") || !strings.Contains(out, leaf.Subject.CommonName) {
 			t.Fatal("missing leaf")
 		}
-		assertSubjectLabel(t, out, ca.Subject.CommonName, connectNotInStoreMark)
+		assertSubjectLabel(t, out, ca.Subject.CommonName, connectNotInStoreMark+",p-256 ca")
 		assertSubjectLabel(t, out, leaf.Subject.CommonName, connectNotInStoreMark)
 		leafLine, caLine := presentedLines(t, out)
 		if !strings.HasPrefix(leafLine, "0 ") || !strings.Contains(leafLine, leafFP[:16]) {
@@ -332,7 +332,7 @@ func TestConnectPresentedChain(t *testing.T) {
 			t.Fatalf("stdout =\n%s", out)
 		}
 		assertSubjectLabel(t, out, "old.example", connectNotInStoreMark)
-		assertSubjectLabel(t, out, "ca.example", "-")
+		assertSubjectLabel(t, out, "ca.example", "p-256 ca")
 		if strings.Contains(out, "to add a missing CA") || strings.Contains(out, "allowlist") || strings.Contains(out, connectNotYetValidHint) {
 			t.Fatalf("add hint on expired leaf:\n%s", out)
 		}

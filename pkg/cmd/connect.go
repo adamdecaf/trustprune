@@ -31,6 +31,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 	"github.com/adamdecaf/trustprune/pkg/httputil"
 	"github.com/adamdecaf/trustprune/pkg/store"
@@ -357,6 +358,7 @@ func formatConnectPresentedText(chain, roots []*x509.Certificate, handshakeErr e
 			labels = []string{connectNotInStoreMark}
 			hintFP = full
 		}
+		labels = appendP256CALabel(labels, cert, i == 0)
 		rows[i] = []string{
 			strconv.Itoa(i),
 			connectName(cert.Subject),
@@ -462,11 +464,12 @@ type connectFailJSON struct {
 // connectPresentedCert is one certificate the server sent, leaf first.
 // Fields match the verified chain entries, plus in_store.
 type connectPresentedCert struct {
-	Subject  string `json:"subject"`
-	Issuer   string `json:"issuer"`
-	NotAfter string `json:"not_after"`
-	SHA256   string `json:"sha256"`
-	InStore  bool   `json:"in_store"`
+	Subject  string   `json:"subject"`
+	Issuer   string   `json:"issuer"`
+	NotAfter string   `json:"not_after"`
+	SHA256   string   `json:"sha256"`
+	InStore  bool     `json:"in_store"`
+	Labels   []string `json:"labels"`
 }
 
 // formatConnectPresentedJSON formats a verification failure. verified is
@@ -492,6 +495,7 @@ func formatConnectPresentedJSON(rawURL string, chain []*x509.Certificate, versio
 			NotAfter: jsonTimeUTC(cert.NotAfter),
 			SHA256:   sum,
 			InStore:  ok,
+			Labels:   p256CALabels(cert, i == 0),
 		}
 	}
 	doc := connectFailJSON{
@@ -575,10 +579,11 @@ type connectJSONLeaf struct {
 }
 
 type connectJSONChain struct {
-	Subject  string `json:"subject"`
-	Issuer   string `json:"issuer"`
-	NotAfter string `json:"not_after"`
-	SHA256   string `json:"sha256"`
+	Subject  string   `json:"subject"`
+	Issuer   string   `json:"issuer"`
+	NotAfter string   `json:"not_after"`
+	SHA256   string   `json:"sha256"`
+	Labels   []string `json:"labels"`
 }
 
 // formatConnectJSON formats a successful connect as one JSON object.
@@ -610,6 +615,7 @@ func formatConnectJSON(rawURL string, state *tls.ConnectionState) (string, error
 			Issuer:   connectName(cert.Issuer),
 			NotAfter: jsonTimeUTC(cert.NotAfter),
 			SHA256:   sum,
+			Labels:   p256CALabels(cert, i == 0),
 		}
 	}
 	leaf := entries[0]
@@ -671,8 +677,8 @@ func formatConnectOK(rawURL string, state *tls.ConnectionState) (string, error) 
 
 // formatConnectChainTable formats the verified chain, leaf first, as an
 // aligned table. Columns match the chain command. SHA256 is the first 16
-// hex characters. LABELS is "-" on every row: a verified chain has no
-// status label. The result ends with a newline.
+// hex characters. LABELS is "-" when none apply. A CA with an ECDSA P-256
+// key is labeled p-256 ca, including on a verified chain. The result ends with a newline.
 func formatConnectChainTable(chain []*x509.Certificate) (string, error) {
 	if len(chain) == 0 {
 		return "", errors.New("no verified certificate chain")
@@ -693,7 +699,7 @@ func formatConnectChainTable(chain []*x509.Certificate) (string, error) {
 			connectName(cert.Issuer),
 			cert.NotAfter.UTC().Format(connectDateLayout),
 			sum,
-			formatLabelsCell(nil),
+			formatLabelsCell(p256CALabels(cert, i == 0)),
 		}
 	}
 	return alignTable(headers, rows), nil
@@ -746,6 +752,26 @@ func connectSHA256Prefix(c *x509.Certificate) (string, error) {
 // connect -v tables. LABELS is last so SUBJECT stays a bare name.
 func statusTableHeaders() []string {
 	return []string{"INDEX", "SUBJECT", "ISSUER", "NOT-AFTER", "SHA256", "LABELS"}
+}
+
+// appendP256CALabel adds the p-256 ca label when cert is a CA with an
+// ECDSA P-256 key. The leaf of a presented or verified chain is never
+// labeled this way, even if that certificate also has the CA bit set.
+func appendP256CALabel(labels []string, cert *x509.Certificate, isLeaf bool) []string {
+	if isLeaf || !certutil.HasECDSAP256CAKey(cert) {
+		return labels
+	}
+	return append(labels, allowlist.ListLabelP256CA)
+}
+
+// p256CALabels returns the p-256 ca label alone, or an empty slice
+// (never nil) so JSON encodes "labels": [].
+func p256CALabels(cert *x509.Certificate, isLeaf bool) []string {
+	labels := appendP256CALabel(nil, cert, isLeaf)
+	if labels == nil {
+		return []string{}
+	}
+	return labels
 }
 
 // formatLabelsCell renders the LABELS column shared by chain and connect.

@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -611,9 +612,9 @@ func TestFormatConnectJSON(t *testing.T) {
 				Root:       connectJSONRoot{Subject: "Root CA", SHA256: rootSHA},
 				Leaf:       connectJSONLeaf{Subject: "leaf.example", NotAfter: jsonTimeUTC(leafExpires)},
 				Chain: []connectJSONChain{
-					{Subject: "leaf.example", Issuer: "Mid", NotAfter: jsonTimeUTC(leafExpires), SHA256: leafSHA},
-					{Subject: "Mid", Issuer: "O=Example Org", NotAfter: jsonTimeUTC(midExpires), SHA256: midSHA},
-					{Subject: "Root CA", Issuer: "Root CA", NotAfter: jsonTimeUTC(rootExpires), SHA256: rootSHA},
+					{Subject: "leaf.example", Issuer: "Mid", NotAfter: jsonTimeUTC(leafExpires), SHA256: leafSHA, Labels: []string{}},
+					{Subject: "Mid", Issuer: "O=Example Org", NotAfter: jsonTimeUTC(midExpires), SHA256: midSHA, Labels: []string{}},
+					{Subject: "Root CA", Issuer: "Root CA", NotAfter: jsonTimeUTC(rootExpires), SHA256: rootSHA, Labels: []string{}},
 				},
 			},
 		},
@@ -631,8 +632,8 @@ func TestFormatConnectJSON(t *testing.T) {
 				Root:       connectJSONRoot{Subject: "O=Example Org", SHA256: rootSHA},
 				Leaf:       connectJSONLeaf{Subject: "leaf.example", NotAfter: jsonTimeUTC(leafExpires)},
 				Chain: []connectJSONChain{
-					{Subject: "leaf.example", Issuer: "Mid", NotAfter: jsonTimeUTC(leafExpires), SHA256: leafSHA},
-					{Subject: "O=Example Org", Issuer: "Root CA", NotAfter: jsonTimeUTC(rootExpires), SHA256: rootSHA},
+					{Subject: "leaf.example", Issuer: "Mid", NotAfter: jsonTimeUTC(leafExpires), SHA256: leafSHA, Labels: []string{}},
+					{Subject: "O=Example Org", Issuer: "Root CA", NotAfter: jsonTimeUTC(rootExpires), SHA256: rootSHA, Labels: []string{}},
 				},
 			},
 		},
@@ -650,7 +651,7 @@ func TestFormatConnectJSON(t *testing.T) {
 				Root:       connectJSONRoot{Subject: "leaf.example", SHA256: leafSHA},
 				Leaf:       connectJSONLeaf{Subject: "leaf.example", NotAfter: jsonTimeUTC(leafExpires)},
 				Chain: []connectJSONChain{
-					{Subject: "leaf.example", Issuer: "Mid", NotAfter: jsonTimeUTC(leafExpires), SHA256: leafSHA},
+					{Subject: "leaf.example", Issuer: "Mid", NotAfter: jsonTimeUTC(leafExpires), SHA256: leafSHA, Labels: []string{}},
 				},
 			},
 		},
@@ -1078,8 +1079,8 @@ func TestFormatConnectPresented(t *testing.T) {
 		if len(doc.PresentedChain) != 2 {
 			t.Fatalf("chain = %+v", doc.PresentedChain)
 		}
-		if doc.PresentedChain[0] != (connectPresentedCert{
-			Subject: "leaf.example", Issuer: "ca.example", NotAfter: jsonTimeUTC(leafExpires), SHA256: leafFP, InStore: false,
+		if !reflect.DeepEqual(doc.PresentedChain[0], connectPresentedCert{
+			Subject: "leaf.example", Issuer: "ca.example", NotAfter: jsonTimeUTC(leafExpires), SHA256: leafFP, InStore: false, Labels: []string{},
 		}) {
 			t.Fatalf("leaf = %+v", doc.PresentedChain[0])
 		}
@@ -1153,7 +1154,7 @@ func assertConnectJSON(t *testing.T, got string, want connectJSON) {
 		t.Fatalf("chain len = %d, want %d", len(doc.Chain), len(want.Chain))
 	}
 	for i := range want.Chain {
-		if doc.Chain[i] != want.Chain[i] {
+		if !reflect.DeepEqual(doc.Chain[i], want.Chain[i]) {
 			t.Fatalf("chain[%d] = %+v\nwant %+v", i, doc.Chain[i], want.Chain[i])
 		}
 		if len(doc.Chain[i].SHA256) != 64 {

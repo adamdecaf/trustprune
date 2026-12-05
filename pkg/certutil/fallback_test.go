@@ -80,6 +80,15 @@ func TestParseCertificate_fallbackNegativeSerial(t *testing.T) {
 	if got := hex.EncodeToString(sum[:]); got != wantSPKI {
 		t.Fatalf("SPKI sha256=%s, want %s", got, wantSPKI)
 	}
+	if !cert.BasicConstraintsValid || !cert.IsCA {
+		t.Fatalf("fallback IsCA=%v BasicConstraintsValid=%v, want CA true", cert.IsCA, cert.BasicConstraintsValid)
+	}
+	if cert.PublicKey == nil {
+		t.Fatal("fallback must set PublicKey")
+	}
+	if !HasECDSAP256CAKey(cert) {
+		t.Fatal("negative-serial P-256 CA should be classified as a P-256 CA")
+	}
 }
 
 func TestParseCertificate_trailingBytesRejected(t *testing.T) {
@@ -199,4 +208,37 @@ func TestParseCertificate_garbageStaysError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for garbage DER")
 	}
+}
+
+// negativeSerialDER copies der and sets the serial INTEGER's high bit so
+// crypto/x509 rejects it and ParseCertificate uses the fallback. The SPKI
+// bytes and extensions are left unchanged. CreateCertificate cannot emit a
+// negative serial.
+func negativeSerialDER(t *testing.T, der []byte) []byte {
+	t.Helper()
+	out := append([]byte(nil), der...)
+	rest := cryptobyte.String(out)
+	var certSeq cryptobyte.String
+	if !rest.ReadASN1(&certSeq, cryptobyte_asn1.SEQUENCE) || !rest.Empty() {
+		t.Fatal("expected one certificate SEQUENCE")
+	}
+	var tbs cryptobyte.String
+	if !certSeq.ReadASN1(&tbs, cryptobyte_asn1.SEQUENCE) {
+		t.Fatal("unwrap tbs")
+	}
+	if !tbs.SkipOptionalASN1(cryptobyte_asn1.Tag(0).Constructed().ContextSpecific()) {
+		t.Fatal("version")
+	}
+	var serial cryptobyte.String
+	if !tbs.ReadASN1Element(&serial, cryptobyte_asn1.INTEGER) {
+		t.Fatal("serial")
+	}
+	if len(serial) < 3 || serial[0] != byte(cryptobyte_asn1.INTEGER) || serial[1]&0x80 != 0 {
+		t.Fatalf("serial encoding = %x", serial)
+	}
+	if serial[2]&0x80 != 0 {
+		t.Fatal("serial already negative")
+	}
+	serial[2] |= 0x80
+	return out
 }
