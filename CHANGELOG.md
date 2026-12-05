@@ -10,6 +10,10 @@
 
 - `allowlist --strict-keys` and `gen-allowlist --strict-keys` drop CA certificates that use an RSA-2048 key, based on the certificate's key type and modulus size, not a name or a fixed inventory. The default is off. A leaf (site) certificate with an RSA-2048 key is not dropped for this reason. On `allowlist`, a named RSA-2048 CA is reported as allowlisted but blocked (`rsa-2048 ca`). On `gen-allowlist`, each skipped CA prints a `NOTE:` and is omitted from the written file. This is a fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys. The announced 15 March 2027 change is only for ECDSA P-256 CA keys.
 
+### Documentation
+
+- Recorded that trustprune does not ship a Censys or other observed-scan baseline. Rapid7 Project Sonar and Censys datasets are access-gated and do not allow bulk redistribution, and there is no compact public extract of Certificate Transparency roots that default CI can consume offline. The remaining usage-based baseline work is a full Tranco top-1-million scan.
+
 ## 1.1.0 - 2026-12-04
 
 ### Added
