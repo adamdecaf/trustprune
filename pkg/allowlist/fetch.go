@@ -68,6 +68,11 @@ type FetchOptions struct {
 	SHA256    string
 	Signature string
 	PubKey    string
+	// Strict causes Matches to reject CA certificates that use an
+	// ECDSA P-256 key, even when the loaded allowlist names them.
+	// It is applied after the file is parsed and is not stored in
+	// the allowlist document.
+	Strict bool
 }
 
 // FromPathOrURL loads ref and parses it with FromBytes.
@@ -116,7 +121,7 @@ func FromPathOrURL(ref string, opts FetchOptions) (Allowlist, error) {
 		}
 		return Allowlist{}, fmt.Errorf("%s: %w", ref, err)
 	}
-	return al, nil
+	return al.WithStrict(opts.Strict), nil
 }
 
 func validateFetchOptions(opts FetchOptions) error {

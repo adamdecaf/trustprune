@@ -149,6 +149,9 @@ func TestCLIAllowlistDryRunDefaultAndVerbose(t *testing.T) {
 	if !strings.Contains(helpBody, "--format") || !strings.Contains(helpBody, "json") {
 		t.Fatalf("allowlist help missing --format json:\n%s", helpBody)
 	}
+	if !strings.Contains(helpBody, "--strict") || !strings.Contains(helpBody, "ECDSA P-256") {
+		t.Fatalf("allowlist help missing --strict:\n%s", helpBody)
+	}
 
 	bundle := filepath.Join(t.TempDir(), "cacert.pem")
 	src, err := os.ReadFile(filepath.Join("testdata", "lots.crt"))

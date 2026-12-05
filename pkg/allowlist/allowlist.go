@@ -38,6 +38,24 @@ type Allowlist struct {
 	// ISO 3166-1 two-letter country codes used to match
 	// RFC 2253 Distinguished Names in certificates
 	Countries []string `json:"Countries,omitempty" yaml:"countries,omitempty"`
+
+	// strict, when true, causes Matches to reject a CA certificate that
+	// uses an ECDSA P-256 key, even when this allowlist names it.
+	// It is a runtime option and is not read from or written to files.
+	strict bool `json:"-" yaml:"-"`
+}
+
+// WithStrict returns a copy of a with strict-mode matching enabled or
+// disabled. Files are unchanged; only Matches is affected.
+func (a Allowlist) WithStrict(strict bool) Allowlist {
+	a.strict = strict
+	return a
+}
+
+// Strict reports whether Matches rejects CA certificates that use an
+// ECDSA P-256 key.
+func (a Allowlist) Strict() bool {
+	return a.strict
 }
 
 // Matches checks a given x509 certificate against the criteria and
@@ -52,9 +70,15 @@ type Allowlist struct {
 // subject DER and SubjectPublicKeyInfo SHA-256 match a OneCRL
 // subject+pubKeyHash pair never matches, and a certificate whose issuer
 // DER and serial INTEGER content match a OneCRL issuer+serial entry
-// never matches.
+// never matches. When this allowlist is in strict mode, a CA certificate
+// that uses an ECDSA P-256 key never matches, even if it is named.
+// A leaf (subscriber) certificate with a P-256 key is not rejected
+// for that reason.
 func (a Allowlist) Matches(inc *x509.Certificate) bool {
 	if inc == nil {
+		return false
+	}
+	if a.strict && certutil.HasECDSAP256CAKey(inc) {
 		return false
 	}
 	if denied, _ := Denied(inc); denied {
@@ -67,8 +91,9 @@ func (a Allowlist) Matches(inc *x509.Certificate) bool {
 }
 
 // Named reports whether cert is listed by this allowlist's fingerprints
-// or countries, ignoring the denylist and blocklists. Matches is false
-// for a named certificate that is denylisted or blocklisted.
+// or countries, ignoring the denylist, blocklists, and strict mode.
+// Matches is false for a named certificate that is denylisted,
+// blocklisted, or a P-256 CA in strict mode.
 func (a Allowlist) Named(cert *x509.Certificate) bool {
 	if cert == nil {
 		return false

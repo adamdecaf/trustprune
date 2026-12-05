@@ -222,9 +222,11 @@ func allowlistBlockedClause(blocked int, sources []string) string {
 }
 
 // AllowlistedButBlocked counts certificates that the allowlist names
-// but a built-in denylist or blocklist still caused to be removed.
-// Sources are unique short names in a stable order: deny, then the
-// BlocklistIDs order (chromium, mozilla, onecrl, apple, ccadb, microsoft).
+// but a built-in denylist or blocklist still caused to be removed,
+// or that strict mode dropped because the certificate is a CA with
+// an ECDSA P-256 key. Sources are unique short names in a stable
+// order: deny, then the BlocklistIDs order (chromium, mozilla, onecrl,
+// apple, ccadb, microsoft), then "p-256 ca" when strict mode applies.
 func AllowlistedButBlocked(al allowlist.Allowlist, removed []*x509.Certificate) (int, []string) {
 	var n int
 	seen := make(map[string]struct{})
@@ -248,6 +250,10 @@ func AllowlistedButBlocked(al allowlist.Allowlist, removed []*x509.Certificate) 
 		for _, id := range allowlist.BlocklistIDs(c) {
 			blocked = true
 			add(id)
+		}
+		if al.Strict() && certutil.HasECDSAP256CAKey(c) {
+			blocked = true
+			add(allowlist.ListLabelP256CA)
 		}
 		if blocked {
 			n++
