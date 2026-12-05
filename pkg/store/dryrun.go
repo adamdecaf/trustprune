@@ -222,20 +222,16 @@ func allowlistBlockedClause(blocked int, sources []string) string {
 }
 
 // AllowlistedButBlocked counts certificates that the allowlist names
-// but a built-in denylist or blocklist still caused to be removed.
-// Sources are unique short names in a stable order: deny, then the
-// BlocklistIDs order (chromium, mozilla, onecrl, apple, ccadb, microsoft).
+// but a built-in denylist or blocklist still caused to be removed,
+// or that strict mode dropped because the certificate is a CA with
+// an ECDSA P-256 key. Sources are unique short names in a stable
+// order: deny, then the BlocklistIDs order (chromium, mozilla, onecrl,
+// apple, ccadb, microsoft), then "p-256 ca" when strict mode applies.
 func AllowlistedButBlocked(al allowlist.Allowlist, removed []*x509.Certificate) (int, []string) {
 	var n int
-	seen := make(map[string]struct{})
-	var sources []string
-	add := func(id string) {
-		if _, ok := seen[id]; ok {
-			return
-		}
-		seen[id] = struct{}{}
-		sources = append(sources, id)
-	}
+	hasDeny := false
+	hasP256 := false
+	blocklistSeen := make(map[string]struct{})
 	for _, c := range removed {
 		if c == nil || !al.Named(c) {
 			continue
@@ -243,15 +239,41 @@ func AllowlistedButBlocked(al allowlist.Allowlist, removed []*x509.Certificate) 
 		blocked := false
 		if denied, _ := allowlist.Denied(c); denied {
 			blocked = true
-			add("deny")
+			hasDeny = true
 		}
 		for _, id := range allowlist.BlocklistIDs(c) {
 			blocked = true
-			add(id)
+			blocklistSeen[id] = struct{}{}
+		}
+		if al.Strict() && certutil.HasECDSAP256CAKey(c) {
+			blocked = true
+			hasP256 = true
 		}
 		if blocked {
 			n++
 		}
+	}
+	var sources []string
+	if hasDeny {
+		sources = append(sources, "deny")
+	}
+	// Documented BlocklistIDs order, independent of the order of removed.
+	for _, id := range []string{"chromium", "mozilla", "onecrl", "apple", "ccadb", "microsoft"} {
+		if _, ok := blocklistSeen[id]; ok {
+			sources = append(sources, id)
+			delete(blocklistSeen, id)
+		}
+	}
+	if len(blocklistSeen) > 0 {
+		extra := make([]string, 0, len(blocklistSeen))
+		for id := range blocklistSeen {
+			extra = append(extra, id)
+		}
+		sort.Strings(extra)
+		sources = append(sources, extra...)
+	}
+	if hasP256 {
+		sources = append(sources, allowlist.ListLabelP256CA)
 	}
 	return n, sources
 }

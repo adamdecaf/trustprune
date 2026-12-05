@@ -120,7 +120,12 @@ func TestAllowlistSummaryLine(t *testing.T) {
 
 func mintAllowlistTestCA(t *testing.T, cn string, serial int64) *x509.Certificate {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	return mintAllowlistTestCACurve(t, cn, serial, elliptic.P256())
+}
+
+func mintAllowlistTestCACurve(t *testing.T, cn string, serial int64, curve elliptic.Curve) *x509.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(curve, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,6 +239,34 @@ func TestAllowlistedButBlockedDenylistSource(t *testing.T) {
 	}
 	if !strings.Contains(RemoveReasonSuffix(cert, al), "deny") {
 		t.Fatalf("reason %q", RemoveReasonSuffix(cert, al))
+	}
+}
+
+func TestAllowlistedButBlockedSourceOrder(t *testing.T) {
+	// Emit sources in the documented order even when removed is inverted:
+	// deny, then BlocklistIDs order, then "p-256 ca".
+	p256 := mintAllowlistTestCA(t, "p256-strict.test", 30)
+	denied := mintAllowlistTestCACurve(t, "denied-p384.test", 31, elliptic.P384())
+	blocklisted := mintAllowlistTestCACurve(t, "blocklisted-p384.test", 32, elliptic.P384())
+	p256FP := certutil.GetHexSHA256Fingerprint(*p256)
+	deniedFP := certutil.GetHexSHA256Fingerprint(*denied)
+	blocklistedFP := certutil.GetHexSHA256Fingerprint(*blocklisted)
+	t.Cleanup(allowlist.AddDeniedForTest("test-denied-order", deniedFP, ""))
+	t.Cleanup(allowlist.AddBlocklistedForTest("mozilla", blocklistedFP))
+
+	al := allowlist.Allowlist{Fingerprints: []string{p256FP, deniedFP, blocklistedFP}}.WithStrict(true)
+	n, sources := AllowlistedButBlocked(al, []*x509.Certificate{p256, blocklisted, denied})
+	if n != 3 {
+		t.Fatalf("n=%d", n)
+	}
+	want := []string{"deny", "mozilla", allowlist.ListLabelP256CA}
+	if len(sources) != len(want) {
+		t.Fatalf("sources %v, want %v", sources, want)
+	}
+	for i := range want {
+		if sources[i] != want[i] {
+			t.Fatalf("sources %v, want %v", sources, want)
+		}
 	}
 }
 
@@ -736,6 +769,55 @@ func TestReportAllowlistDryRunJSON(t *testing.T) {
 	}
 	if !strings.Contains(out, "\n  ") {
 		t.Fatalf("JSON was not pretty-printed:\n%s", out)
+	}
+}
+
+func TestReportAllowlistDryRunJSONStrictBlocked(t *testing.T) {
+	p256 := mintAllowlistTestCA(t, "p256-strict.test", 40)
+	p384 := mintAllowlistTestCACurve(t, "p384-kept.test", 41, elliptic.P384())
+	p256FP := certutil.GetHexSHA256Fingerprint(*p256)
+	p384FP := certutil.GetHexSHA256Fingerprint(*p384)
+	al := allowlist.Allowlist{Fingerprints: []string{p256FP, p384FP}}.WithStrict(true)
+
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRunVerbose(false)
+	SetAllowlistFormat(AllowlistFormatJSON)
+	t.Cleanup(func() {
+		SetDryRunOutput(nil)
+		SetDryRunVerbose(false)
+		SetAllowlistFormat("")
+	})
+
+	details := reportDryRunCertDetails("remove", []*x509.Certificate{p256})
+	reportAllowlistDryRun("certifi", "/tmp/ca.pem",
+		[]*x509.Certificate{p384},
+		[]*x509.Certificate{p256},
+		nil, nil, details, nil,
+		1, []string{allowlist.ListLabelP256CA}, al,
+	)
+	out := buf.String()
+	var plan jsonAllowlistPlan
+	if err := json.Unmarshal([]byte(out), &plan); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, out)
+	}
+	if len(plan.Kept) != 1 || plan.Kept[0].SHA256 != p384FP {
+		t.Fatalf("kept %+v, want P-384 %s", plan.Kept, p384FP)
+	}
+	if len(plan.Removed) != 1 || plan.Removed[0].SHA256 != p256FP {
+		t.Fatalf("removed %+v, want P-256 %s", plan.Removed, p256FP)
+	}
+	if !strings.Contains(plan.Removed[0].Reason, allowlist.ListLabelP256CA) {
+		t.Fatalf("removed reason %q, want %q", plan.Removed[0].Reason, allowlist.ListLabelP256CA)
+	}
+	if len(plan.Blocked) != 1 || plan.Blocked[0].SHA256 != p256FP {
+		t.Fatalf("blocked %+v, want P-256 %s", plan.Blocked, p256FP)
+	}
+	if !strings.Contains(plan.Blocked[0].Reason, allowlist.ListLabelP256CA) {
+		t.Fatalf("blocked reason %q, want %q", plan.Blocked[0].Reason, allowlist.ListLabelP256CA)
+	}
+	if len(plan.BlockedSources) != 1 || plan.BlockedSources[0] != allowlist.ListLabelP256CA {
+		t.Fatalf("blocked_sources %v", plan.BlockedSources)
 	}
 }
 

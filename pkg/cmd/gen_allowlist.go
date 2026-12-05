@@ -61,6 +61,9 @@ type GenerateAllowlistOptions struct {
 	Verbose bool
 	// Stats prints connection and timing details after generation.
 	Stats bool
+	// Strict omits CA certificates that use an ECDSA P-256 key
+	// from the generated allowlist and prints a NOTE for each one.
+	Strict bool
 	// statsOut receives the stats block. Nil writes to stderr.
 	statsOut io.Writer
 }
@@ -127,7 +130,16 @@ func GenerateAllowlist(opts GenerateAllowlistOptions) error {
 	if err != nil {
 		return err
 	}
+	if opts.Strict {
+		authorities, err = dropP256CAs(os.Stderr, authorities)
+		if err != nil {
+			return err
+		}
+	}
 	if len(authorities) == 0 {
+		if opts.Strict {
+			return fmt.Errorf("all %d discovered CAs were skipped (denylisted or ECDSA P-256 CA keys)", nFound)
+		}
 		return fmt.Errorf("all %d discovered CAs are denylisted and were skipped", nFound)
 	}
 	if err := writeAllowlistSummary(os.Stdout, authorities, opts.Verbose); err != nil {
@@ -199,6 +211,34 @@ func dropDenylisted(w io.Writer, cas []*gen.CA) ([]*gen.CA, error) {
 		}
 		if _, err := fmt.Fprintf(w, "NOTE: skipping denylisted certificate %s sha256=%s (%s)\n",
 			certutil.StringifyPKIXName(ca.Certificate.Subject), fp, name); err != nil {
+			return nil, err
+		}
+	}
+	return kept, nil
+}
+
+// dropP256CAs removes CA certificates that use an ECDSA P-256 key and
+// writes a note for each one. Nil entries are dropped without a note.
+// A leaf (subscriber) certificate with a P-256 key is kept.
+func dropP256CAs(w io.Writer, cas []*gen.CA) ([]*gen.CA, error) {
+	if w == nil {
+		w = io.Discard
+	}
+	kept := make([]*gen.CA, 0, len(cas))
+	for _, ca := range cas {
+		if ca == nil || ca.Certificate == nil {
+			continue
+		}
+		if !certutil.HasECDSAP256CAKey(ca.Certificate) {
+			kept = append(kept, ca)
+			continue
+		}
+		fp := ca.Fingerprint
+		if fp == "" {
+			fp = certutil.GetHexSHA256Fingerprint(*ca.Certificate)
+		}
+		if _, err := fmt.Fprintf(w, "NOTE: skipping P-256 CA certificate %s sha256=%s\n",
+			certutil.StringifyPKIXName(ca.Certificate.Subject), fp); err != nil {
 			return nil, err
 		}
 	}

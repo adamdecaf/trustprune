@@ -396,3 +396,14 @@ func flagAllowlistForce() *cli.BoolFlag {
 		Local:       true,
 	}
 }
+
+// flagAllowlistStrict drops CA certificates that use an ECDSA P-256 key
+// when applying or generating an allowlist. It defaults to off.
+func flagAllowlistStrict() *cli.BoolFlag {
+	return &cli.BoolFlag{
+		Name:        "strict",
+		Usage:       "drop CA certificates that use an ECDSA P-256 key",
+		HideDefault: true,
+		Local:       true,
+	}
+}
