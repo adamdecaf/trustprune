@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Install
-description: "Install trustprune 1.0.0 from GitHub release binaries, go install, or a source build on macOS, Linux, and Windows."
+description: "Install trustprune 1.1.0 from GitHub release binaries, go install, or a source build on macOS, Linux, and Windows."
 nav_order: 2
 redirect_from:
   - /install/
@@ -17,7 +17,7 @@ redirect_from:
 {:toc}
 </details>
 
-The current release is **v1.0.0**. Building requires **Go 1.27**.
+The current release is **v1.1.0**. Building requires **Go 1.27**.
 
 
 ## Release binaries
@@ -41,7 +41,7 @@ make dist     # all three
 go install github.com/adamdecaf/trustprune@latest
 ```
 
-`@latest` installs the latest tag (`v1.0.0`). Use `@master` for unreleased work. That installs a binary named `trustprune` (Go uses the last path element).
+`@latest` installs the latest tag (`v1.1.0`). Use `@master` for unreleased work. That installs a binary named `trustprune` (Go uses the last path element).
 
 ## Build from source
 

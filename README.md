@@ -123,7 +123,7 @@ Linux restore uses a temp-dir-then-swap so a failed restore leaves the live CA d
 
 ## Install
 
-Download a binary from the [latest release](https://github.com/adamdecaf/trustprune/releases) (tag `v1.0.0`), or build from source (Go **1.27** required):
+Download a binary from the [latest release](https://github.com/adamdecaf/trustprune/releases) (tag `v1.1.0`), or build from source (Go **1.27** required):
 
 ```bash
 git clone https://github.com/adamdecaf/trustprune.git
@@ -141,7 +141,7 @@ go install github.com/adamdecaf/trustprune@latest
 # go install github.com/adamdecaf/trustprune@master
 ```
 
-`go install github.com/adamdecaf/trustprune@latest` installs the latest tag (`v1.0.0`). `@master` tracks unreleased work. Either form installs a binary named `trustprune` (Go uses the last path element).
+`go install github.com/adamdecaf/trustprune@latest` installs the latest tag (`v1.1.0`). `@master` tracks unreleased work. Either form installs a binary named `trustprune` (Go uses the last path element).
 
 ### Usage examples
 

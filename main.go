@@ -31,7 +31,7 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 const usageExitCode = 2
 

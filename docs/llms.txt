@@ -5,7 +5,7 @@ trustprune is a command-line tool that lists, backs up, allowlists, and restores
 Website: https://trustprune.com/
 Source: https://github.com/adamdecaf/trustprune
 Releases: https://github.com/adamdecaf/trustprune/releases
-Current version: 1.0.0
+Current version: 1.1.0
 License: Apache License 2.0
 
 Changing a trust store can break TLS. Back up first. A change in one store does not update the others, and an operating-system or package update can put vendor roots back.
