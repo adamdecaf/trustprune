@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `list`, `chain`, and `connect` label a CA certificate that uses an ECDSA P-256 key as `p-256 ca`. The label is based on the certificate's key type, not a name or a fixed inventory. A leaf (site) certificate with a P-256 key is not labeled. `list --format json` includes `labels` when any apply. `chain` and `connect` also show the label in their chain tables and JSON, including on a verified chain. Chrome plans to stop trusting these CA keys at 00:00 UTC on 15 March 2027. See [Keeping HTTPS Connections Safe in Chrome](https://blog.google/security/keeping-https-connections-safe-in-chrome/).
+
 ## 1.1.0 - 2026-12-04
 
 ### Added

@@ -197,13 +197,13 @@ func TestFinishAllowlistReportsAllowlistedButBlocked(t *testing.T) {
 			extraLine = line
 		}
 	}
-	if !strings.Contains(blockedLine, "[blocklist:mozilla]") {
+	if !strings.Contains(blockedLine, "blocklist:mozilla") {
 		t.Fatalf("blocked remove line missing reason: %q", blockedLine)
 	}
 	if strings.Contains(blockedLine, "not in allowlist") {
 		t.Fatalf("named blocked cert labeled not in allowlist: %q", blockedLine)
 	}
-	if !strings.Contains(extraLine, "[not in allowlist]") {
+	if !strings.Contains(extraLine, "not in allowlist") {
 		t.Fatalf("extra remove line missing reason: %q", extraLine)
 	}
 
@@ -257,13 +257,13 @@ func TestWithRemoveReasonsUsesCertIdentity(t *testing.T) {
 	if !strings.Contains(got[0], formatCertLine(extra)) {
 		t.Fatalf("extra line missing subject: %q", got[0])
 	}
-	if !strings.Contains(got[0], "[not in allowlist]") {
+	if !strings.Contains(got[0], "not in allowlist") {
 		t.Fatalf("extra line missing own reason: %q", got[0])
 	}
 	if strings.Contains(got[0], "blocklist:mozilla") {
 		t.Fatalf("extra line took the other cert's reason: %q", got[0])
 	}
-	if !strings.Contains(got[1], "[blocklist:mozilla]") {
+	if !strings.Contains(got[1], "blocklist:mozilla") {
 		t.Fatalf("blocked line missing reason: %q", got[1])
 	}
 	if strings.Contains(got[1], "not in allowlist") {

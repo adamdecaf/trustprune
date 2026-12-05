@@ -199,6 +199,7 @@ func MozillaDistrustAfter(cert *x509.Certificate) time.Time {
 const (
 	ListLabelDeny       = "deny"
 	ListLabelDistrusted = "distrusted"
+	ListLabelP256CA     = "p-256 ca"
 	ListBlocklistPrefix = "blocklist:"
 )
 
@@ -236,8 +237,10 @@ func BlocklistIDs(cert *x509.Certificate) []string {
 
 // ListLabels returns the labels for list table output, in a stable order:
 // deny (built-in denylist), distrusted (a recorded Mozilla
-// CKA_NSS_SERVER_DISTRUST_AFTER instant that is not after now), then
-// blocklist:<id> for each BlocklistIDs entry. now is time.Now when zero.
+// CKA_NSS_SERVER_DISTRUST_AFTER instant that is not after now),
+// blocklist:<id> for each BlocklistIDs entry, then p-256 ca when the
+// certificate is a CA with an ECDSA P-256 key. A P-256 leaf is not
+// labeled. now is time.Now when zero.
 func ListLabels(cert *x509.Certificate, now time.Time) []string {
 	if cert == nil {
 		return nil
@@ -255,6 +258,9 @@ func ListLabels(cert *x509.Certificate, now time.Time) []string {
 	}
 	for _, id := range BlocklistIDs(cert) {
 		labels = append(labels, ListBlocklistPrefix+id)
+	}
+	if certutil.HasECDSAP256CAKey(cert) {
+		labels = append(labels, ListLabelP256CA)
 	}
 	return labels
 }

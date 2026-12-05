@@ -60,11 +60,8 @@ func TestBuildChainDefaultMatchesConnectTable(t *testing.T) {
 	if out != want {
 		t.Fatalf("default chain table:\n got:\n%s\nwant:\n%s", out, want)
 	}
-	for _, row := range statusRows(out) {
-		if row.labels != "-" {
-			t.Fatalf("default chain label %q:\n%s", row.labels, out)
-		}
-	}
+	assertSubjectLabel(t, out, "leaf.example", "-")
+	assertSubjectLabel(t, out, "ca.example", "p-256 ca")
 	if strings.Contains(out, "incomplete:") {
 		t.Fatalf("default chain has an incomplete note:\n%s", out)
 	}
@@ -148,7 +145,7 @@ func TestBuildChainUntrusted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSubjectLabel(t, out, "priv.example", "untrusted")
+	assertSubjectLabel(t, out, "priv.example", "untrusted,p-256 ca")
 	if strings.Contains(out, "incomplete:") {
 		t.Fatalf("complete private chain marked incomplete:\n%s", out)
 	}
@@ -186,7 +183,7 @@ func TestBuildChainExpired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSubjectLabel(t, out, "old.example", "expired")
+	assertSubjectLabel(t, out, "old.example", "expired,p-256 ca")
 	if strings.Contains(out, "incomplete:") {
 		t.Fatalf("expired chain marked incomplete:\n%s", out)
 	}
@@ -245,7 +242,7 @@ func TestBuildChainNotYetValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSubjectLabel(t, out, "future.example", "not yet valid")
+	assertSubjectLabel(t, out, "future.example", "not yet valid,p-256 ca")
 	if strings.Contains(out, "incomplete:") {
 		t.Fatalf("not-yet-valid chain:\n%s", out)
 	}
@@ -338,7 +335,7 @@ func TestBuildChainBlocklisted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSubjectLabel(t, out, "blocked.example", "blocklisted")
+	assertSubjectLabel(t, out, "blocked.example", "blocklisted,p-256 ca")
 	if strings.Contains(out, "(revoked)") {
 		t.Fatalf("label should be blocklisted, not revoked:\n%s", out)
 	}
@@ -382,7 +379,7 @@ func TestBuildChainAllShorthand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSubjectLabel(t, out, "priv.example", "untrusted,expired,blocklisted")
+	assertSubjectLabel(t, out, "priv.example", "untrusted,expired,blocklisted,p-256 ca")
 }
 
 func TestBuildChainAllLabels(t *testing.T) {
@@ -400,7 +397,7 @@ func TestBuildChainAllLabels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSubjectLabel(t, out, "priv.example", "untrusted,expired,blocklisted")
+	assertSubjectLabel(t, out, "priv.example", "untrusted,expired,blocklisted,p-256 ca")
 }
 
 func TestNormalizeChainFormat(t *testing.T) {
@@ -464,7 +461,7 @@ func TestBuildChainJSON(t *testing.T) {
 			t.Fatalf("chain len = %d\n%s", len(doc.Chain), out)
 		}
 		assertChainJSONCert(t, doc.Chain[0], 0, "leaf.example", "ca.example", jsonTimeUTC(leaf.NotAfter), certutil.GetHexSHA256Fingerprint(*leaf), nil)
-		assertChainJSONCert(t, doc.Chain[1], 1, "ca.example", "ca.example", jsonTimeUTC(ca.NotAfter), certutil.GetHexSHA256Fingerprint(*ca), nil)
+		assertChainJSONCert(t, doc.Chain[1], 1, "ca.example", "ca.example", jsonTimeUTC(ca.NotAfter), certutil.GetHexSHA256Fingerprint(*ca), []string{"p-256 ca"})
 		if !strings.Contains(out, `"labels": []`) {
 			t.Fatalf("empty labels not encoded as []:\n%s", out)
 		}
@@ -499,7 +496,7 @@ func TestBuildChainJSON(t *testing.T) {
 			t.Fatalf("subject includes label suffix:\n%s", out)
 		}
 		assertChainJSONCert(t, doc.Chain[0], 0, "leaf.example", "priv.example", jsonTimeUTC(leaf.NotAfter), certutil.GetHexSHA256Fingerprint(*leaf), []string{})
-		assertChainJSONCert(t, doc.Chain[1], 1, "priv.example", "priv.example", jsonTimeUTC(ca.NotAfter), certutil.GetHexSHA256Fingerprint(*ca), []string{"untrusted", "expired", "blocklisted"})
+		assertChainJSONCert(t, doc.Chain[1], 1, "priv.example", "priv.example", jsonTimeUTC(ca.NotAfter), certutil.GetHexSHA256Fingerprint(*ca), []string{"untrusted", "expired", "blocklisted", "p-256 ca"})
 		assertChainJSONIndent(t, out, doc)
 	})
 
@@ -522,7 +519,7 @@ func TestBuildChainJSON(t *testing.T) {
 		if len(doc.Chain) != 2 {
 			t.Fatalf("chain len = %d\n%s", len(doc.Chain), out)
 		}
-		assertChainJSONCert(t, doc.Chain[1], 1, "future.example", "future.example", jsonTimeUTC(ca.NotAfter), certutil.GetHexSHA256Fingerprint(*ca), []string{"not yet valid"})
+		assertChainJSONCert(t, doc.Chain[1], 1, "future.example", "future.example", jsonTimeUTC(ca.NotAfter), certutil.GetHexSHA256Fingerprint(*ca), []string{"not yet valid", "p-256 ca"})
 	})
 
 	t.Run("incomplete", func(t *testing.T) {
@@ -1050,7 +1047,7 @@ func TestShowChainAllIncludesPrivateCA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSubjectLabel(t, buf.String(), "priv.example", "untrusted,expired")
+	assertSubjectLabel(t, buf.String(), "priv.example", "untrusted,expired,p-256 ca")
 	if strings.Contains(buf.String(), "incomplete:") {
 		t.Fatalf("complete private chain marked incomplete:\n%s", buf.String())
 	}
@@ -1105,8 +1102,8 @@ func TestShowChainRemotePresentedIntermediate(t *testing.T) {
 		}
 		out := buf.String()
 		assertSubjectLabel(t, out, "leaf.example", "-")
-		assertSubjectLabel(t, out, "mid.example", "-")
-		assertSubjectLabel(t, out, "root.example", "-")
+		assertSubjectLabel(t, out, "mid.example", "p-256 ca")
+		assertSubjectLabel(t, out, "root.example", "p-256 ca")
 		if strings.Contains(out, "incomplete:") {
 			t.Fatalf("complete remote chain:\n%s", out)
 		}
@@ -1171,8 +1168,8 @@ func TestShowChainRemotePresentedRootStaysUntrusted(t *testing.T) {
 	}
 	out := buf.String()
 	assertSubjectLabel(t, out, "leaf.example", "-")
-	assertSubjectLabel(t, out, "mid.example", "-")
-	assertSubjectLabel(t, out, "root.example", "untrusted")
+	assertSubjectLabel(t, out, "mid.example", "p-256 ca")
+	assertSubjectLabel(t, out, "root.example", "untrusted,p-256 ca")
 	if strings.Contains(out, "incomplete:") {
 		t.Fatalf("expected a complete chain with --untrusted:\n%s", out)
 	}
@@ -1249,8 +1246,8 @@ func TestShowChainRemoteUntrustedIntermediate(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := plain.String()
-	assertSubjectLabel(t, out, "mid.example", "-")
-	assertSubjectLabel(t, out, "root.example", "-")
+	assertSubjectLabel(t, out, "mid.example", "p-256 ca")
+	assertSubjectLabel(t, out, "root.example", "p-256 ca")
 	if strings.Contains(out, "incomplete:") {
 		t.Fatalf("presented intermediate should complete the chain:\n%s", out)
 	}
@@ -1261,8 +1258,8 @@ func TestShowChainRemoteUntrustedIntermediate(t *testing.T) {
 		t.Fatal(err)
 	}
 	out = buf.String()
-	assertSubjectLabel(t, out, "mid.example", "-")
-	assertSubjectLabel(t, out, "root.example", "-")
+	assertSubjectLabel(t, out, "mid.example", "p-256 ca")
+	assertSubjectLabel(t, out, "root.example", "p-256 ca")
 	if strings.Contains(out, "incomplete:") {
 		t.Fatalf("root should be trusted and the chain complete:\n%s", out)
 	}

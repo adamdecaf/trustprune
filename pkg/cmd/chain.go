@@ -486,6 +486,7 @@ func makeChainRow(cert *x509.Certificate, isLeaf bool, trusted, presented map[st
 	// labeled untrusted. A presented self-signed root outside the store
 	// keeps the untrusted label.
 	labels := chainLabels(isLeaf, inStore, validity, isBlocked, chainInStore(cert, presented) && !chainSelfSigned(cert))
+	labels = appendP256CALabel(labels, cert, isLeaf)
 	return chainRow{
 		issuer:   connectName(cert.Issuer),
 		notAfter: cert.NotAfter,

@@ -1,0 +1,101 @@
+// Copyright 2026 Adam Shannon
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package certutil
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
+	"testing"
+	"time"
+)
+
+func TestHasECDSAP256CAKey(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p256CA := mintCert(t, &caKey.PublicKey, caKey, "p256-ca", true, now, nil)
+	if !HasECDSAP256CAKey(p256CA) {
+		t.Fatal("P-256 CA should be detected")
+	}
+
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p256Leaf := mintCert(t, &leafKey.PublicKey, caKey, "p256-leaf", false, now, p256CA)
+	if HasECDSAP256CAKey(p256Leaf) {
+		t.Fatal("P-256 leaf should not be detected")
+	}
+
+	p384Key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p384CA := mintCert(t, &p384Key.PublicKey, p384Key, "p384-ca", true, now, nil)
+	if HasECDSAP256CAKey(p384CA) {
+		t.Fatal("P-384 CA should not be detected")
+	}
+
+	rsaPriv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaCA := mintCert(t, &rsaPriv.PublicKey, rsaPriv, "rsa-ca", true, now, nil)
+	if HasECDSAP256CAKey(rsaCA) {
+		t.Fatal("RSA CA should not be detected")
+	}
+
+	if HasECDSAP256CAKey(nil) {
+		t.Fatal("nil cert")
+	}
+}
+
+func mintCert(t *testing.T, pub, signer any, cn string, isCA bool, now time.Time, parent *x509.Certificate) *x509.Certificate {
+	t.Helper()
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: cn},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(365 * 24 * time.Hour),
+		IsCA:                  isCA,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+	}
+	if isCA {
+		tmpl.KeyUsage |= x509.KeyUsageCertSign
+	}
+	issuer := parent
+	if issuer == nil {
+		issuer = tmpl
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, issuer, pub, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}

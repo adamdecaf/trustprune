@@ -42,6 +42,7 @@ type jsonCert struct {
 	Path          string   `json:"path"`
 	Blocklists    []string `json:"blocklists,omitempty"`
 	DistrustAfter string   `json:"distrust_after,omitempty"`
+	Labels        []string `json:"labels,omitempty"`
 }
 
 type jsonPrinter struct {
@@ -87,6 +88,7 @@ func (p jsonPrinter) write(w io.Writer, certs []*x509.Certificate) error {
 			Store:      store,
 			Path:       path,
 			Blocklists: allowlist.BlocklistIDs(c),
+			Labels:     allowlist.ListLabels(c, now),
 		}
 		if after := allowlist.MozillaDistrustAfter(c); !after.IsZero() {
 			row.DistrustAfter = after.Format(time.RFC3339)
