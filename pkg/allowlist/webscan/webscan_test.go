@@ -104,6 +104,7 @@ func TestVerifiedRootAndThresholdYAML(t *testing.T) {
 		ListDate:       "2026-11-27",
 		CertdataSource: "testdata/certdata.txt.gz",
 		N:              5,
+		ListTotal:      100000,
 		Success:        4,
 		Threshold:      2,
 		Roots:          kept,
@@ -129,7 +130,7 @@ func TestVerifiedRootAndThresholdYAML(t *testing.T) {
 	if string(encoded) != out {
 		t.Fatal("EncodeYAML did not match YAML")
 	}
-	if !strings.Contains(out, "not a full top-1-million scan") {
+	if !strings.Contains(out, "This is a sample of 5 names from a source list of 100000, not a complete scan of that list.") {
 		t.Fatalf("missing sample caveat:\n%s", out)
 	}
 	if !strings.Contains(out, "Cite: https://tranco-list.eu/") {
@@ -338,7 +339,28 @@ func TestVerifiedRootDistrustAfter(t *testing.T) {
 	}
 }
 
+func TestCoverageComment(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		n, total int
+		want     string
+	}{
+		{5, 100000, "This is a sample of 5 names from a source list of 100000, not a complete scan of that list."},
+		{1000, 1000, "This is a complete scan of the source list (1000 names), not a top-1-million list."},
+		{1000000, 1000000, "This is a complete scan of the source list (1000000 names)."},
+		{1000000, 0, "This is a complete scan of the source list (1000000 names)."},
+		{50000, 0, "This is a large sample of the source list, not a full top-1-million scan."},
+	}
+	for _, tc := range cases {
+		got := (Report{N: tc.n, ListTotal: tc.total}).coverageComment()
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("N=%d ListTotal=%d got %q, want %q", tc.n, tc.total, got, tc.want)
+		}
+	}
+}
+
 func TestEncodeYAMLEmpty(t *testing.T) {
+
 	t.Parallel()
 
 	_, err := Report{N: 10, Success: 3, Threshold: 2}.EncodeYAML()
