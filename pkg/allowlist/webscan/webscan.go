@@ -234,6 +234,7 @@ type Report struct {
 	ListDate       string
 	CertdataSource string
 	N              int
+	ListTotal      int // names in the source list; 0 means unknown
 	Success        int
 	Distrusted     int // leaves issued after a root ServerDistrustAfter cutoff
 	Threshold      int
@@ -266,7 +267,7 @@ func (r Report) YAML() []byte {
 		fmt.Fprintf(&b, "# Success rate: %.1f%%\n", 100*float64(r.Success)/float64(r.N))
 	}
 	fmt.Fprintf(&b, "# Distrusted (leaf NotBefore after root CKA_NSS_SERVER_DISTRUST_AFTER): %d\n", r.Distrusted)
-	b.WriteString("# This is a large sample of the source list, not a full top-1-million scan.\n")
+	b.WriteString(r.coverageComment())
 	if r.CertdataSource != "" {
 		fmt.Fprintf(&b, "# Trust store: %s\n", r.CertdataSource)
 	}
@@ -314,6 +315,22 @@ func (r Report) EncodeYAML() ([]byte, error) {
 		return nil, fmt.Errorf("no roots met threshold %d after scanning %d hosts (%d successful verifications)", threshold, r.N, r.Success)
 	}
 	return r.YAML(), nil
+}
+
+// coverageComment describes whether this file is a complete scan of
+// the source list or only a sample. A full top-1-million baseline is
+// a complete scan of at least 1,000,000 names.
+func (r Report) coverageComment() string {
+	switch {
+	case r.ListTotal > r.N && r.N > 0:
+		return fmt.Sprintf("# This is a sample of %d names from a source list of %d, not a complete scan of that list.\n", r.N, r.ListTotal)
+	case r.N >= 1000000 && (r.ListTotal == 0 || r.ListTotal == r.N):
+		return fmt.Sprintf("# This is a complete scan of the source list (%d names).\n", r.N)
+	case r.ListTotal == r.N && r.N > 0:
+		return fmt.Sprintf("# This is a complete scan of the source list (%d names), not a top-1-million list.\n", r.N)
+	default:
+		return "# This is a large sample of the source list, not a full top-1-million scan.\n"
+	}
 }
 
 func reportListLabel(r Report) string {

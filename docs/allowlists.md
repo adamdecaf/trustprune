@@ -120,7 +120,7 @@ $ curl -fsSL https://trustprune.com/downloads/allowlists/web.yaml -o web.yaml
 $ trustprune allowlist --file web.yaml --dry-run
 ```
 
-Regenerate with `make web-allowlist LIST=/path/to/tranco.csv` after downloading a local Tranco CSV. `LIST` is required. That target dials the network and is not part of `make allowlists` or `make generate`. The scanner verifies each handshake only against the pinned `testdata/certdata.txt.gz` roots; fingerprints that are not in that set are never written.
+Regenerate with `make web-allowlist LIST=/path/to/tranco.csv` after downloading a local Tranco CSV. `LIST` is required. That target dials the network and is not part of `make allowlists` or `make generate`. The scanner verifies each handshake only against the pinned `testdata/certdata.txt.gz` roots; fingerprints that are not in that set are never written. Each name is one TLS handshake, with no HTTP body. The generator does not resume, so a failed run starts over. A complete top-1-million scan uses a full Tranco CSV and `N=0` (or `N=1000000`). Default CI does not run that scan. A 1,000-name sample at 16 workers finished in about 42 seconds and used about 10 KB per name; a million names is on the order of half a day and about 10 GB, and may take longer if more names in the tail time out. 16 workers is a conservative starting point on a residential connection.
 
 ## Generating allowlists
 
