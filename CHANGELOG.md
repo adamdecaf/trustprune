@@ -21,6 +21,8 @@
 - The web-allowlist generator records whether a file is a complete scan of its source list or only a sample, so a full top-1-million baseline will not keep the old "large sample" header. Progress lines include elapsed time, rate, and an ETA. `make web-allowlist` and the allowlists docs note that a million-name run is a long network scan.
 - Recorded that trustprune does not ship a Censys or other internet-wide third-party observed-scan baseline. The hosted web.yaml file is already a site scan of observed roots. Rapid7 Project Sonar and Censys datasets are access-gated and do not allow bulk redistribution, and there is no compact public extract of Certificate Transparency roots that default CI can consume offline. The remaining usage-based baseline work is a full Tranco top-1-million scan.
 
+- `list`, `chain`, and `connect` label a CA certificate that uses an RSA-2048 key as `rsa2048-ca`, the same way P-256 CAs are labeled `p256-ca`. A leaf (site) certificate with an RSA-2048 key is not labeled. `list --format json` includes the label in `labels` when it applies.
+
 ## 1.1.0 - 2026-12-04
 
 ### Added

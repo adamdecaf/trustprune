@@ -73,6 +73,9 @@ func TestListLabelsFromEmbeddedData(t *testing.T) {
 		}
 		got := ListLabels(cert, now)
 		want := []string{ListLabelDistrusted, ListBlocklistPrefix + "mozilla"}
+		if certutil.HasRSA2048CAKey(cert) {
+			want = append(want, ListLabelRSA2048CA)
+		}
 		if !slices.Equal(got, want) {
 			t.Fatalf("%s labels=%q want %q", certutil.StringifyPKIXName(cert.Subject), got, want)
 		}
@@ -85,16 +88,20 @@ func TestListLabelsFromEmbeddedData(t *testing.T) {
 	if len(example) == 0 {
 		t.Fatal("no example.crt")
 	}
-	if got := ListLabels(example[0], now); len(got) != 0 {
-		t.Fatalf("example.crt labels=%q", got)
+	if got := ListLabels(example[0], now); !slices.Equal(got, []string{ListLabelRSA2048CA}) {
+		t.Fatalf("example.crt labels=%q want [%q]", got, ListLabelRSA2048CA)
 	}
 	if !MozillaDistrustAfter(example[0]).IsZero() {
 		t.Fatal("example.crt has a distrust-after date")
 	}
 
 	before := time.Date(2024, 11, 30, 23, 59, 58, 0, time.UTC)
-	if got := ListLabels(g2, before); !slices.Equal(got, []string{ListBlocklistPrefix + "mozilla"}) {
-		t.Fatalf("before labels=%q", got)
+	wantBefore := []string{ListBlocklistPrefix + "mozilla"}
+	if certutil.HasRSA2048CAKey(g2) {
+		wantBefore = append(wantBefore, ListLabelRSA2048CA)
+	}
+	if got := ListLabels(g2, before); !slices.Equal(got, wantBefore) {
+		t.Fatalf("before labels=%q want %q", got, wantBefore)
 	}
 }
 
@@ -113,6 +120,9 @@ func TestListLabelsDenyAndBlocklists(t *testing.T) {
 
 	got := ListLabels(cert, now)
 	want := []string{ListLabelDeny, ListBlocklistPrefix + "chromium", ListBlocklistPrefix + "apple"}
+	if certutil.HasRSA2048CAKey(cert) {
+		want = append(want, ListLabelRSA2048CA)
+	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("labels=%q want %q", got, want)
 	}
@@ -141,7 +151,11 @@ func TestListLabelsCertdataDigiCertAndEmSign(t *testing.T) {
 			t.Errorf("%s distrust_after=%s want %s", fp, after.Format(time.RFC3339), date)
 		}
 		got := ListLabels(c, now)
-		if !slices.Equal(got, []string{ListLabelDistrusted, ListBlocklistPrefix + "mozilla"}) {
+		wantLabels := []string{ListLabelDistrusted, ListBlocklistPrefix + "mozilla"}
+		if certutil.HasRSA2048CAKey(c) {
+			wantLabels = append(wantLabels, ListLabelRSA2048CA)
+		}
+		if !slices.Equal(got, wantLabels) {
 			t.Errorf("%s (%s) labels=%q", certutil.StringifyPKIXName(c.Subject), fp, got)
 		}
 	}
