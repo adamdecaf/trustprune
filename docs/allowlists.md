@@ -126,7 +126,7 @@ Regenerate with `make web-allowlist LIST=/path/to/tranco.csv` after downloading 
 
 trustprune does not ship a Censys-observed or other internet-wide scan baseline next to the two files above.
 
-The original request pointed at [Censys certificate data](https://www.censys.io/data/certificates) and the old [scans.io Project Sonar SSL studies](https://scans.io/study/sonar.ssl). Those are not a public, redistributable source this project can use without a data agreement:
+The original request pointed at the former [Censys certificate data](https://web.archive.org/web/20190823014019/https://censys.io/data) catalog and the old [scans.io Project Sonar SSL studies](https://web.archive.org/web/20180302162759/https://scans.io/study/sonar.ssl) (both archived). Those are not a public, redistributable source this project can use without a data agreement:
 
 - Rapid7's Project Sonar SSL datasets, previously on scans.io and opendata.rapid7.com, are now [Sonar Data](https://opendata.rapid7.com/about/). Access is a commercial or vetted partnership. The published terms forbid bulk redistribution.
 - [Censys research access](https://support.censys.io/en/articles/1316884-research-access-to-censys-data) requires an approved account. The [terms of service](https://censys.com/terms-of-service/) do not allow incorporating Censys Data into software or services distributed to third parties without a further agreement. A paid or private agreement is not required for this finding.
