@@ -678,7 +678,7 @@ func formatConnectOK(rawURL string, state *tls.ConnectionState) (string, error) 
 // formatConnectChainTable formats the verified chain, leaf first, as an
 // aligned table. Columns match the chain command. SHA256 is the first 16
 // hex characters. LABELS is "-" when none apply. A CA with an ECDSA P-256
-// key is labeled p-256 ca, including on a verified chain. The result ends with a newline.
+// key is labeled p256-ca, including on a verified chain. The result ends with a newline.
 func formatConnectChainTable(chain []*x509.Certificate) (string, error) {
 	if len(chain) == 0 {
 		return "", errors.New("no verified certificate chain")
@@ -754,7 +754,7 @@ func statusTableHeaders() []string {
 	return []string{"INDEX", "SUBJECT", "ISSUER", "NOT-AFTER", "SHA256", "LABELS"}
 }
 
-// appendP256CALabel adds the p-256 ca label when cert is a CA with an
+// appendP256CALabel adds the p256-ca label when cert is a CA with an
 // ECDSA P-256 key. The leaf of a presented or verified chain is never
 // labeled this way, even if that certificate also has the CA bit set.
 func appendP256CALabel(labels []string, cert *x509.Certificate, isLeaf bool) []string {
@@ -764,7 +764,7 @@ func appendP256CALabel(labels []string, cert *x509.Certificate, isLeaf bool) []s
 	return append(labels, allowlist.ListLabelP256CA)
 }
 
-// p256CALabels returns the p-256 ca label alone, or an empty slice
+// p256CALabels returns the p256-ca label alone, or an empty slice
 // (never nil) so JSON encodes "labels": [].
 func p256CALabels(cert *x509.Certificate, isLeaf bool) []string {
 	labels := appendP256CALabel(nil, cert, isLeaf)
@@ -781,7 +781,7 @@ func formatLabelsCell(labels []string) string {
 	if len(labels) == 0 {
 		return "-"
 	}
-	return strings.Join(labels, ",")
+	return allowlist.JoinLabels(labels)
 }
 
 // alignTable left-aligns cells and separates columns with two spaces.

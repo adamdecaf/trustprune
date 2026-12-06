@@ -18,7 +18,6 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"io"
-	"strings"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -104,7 +103,7 @@ func jsonAllowlistCerts(certs []*x509.Certificate, al allowlist.Allowlist, withR
 		}
 		if withReason {
 			if parts := RemoveReasons(c, al); len(parts) > 0 {
-				row.Reason = strings.Join(parts, ", ")
+				row.Reason = allowlist.JoinLabels(parts)
 			}
 			if ids := allowlist.BlocklistIDs(c); len(ids) > 0 {
 				row.Blocklists = ids

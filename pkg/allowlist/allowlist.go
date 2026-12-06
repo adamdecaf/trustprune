@@ -251,11 +251,11 @@ func MozillaDistrustAfter(cert *x509.Certificate) time.Time {
 const (
 	ListLabelDeny       = "deny"
 	ListLabelDistrusted = "distrusted"
-	ListLabelP256CA     = "p-256 ca"
+	ListLabelP256CA     = "p256-ca"
 	// ListLabelRSA2048CA is the allowlist --strict-keys remove reason
 	// and blocked-source name. It is not applied as a list label;
 	// RSA-2048 CA keys are a fire drill, not a Chrome policy.
-	ListLabelRSA2048CA  = "rsa-2048 ca"
+	ListLabelRSA2048CA  = "rsa2048-ca"
 	ListBlocklistPrefix = "blocklist:"
 )
 
@@ -294,7 +294,7 @@ func BlocklistIDs(cert *x509.Certificate) []string {
 // ListLabels returns the labels for list table output, in a stable order:
 // deny (built-in denylist), distrusted (a recorded Mozilla
 // CKA_NSS_SERVER_DISTRUST_AFTER instant that is not after now),
-// blocklist:<id> for each BlocklistIDs entry, then p-256 ca when the
+// blocklist:<id> for each BlocklistIDs entry, then p256-ca when the
 // certificate is a CA with an ECDSA P-256 key. A P-256 leaf is not
 // labeled. now is time.Now when zero.
 func ListLabels(cert *x509.Certificate, now time.Time) []string {
@@ -319,6 +319,12 @@ func ListLabels(cert *x509.Certificate, now time.Time) []string {
 		labels = append(labels, ListLabelP256CA)
 	}
 	return labels
+}
+
+// JoinLabels joins label tokens with a comma and no spaces, so the
+// table LABELS column and JSON reason strings match and are easy to split.
+func JoinLabels(labels []string) string {
+	return strings.Join(labels, ",")
 }
 
 // AddBlocklistedForTest appends fingerprint to the named embedded blocklist

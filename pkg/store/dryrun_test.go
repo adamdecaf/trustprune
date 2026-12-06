@@ -271,7 +271,7 @@ func TestAllowlistedButBlockedDenylistSource(t *testing.T) {
 
 func TestAllowlistedButBlockedSourceOrder(t *testing.T) {
 	// Emit sources in the documented order even when removed is inverted:
-	// deny, then BlocklistIDs order, then "p-256 ca".
+	// deny, then BlocklistIDs order, then "p256-ca".
 	p256 := mintAllowlistTestCA(t, "p256-strict.test", 30)
 	denied := mintAllowlistTestCACurve(t, "denied-p384.test", 31, elliptic.P384())
 	blocklisted := mintAllowlistTestCACurve(t, "blocklisted-p384.test", 32, elliptic.P384())
@@ -298,8 +298,8 @@ func TestAllowlistedButBlockedSourceOrder(t *testing.T) {
 }
 
 func TestAllowlistedButBlockedSourceOrderStrictKeys(t *testing.T) {
-	// Documented order with both strict flags: deny, blocklist IDs, p-256 ca,
-	// then rsa-2048 ca, even when removed is inverted.
+	// Documented order with both strict flags: deny, blocklist IDs, p256-ca,
+	// then rsa2048-ca, even when removed is inverted.
 	rsa2048 := mintAllowlistTestRSACA(t, "rsa2048-strict-keys.test", 33, 2048)
 	p256 := mintAllowlistTestCA(t, "p256-strict.test", 34)
 	denied := mintAllowlistTestCACurve(t, "denied-p384.test", 35, elliptic.P384())

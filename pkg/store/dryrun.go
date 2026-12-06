@@ -227,8 +227,8 @@ func allowlistBlockedClause(blocked int, sources []string) string {
 // an ECDSA P-256 key, or that strict-keys mode dropped because the
 // certificate is a CA with an RSA-2048 key. Sources are unique short
 // names in a stable order: deny, then the BlocklistIDs order (chromium,
-// mozilla, onecrl, apple, ccadb, microsoft), then "p-256 ca" when
-// strict mode applies, then "rsa-2048 ca" when strict-keys mode applies.
+// mozilla, onecrl, apple, ccadb, microsoft), then "p256-ca" when
+// strict mode applies, then "rsa2048-ca" when strict-keys mode applies.
 func AllowlistedButBlocked(al allowlist.Allowlist, removed []*x509.Certificate) (int, []string) {
 	var n int
 	hasDeny := false
@@ -316,7 +316,7 @@ func RemoveReasonSuffix(c *x509.Certificate, al allowlist.Allowlist) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return " [" + strings.Join(parts, ", ") + "]"
+	return " [" + allowlist.JoinLabels(parts) + "]"
 }
 
 // dryRunDetail is one verbose dry-run line. cert, when set, is the
