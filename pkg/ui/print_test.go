@@ -341,6 +341,43 @@ func TestTablePrinterVerboseGolden(t *testing.T) {
 	}
 }
 
+func TestLongPrinterShowsLabels(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	certs := lotsCerts(t)
+	var buf bytes.Buffer
+	if err := (longPrinter{now: goldenNow}).write(&buf, certs); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	var sawLabeled, sawUnlabeled bool
+	blocks := strings.Split(strings.TrimSuffix(out, "\n"), "\nCertificate\n")
+	for _, block := range blocks {
+		if block == "" {
+			continue
+		}
+		if !strings.HasPrefix(block, "Certificate\n") {
+			block = "Certificate\n" + block
+		}
+		hasLabels := strings.Contains(block, "\n  Labels: ")
+		if strings.Contains(block, "43df5774b03e7fef") {
+			if !strings.Contains(block, "\n  Labels: distrusted,blocklist:mozilla\n") {
+				t.Errorf("G2 block missing expected Labels line:\n%s", block)
+			}
+			sawLabeled = true
+			continue
+		}
+		if strings.Contains(block, "73c176434f1bc6d5") {
+			if hasLabels {
+				t.Errorf("unlabeled Entrust Root CA block has a Labels line:\n%s", block)
+			}
+			sawUnlabeled = true
+		}
+	}
+	if !sawLabeled || !sawUnlabeled {
+		t.Fatalf("missing labeled or unlabeled block:\n%s", out)
+	}
+}
+
 func TestLongPrinterGolden(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	certs := lotsCerts(t)

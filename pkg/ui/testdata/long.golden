@@ -7,6 +7,7 @@ Certificate
   NotAfter: 2030-12-17T23:59:59Z
   KEY: RSA-2048
   DAYS: 1811
+  Labels: blocklist:microsoft
   IsCA: true
 Certificate
   SHA256 Fingerprint: 73c176434f1bc6d5adf45b0e76e727287c8de57616c1e6e6141a2b2cbc7d8e4c
@@ -27,6 +28,7 @@ Certificate
   NotAfter: 2037-12-18T15:55:36Z
   KEY: ECDSA-384
   DAYS: 4369
+  Labels: distrusted,blocklist:mozilla
   IsCA: true
 Certificate
   SHA256 Fingerprint: 43df5774b03e7fef5fe40d931a7bedf1bb2e6b42738c4e6d3841103d3aa7f339
@@ -37,6 +39,7 @@ Certificate
   NotAfter: 2030-12-07T17:55:54Z
   KEY: RSA-2048
   DAYS: 1801
+  Labels: distrusted,blocklist:mozilla
   IsCA: true
 Certificate
   SHA256 Fingerprint: 6dc47172e01cbcb0bf62580d895fe2b8ac9ad4f873801e0c10b9c837d21eb177
@@ -47,4 +50,5 @@ Certificate
   NotAfter: 2029-07-24T14:15:12Z
   KEY: RSA-2048
   DAYS: 1300
+  Labels: distrusted,blocklist:mozilla
   IsCA: true
