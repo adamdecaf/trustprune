@@ -32,13 +32,16 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"os"
+	"os/signal"
 	"strings"
-	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
@@ -62,6 +65,9 @@ func main() {
 	listIDFlag := flag.String("list-id", "", "source list ID for the YAML header")
 	listURLFlag := flag.String("list-url", "", "source list URL for the YAML header")
 	listDateFlag := flag.String("list-date", "", "source list date or date window for the YAML header")
+	checkpointFlag := flag.String("checkpoint", "", "checkpoint file (default: <out>.checkpoint; set to - to disable)")
+	resumeFlag := flag.Bool("resume", false, "continue from the checkpoint, skipping hosts already recorded")
+	checkpointEveryFlag := flag.Int("checkpoint-every", 1000, "flush the checkpoint every this many newly completed hosts")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		log.Fatalf("unexpected arguments: %s", strings.Join(flag.Args(), " "))
@@ -102,10 +108,105 @@ func main() {
 	if err != nil {
 		log.Fatalf("loading mozilla roots from %s: %v", certdataPath, err)
 	}
-	log.Printf("loaded %d mozilla trusted-server roots from %s; scanning %d hosts with %d workers, timeout %s, threshold %d",
-		len(known), certdataPath, len(hosts), *workersFlag, *timeoutFlag, threshold)
+	checkpointPath, err := checkpointPathFor(*checkpointFlag, outPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	hdr := webscan.CheckpointHeader{
+		Version:   webscan.CheckpointVersion,
+		N:         len(hosts),
+		Threshold: threshold,
+		HostsHash: webscan.HostsHash(hosts),
+	}
+	var (
+		cf       *webscan.CheckpointFile
+		existing []webscan.HostResult
+	)
+	if checkpointPath != "" {
+		cf, existing, err = openOrCreateCheckpoint(checkpointPath, *resumeFlag, hdr)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer func() { _ = cf.Close() }()
+	} else if *resumeFlag {
+		log.Fatal("-resume requires a checkpoint file (do not set -checkpoint -)")
+	}
+	if *checkpointEveryFlag < 1 {
+		log.Fatal("-checkpoint-every must be at least 1")
+	}
 
-	counts, success, dialFail, verifyFail, distrusted := scanHosts(hosts, pool, known, *workersFlag, *timeoutFlag)
+	todo := webscan.Remaining(hosts, webscan.DoneSet(existing))
+	log.Printf("loaded %d mozilla trusted-server roots from %s; scanning %d hosts (%d already in checkpoint, %d remaining) with %d workers, timeout %s, threshold %d",
+		len(known), certdataPath, len(hosts), len(existing), len(todo), *workersFlag, *timeoutFlag, threshold)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var (
+		doneN     atomic.Int32
+		succA     atomic.Int32
+		dialA     atomic.Int32
+		verifyA   atomic.Int32
+		distrustA atomic.Int32
+	)
+	_, s0, d0, v0, x0, err := webscan.ApplyResults(existing, known)
+	if err != nil {
+		log.Fatalf("applying checkpoint %s: %v", checkpointPath, err)
+	}
+	succA.Store(int32(s0))
+	dialA.Store(int32(d0))
+	verifyA.Store(int32(v0))
+	distrustA.Store(int32(x0))
+	doneN.Store(int32(len(existing)))
+
+	persist := func(batch []webscan.HostResult) error {
+		if cf == nil {
+			return nil
+		}
+		return cf.Append(batch)
+	}
+	scan := func(host string) webscan.HostResult {
+		res := resultOf(host, pool, known, *timeoutFlag)
+		n := int(doneN.Add(1))
+		switch res.Kind {
+		case webscan.KindSuccess:
+			succA.Add(1)
+		case webscan.KindDialFail:
+			dialA.Add(1)
+		case webscan.KindDistrusted:
+			distrustA.Add(1)
+		default:
+			verifyA.Add(1)
+		}
+		if n%1000 == 0 || n == len(hosts) {
+			log.Printf("progress %d/%d success=%d dial_fail=%d verify_fail=%d distrusted=%d",
+				n, len(hosts), succA.Load(), dialA.Load(), verifyA.Load(), distrustA.Load())
+		}
+		return res
+	}
+
+	var newResults []webscan.HostResult
+	var scanErr error
+	if len(todo) > 0 {
+		newResults, scanErr = webscan.RunScan(ctx, todo, *workersFlag, scan, persist, *checkpointEveryFlag)
+	}
+	allResults := append(append([]webscan.HostResult(nil), existing...), newResults...)
+	if scanErr != nil {
+		if cf != nil {
+			_ = cf.Close()
+		}
+		if errors.Is(scanErr, context.Canceled) {
+			log.Printf("interrupted after %d/%d hosts; checkpoint written to %s (%d remaining). Re-run with -resume to continue.",
+				len(allResults), len(hosts), checkpointPath, len(hosts)-len(allResults))
+			os.Exit(130)
+		}
+		log.Fatalf("scan: %v", scanErr)
+	}
+
+	counts, success, dialFail, verifyFail, distrusted, err := webscan.ApplyResults(allResults, known)
+	if err != nil {
+		log.Fatal(err)
+	}
 	roots := omitBlockedRootCounts(counts.Above(threshold), known)
 	observed := omitBlockedRootCounts(counts.All(), known)
 	rep := webscan.Report{
@@ -127,6 +228,12 @@ func main() {
 	}
 	if err := os.WriteFile(outPath, body, 0o644); err != nil {
 		log.Fatalf("writing %s: %v", outPath, err)
+	}
+	if cf != nil {
+		_ = cf.Close()
+		if err := os.Remove(checkpointPath); err != nil && !os.IsNotExist(err) {
+			log.Printf("wrote %s but could not remove checkpoint %s: %v", outPath, checkpointPath, err)
+		}
 	}
 
 	log.Printf("wrote %s: success=%d/%d (%.1f%%) dial_fail=%d verify_fail=%d distrusted=%d roots_observed=%d roots_in_allowlist=%d (threshold >= %d)",
@@ -165,52 +272,67 @@ func loadHosts(path string, limit int) ([]string, error) {
 	return out, nil
 }
 
-func scanHosts(hosts []string, pool *x509.CertPool, known map[string]*webscan.Root, workers int, timeout time.Duration) (counts *webscan.Counts, success, dialFail, verifyFail, distrusted int) {
-	counts = webscan.NewCounts()
-	jobs := make(chan string)
-	var (
-		mu        sync.Mutex
-		done      atomic.Int32
-		succA     atomic.Int32
-		dialA     atomic.Int32
-		verifyA   atomic.Int32
-		distrustA atomic.Int32
-	)
-	total := len(hosts)
-	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for host := range jobs {
-				root, kind := scanHost(host, pool, known, timeout)
-				switch kind {
-				case resultSuccess:
-					succA.Add(1)
-					mu.Lock()
-					counts.Add(root)
-					mu.Unlock()
-				case resultDialFail:
-					dialA.Add(1)
-				case resultDistrusted:
-					distrustA.Add(1)
-				default:
-					verifyA.Add(1)
-				}
-				n := int(done.Add(1))
-				if n%1000 == 0 || n == total {
-					s, d, v, x := succA.Load(), dialA.Load(), verifyA.Load(), distrustA.Load()
-					log.Printf("progress %d/%d success=%d dial_fail=%d verify_fail=%d distrusted=%d", n, total, s, d, v, x)
-				}
-			}
-		}()
+func checkpointPathFor(flagValue, outPath string) (string, error) {
+	v := strings.TrimSpace(flagValue)
+	if v == "-" {
+		return "", nil
 	}
-	for _, h := range hosts {
-		jobs <- h
+	if v != "" {
+		return v, nil
 	}
-	close(jobs)
-	wg.Wait()
-	return counts, int(succA.Load()), int(dialA.Load()), int(verifyA.Load()), int(distrustA.Load())
+	if strings.TrimSpace(outPath) == "" {
+		return "", fmt.Errorf("-checkpoint default requires -out")
+	}
+	return outPath + ".checkpoint", nil
+}
+
+func openOrCreateCheckpoint(path string, resume bool, hdr webscan.CheckpointHeader) (*webscan.CheckpointFile, []webscan.HostResult, error) {
+	_, err := os.Stat(path)
+	exists := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		return nil, nil, err
+	}
+	if exists && !resume {
+		return nil, nil, fmt.Errorf("checkpoint %s already exists; pass -resume to continue or remove the file", path)
+	}
+	if exists && resume {
+		cf, got, results, err := webscan.OpenCheckpoint(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		if got.N != hdr.N || got.HostsHash != hdr.HostsHash {
+			_ = cf.Close()
+			return nil, nil, fmt.Errorf("checkpoint %s is for a different host list (n=%d hash=%s; this run n=%d hash=%s)", path, got.N, got.HostsHash, hdr.N, hdr.HostsHash)
+		}
+		return cf, results, nil
+	}
+	if resume && !exists {
+		log.Printf("no checkpoint at %s; starting a new scan", path)
+	}
+	cf, err := webscan.CreateCheckpoint(path, hdr)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cf, nil, nil
+}
+
+func resultOf(host string, pool *x509.CertPool, known map[string]*webscan.Root, timeout time.Duration) webscan.HostResult {
+	root, kind := scanHost(host, pool, known, timeout)
+	res := webscan.HostResult{Host: host}
+	switch kind {
+	case resultSuccess:
+		res.Kind = webscan.KindSuccess
+		if root != nil {
+			res.SHA256 = root.SHA256
+		}
+	case resultDialFail:
+		res.Kind = webscan.KindDialFail
+	case resultDistrusted:
+		res.Kind = webscan.KindDistrusted
+	default:
+		res.Kind = webscan.KindVerifyFail
+	}
+	return res
 }
 
 type resultKind int

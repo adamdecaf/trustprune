@@ -10,6 +10,8 @@
 
 - `allowlist --strict-keys` and `gen-allowlist --strict-keys` drop CA certificates that use an RSA-2048 key, based on the certificate's key type and modulus size, not a name or a fixed inventory. The default is off. A leaf (site) certificate with an RSA-2048 key is not dropped for this reason. On `allowlist`, a named RSA-2048 CA is reported as allowlisted but blocked (`rsa-2048 ca`). On `gen-allowlist`, each skipped CA prints a `NOTE:` and is omitted from the written file. This is a fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys. The announced 15 March 2027 change is only for ECDSA P-256 CA keys.
 
+- The web-allowlist generator writes a checkpoint during a long scan and on SIGINT or SIGTERM, and can resume later with `-resume` (or `make web-allowlist RESUME=1`). A resumed run skips hosts already in the checkpoint and writes the same allowlist as an uninterrupted scan of the same list.
+
 ## 1.1.0 - 2026-12-04
 
 ### Added

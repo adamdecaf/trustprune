@@ -120,7 +120,7 @@ $ curl -fsSL https://trustprune.com/downloads/allowlists/web.yaml -o web.yaml
 $ trustprune allowlist --file web.yaml --dry-run
 ```
 
-Regenerate with `make web-allowlist LIST=/path/to/tranco.csv` after downloading a local Tranco CSV. `LIST` is required. That target dials the network and is not part of `make allowlists` or `make generate`. The scanner verifies each handshake only against the pinned `testdata/certdata.txt.gz` roots; fingerprints that are not in that set are never written.
+Regenerate with `make web-allowlist LIST=/path/to/tranco.csv` after downloading a local Tranco CSV. `LIST` is required. That target dials the network and is not part of `make allowlists` or `make generate`. The scanner verifies each handshake only against the pinned `testdata/certdata.txt.gz` roots; fingerprints that are not in that set are never written. Each name is one TLS handshake, with no HTTP body. The generator writes a checkpoint next to the output file (or `CHECKPOINT=...`) every 1,000 hosts, and also flushes that checkpoint on SIGINT or SIGTERM. Re-run with `RESUME=1` to skip hosts already recorded; the finished file is the same as an uninterrupted scan of the same list. Default CI does not run a million-name scan. 16 workers is a conservative starting point on a residential connection.
 
 ## Generating allowlists
 
