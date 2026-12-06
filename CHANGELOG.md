@@ -12,7 +12,7 @@
 
 ### Documentation
 
-- Recorded that trustprune does not ship a Censys or other observed-scan baseline. Rapid7 Project Sonar and Censys datasets are access-gated and do not allow bulk redistribution, and there is no compact public extract of Certificate Transparency roots that default CI can consume offline. The remaining usage-based baseline work is a full Tranco top-1-million scan.
+- Recorded that trustprune does not ship a Censys or other internet-wide third-party observed-scan baseline. The hosted web.yaml file is already a site scan of observed roots. Rapid7 Project Sonar and Censys datasets are access-gated and do not allow bulk redistribution, and there is no compact public extract of Certificate Transparency roots that default CI can consume offline. The remaining usage-based baseline work is a full Tranco top-1-million scan.
 
 ## 1.1.0 - 2026-12-04
 

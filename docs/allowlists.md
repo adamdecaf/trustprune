@@ -80,7 +80,7 @@ $ trustprune create --file wh.json --app java --out java-cas.pem
 
 ## Baseline allowlists
 
-trustprune ships two starting baselines, both as SHA-256 fingerprints of Mozilla [certdata.txt](https://raw.githubusercontent.com/mozilla-firefox/firefox/main/security/nss/lib/ckfw/builtins/certdata.txt) roots trusted for TLS server authentication. Neither is a full top-1-million scan, and neither is a signed hosted list. There is no hosted Censys or other observed-scan baseline; see [Observed-scan lists](#observed-scan-lists).
+trustprune ships two starting baselines, both as SHA-256 fingerprints of Mozilla [certdata.txt](https://raw.githubusercontent.com/mozilla-firefox/firefox/main/security/nss/lib/ckfw/builtins/certdata.txt) roots trusted for TLS server authentication. Neither is a full top-1-million scan, and neither is a signed hosted list. The web baseline is itself a site scan of observed roots. There is no hosted internet-wide third-party observed-scan baseline (Censys, Project Sonar, or similar); see [Observed-scan lists](#observed-scan-lists).
 
 `--file` accepts these https URLs directly. `http://` and any other scheme are rejected. `--sha256` is optional and is the SHA-256 of the file bytes (64 hex digits, any case). It is checked before the allowlist is parsed. `curl` still saves a local copy.
 

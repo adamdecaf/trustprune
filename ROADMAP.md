@@ -18,7 +18,7 @@ The focused item was listing the Chrome Root Store on macOS and Windows ([#539](
 
 ## v1.2.0
 
-Work already on `master` includes CA labeling for ECDSA P-256 keys, the [15 March 2027 blog post](https://trustprune.com/2026/12/04/chrome-p256-ca-keys.html), `allowlist --strict`, and `allowlist --strict-keys`.
+Work already on `master` includes CA labeling for ECDSA P-256 keys, the [4 December 2026 blog post](https://trustprune.com/2026/12/04/chrome-p256-ca-keys.html) on Chrome's planned P-256 CA distrust, `allowlist --strict`, and `allowlist --strict-keys`.
 
 1. **Finish the remaining baseline-allowlist work** ([#156](https://github.com/adamdecaf/trustprune/issues/156) is the tracker).
    - [Ship a full top-1-million web baseline](https://github.com/adamdecaf/trustprune/issues/536) remains open.
