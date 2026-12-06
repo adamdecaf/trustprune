@@ -47,11 +47,11 @@ func TestCLIGenAllowlistFlags(t *testing.T) {
 		if !strings.Contains(body, "--stats") || !strings.Contains(body, "print connection and timing stats to stderr") {
 			t.Fatalf("help missing --stats:\n%s", body)
 		}
-		if !strings.Contains(body, "--strict") || !strings.Contains(body, "ECDSA P-256") {
-			t.Fatalf("help missing --strict:\n%s", body)
+		if !strings.Contains(body, "--drop-p256-ca") || !strings.Contains(body, "--strict") || !strings.Contains(body, "ECDSA P-256") {
+			t.Fatalf("help missing --drop-p256-ca / --strict:\n%s", body)
 		}
-		if !strings.Contains(body, "--strict-keys") || !strings.Contains(body, "RSA-2048") || !strings.Contains(body, "not a Chrome requirement") {
-			t.Fatalf("help missing --strict-keys:\n%s", body)
+		if !strings.Contains(body, "--drop-rsa2048-ca") || !strings.Contains(body, "--strict-keys") || !strings.Contains(body, "RSA-2048") || !strings.Contains(body, "not a Chrome requirement") {
+			t.Fatalf("help missing --drop-rsa2048-ca / --strict-keys:\n%s", body)
 		}
 	})
 
