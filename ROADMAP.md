@@ -1,8 +1,8 @@
 # Roadmap
 
-[v1.1.0](https://github.com/adamdecaf/trustprune/releases/tag/v1.1.0) shipped on 4 December 2026, after [v1.0.0](https://github.com/adamdecaf/trustprune/releases/tag/v1.0.0) and [v0.2.0](https://github.com/adamdecaf/trustprune/releases/tag/v0.2.0) on 2 December 2026. This file is the plan for the next release. It is not a promise that a prune is harmless, that every CA is covered, or that a change will survive an OS or package update.
+[v1.0.0](https://github.com/adamdecaf/trustprune/releases/tag/v1.0.0) shipped on 2 December 2026, after [v0.2.0](https://github.com/adamdecaf/trustprune/releases/tag/v0.2.0) the same day. This file is the plan for the next release. It is not a promise that a prune is harmless, that every CA is covered, or that a change will survive an OS or package update.
 
-The [v1.2.0 milestone](https://github.com/adamdecaf/trustprune/milestone/13) tracks the next release.
+The [v1.1.0 milestone](https://github.com/adamdecaf/trustprune/milestone/12) tracks the next release, and the [v1.2.0 milestone](https://github.com/adamdecaf/trustprune/milestone/13) tracks the one after it.
 
 ## Shipped in v1.0.0
 
@@ -12,9 +12,13 @@ Highlights; the full list is in [CHANGELOG.md](CHANGELOG.md) and on the [v1.0.0 
 - Two hosted [baseline allowlists](https://trustprune.com/allowlists.html#baseline-allowlists): [mozilla-included.yaml](https://trustprune.com/downloads/allowlists/mozilla-included.yaml) and [web.yaml](https://trustprune.com/downloads/allowlists/web.yaml) (a large Tranco sample, not a full top-1-million scan).
 - Built-in blocklists and a denylist (Mozilla `certdata.txt` and OneCRL, Apple blocked certificates, Chromium, CCADB, Microsoft disabled roots, and a hand-curated denylist).
 
-## Shipped in v1.1.0
+## v1.1.0
 
-The focused item was listing the Chrome Root Store on macOS and Windows ([#539](https://github.com/adamdecaf/trustprune/issues/539)). The release also carried the FreeBSD system store, explicit errors for unsupported Windows platform operations, and the cleanup of unfinished code paths. See the 1.1.0 section of [CHANGELOG.md](CHANGELOG.md) and the [v1.1.0 release](https://github.com/adamdecaf/trustprune/releases/tag/v1.1.0).
+A focused set, not a dump of every open issue.
+
+1. **New store: list the Chrome Root Store on macOS and Windows** ([#539](https://github.com/adamdecaf/trustprune/issues/539)). Today `--app chrome` wraps the platform store on those OSes; that is not Chrome's own root inventory.
+
+The release also carries the work already merged on `master`: the FreeBSD system store, explicit errors for unsupported Windows platform operations, and the cleanup of unfinished code paths. See the 1.1.0 section of [CHANGELOG.md](CHANGELOG.md).
 
 ## v1.2.0
 
