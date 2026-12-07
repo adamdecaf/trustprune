@@ -14,6 +14,8 @@
 
 - List LABELS and allowlist JSON `reason` (and verbose remove reasons) use space-free tokens (`p256-ca`, `rsa2048-ca`) and the same comma separator with no spaces, so the table and JSON match and are easy to split.
 
+- `allowlist` lists, in the `allowlisted but blocked (...)` summary, only the sources that blocked at least one allowlisted certificate, each with a count (for example `(ccadb=30, rsa2048-ca=4)`). With `--format json`, `blocked_counts` has the same counts, and each removed or blocked certificate has a `policies` array (`p256-ca`, `rsa2048-ca`) beside `blocklists` instead of the policy appearing only in `reason`. `blocked_sources` is unchanged.
+
 ## 1.1.0 - 2026-12-04
 
 ### Added
