@@ -22,11 +22,11 @@ The release also carries the work already merged on `master`: the FreeBSD system
 
 ## v1.2.0
 
-Moved out of v1.1.0 so the release ships on the Chrome Root Store work.
+Work already on `master` includes CA labeling for ECDSA P-256 keys, the [4 December 2026 blog post](https://trustprune.com/2026/12/04/chrome-p256-ca-keys.html) on Chrome's planned P-256 CA distrust, `allowlist --strict`, and `allowlist --strict-keys`.
 
 1. **Finish the remaining baseline-allowlist work** ([#156](https://github.com/adamdecaf/trustprune/issues/156) is the tracker).
-   - [Ship a full top-1-million web baseline](https://github.com/adamdecaf/trustprune/issues/536)
-   - [Ship an observed-scan baseline from a public dataset](https://github.com/adamdecaf/trustprune/issues/537), or document that no suitable public source exists
+   - [Ship a full top-1-million web baseline](https://github.com/adamdecaf/trustprune/issues/536) remains open.
+   - There is no suitable public, redistributable observed-scan or Censys dataset to ship as a third baseline. That finding is documented under [Observed-scan lists](docs/allowlists.md#observed-scan-lists).
    Hosted baselines will ship unsigned, with published checksums. Signing is not planned.
 2. **Submit trustprune to awesome lists** ([#406](https://github.com/adamdecaf/trustprune/issues/406)). Version tags exist now, so this is unblocked. Actual submissions are a separate task; recheck each list's rules (including star minimums) at submission time.
 
