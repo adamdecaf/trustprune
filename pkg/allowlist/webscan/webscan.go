@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"crypto/x509"
 	"fmt"
 	"io"
@@ -412,11 +413,34 @@ func LoadMozillaRootsFile(path string) (*x509.CertPool, map[string]*Root, error)
 	if err != nil {
 		return nil, nil, err
 	}
+	return loadMozillaRootsBody(path, body)
+}
+
+func loadMozillaRootsBody(path string, body []byte) (*x509.CertPool, map[string]*Root, error) {
 	plain, err := gunzipIfNeeded(path, body, maxCertdataBytes)
 	if err != nil {
 		return nil, nil, err
 	}
 	return LoadMozillaRoots(plain)
+}
+
+// LoadMozillaRootsFileSnapshot reads path once and returns the
+// trusted-server roots parsed from those bytes together with the hex
+// SHA-256 of the same bytes. The digest therefore always describes the
+// trust store that was used, even if the file changes afterwards.
+func LoadMozillaRootsFileSnapshot(path string) (pool *x509.CertPool, known map[string]*Root, digest string, err error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, nil, "", fmt.Errorf("empty certdata path")
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	pool, known, err = loadMozillaRootsBody(path, body)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return pool, known, fmt.Sprintf("%x", sha256.Sum256(body)), nil
 }
 
 func gunzipIfNeeded(path string, body []byte, limit int64) ([]byte, error) {

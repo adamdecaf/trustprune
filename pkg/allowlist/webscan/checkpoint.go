@@ -338,10 +338,22 @@ func FileSHA256(path string) (string, error) {
 	return fmt.Sprintf("%x", sha256.Sum256(bs)), nil
 }
 
-// resolvedPath returns an absolute, cleaned path with symlinks resolved.
-// Components that do not exist yet are kept as they are, so a checkpoint
-// that has not been created can still be compared with the output path.
+// maxSymlinkHops bounds symlink resolution so a link loop ends in an error.
+const maxSymlinkHops = 40
+
+// resolvedPath returns an absolute, cleaned path with symlinks resolved,
+// including a dangling symlink in the last component, whose target is
+// resolved through its parent directories. Components that do not exist
+// yet are kept as they are, so a checkpoint that has not been created can
+// still be compared with the output path.
 func resolvedPath(path string) (string, error) {
+	return resolvePath(path, 0)
+}
+
+func resolvePath(path string, hops int) (string, error) {
+	if hops > maxSymlinkHops {
+		return "", fmt.Errorf("too many symlinks resolving %s", path)
+	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
@@ -355,6 +367,21 @@ func resolvedPath(path string) (string, error) {
 		}
 		if !os.IsNotExist(err) {
 			return "", err
+		}
+		if fi, lerr := os.Lstat(cur); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			// Dangling symlink: follow it to its target and resolve that.
+			target, rerr := os.Readlink(cur)
+			if rerr != nil {
+				return "", rerr
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(cur), target)
+			}
+			rt, rerr := resolvePath(target, hops+1)
+			if rerr != nil {
+				return "", rerr
+			}
+			return filepath.Join(rt, rest), nil
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {

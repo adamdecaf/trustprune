@@ -104,7 +104,7 @@ func main() {
 		log.Fatalf("no hosts in %s", listPath)
 	}
 
-	pool, known, err := webscan.LoadMozillaRootsFile(certdataPath)
+	pool, known, certdataHash, err := webscan.LoadMozillaRootsFileSnapshot(certdataPath)
 	if err != nil {
 		log.Fatalf("loading mozilla roots from %s: %v", certdataPath, err)
 	}
@@ -120,10 +120,6 @@ func main() {
 		if same {
 			log.Fatalf("-checkpoint %s and -out %s are the same file; the checkpoint would overwrite or delete the output", checkpointPath, outPath)
 		}
-	}
-	certdataHash, err := webscan.FileSHA256(certdataPath)
-	if err != nil {
-		log.Fatalf("hashing certdata %s: %v", certdataPath, err)
 	}
 	hdr := webscan.CheckpointHeader{
 		Version:      webscan.CheckpointVersion,
