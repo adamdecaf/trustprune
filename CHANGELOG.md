@@ -16,6 +16,8 @@
 
 - The web-allowlist generator writes a checkpoint during a long scan and on SIGINT or SIGTERM, and can resume later with `-resume` (or `make web-allowlist RESUME=1`). A resumed run skips hosts already in the checkpoint and writes the same allowlist as an uninterrupted scan of the same list.
 
+- `list --app acrobat` exits 1 when Acrobat is not installed (no registry key, preferences plist, or address book). It prints `ERROR: acrobat: store not found: no Acrobat or Reader registry key, preferences plist, or address book` on stderr and nothing on stdout, including with `--format json` or `--out`, like every other missing app store. It used to print `acrobat: not installed` and exit 0. Scripts that relied on exit 0 should handle the error.
+
 ### Documentation
 
 - The web-allowlist generator records whether a file is a complete scan of its source list or only a sample, so a full top-1-million baseline will not keep the old "large sample" header. Progress lines include elapsed time, rate, and an ETA. `make web-allowlist` and the allowlists docs note that a million-name run is a long network scan.

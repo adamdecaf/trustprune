@@ -108,7 +108,7 @@ On macOS the same keys are read from `~/Library/Preferences/com.adobe.Acrobat.Pr
 
 Linux and other systems are not probed for these settings.
 
-When no registry key, no plist, and no address book are found, the report is one line: `acrobat: not installed`. A registry or plist read error is an error, not that line. The registry and the plist are never written.
+When no registry key, no plist, and no address book are found, `list --app acrobat` exits 1 with `ERROR: acrobat: store not found: no Acrobat or Reader registry key, preferences plist, or address book`, the same as any other missing app store. A registry or plist read error is a different error. The registry and the plist are never written.
 
 #### Pruning
 
