@@ -71,7 +71,7 @@ func TestRunScanReportsLateCancellation(t *testing.T) {
 	scan := func(host string) HostResult {
 		// Cancel only once every host has been assigned and is running, so
 		// the assignment loop never sees ctx.Done().
-		if done.Add(1) == int32(len(hosts)) {
+		if done.Add(1) == len(hosts) {
 			cancel()
 		}
 		for ctx.Err() == nil {
