@@ -96,7 +96,7 @@ func main() {
 		threshold = 1
 	}
 
-	hosts, err := loadHosts(listPath, *nFlag)
+	hosts, listTotal, err := loadHosts(listPath, *nFlag)
 	if err != nil {
 		log.Fatalf("reading %s: %v", listPath, err)
 	}
@@ -141,6 +141,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	scanStart := time.Now()
 
 	var (
 		doneN     atomic.Int32
@@ -179,8 +180,18 @@ func main() {
 			verifyA.Add(1)
 		}
 		if n%1000 == 0 || n == len(hosts) {
-			log.Printf("progress %d/%d success=%d dial_fail=%d verify_fail=%d distrusted=%d",
-				n, len(hosts), succA.Load(), dialA.Load(), verifyA.Load(), distrustA.Load())
+			s, d, v, x := succA.Load(), dialA.Load(), verifyA.Load(), distrustA.Load()
+			elapsed := time.Since(scanStart)
+			msg := fmt.Sprintf("progress %d/%d success=%d dial_fail=%d verify_fail=%d distrusted=%d elapsed=%s", n, len(hosts), s, d, v, x, elapsed.Round(time.Second))
+			// Rate and ETA use hosts completed by this run, not hosts already
+			// in the checkpoint, so a resumed run does not overstate the rate.
+			newly := n - len(existing)
+			if elapsed > 0 && newly > 0 && n < len(hosts) {
+				rate := float64(newly) / elapsed.Seconds()
+				remain := time.Duration(float64(len(hosts)-n)/rate) * time.Second
+				msg += fmt.Sprintf(" rate=%.1f/s eta=%s", rate, remain.Round(time.Second))
+			}
+			log.Print(msg)
 		}
 		return res
 	}
@@ -216,6 +227,7 @@ func main() {
 		ListDate:       strings.TrimSpace(*listDateFlag),
 		CertdataSource: certdataPath,
 		N:              len(hosts),
+		ListTotal:      listTotal,
 		Success:        success,
 		Distrusted:     distrusted,
 		Threshold:      threshold,
@@ -246,15 +258,15 @@ func main() {
 	}
 }
 
-func loadHosts(path string, limit int) ([]string, error) {
+func loadHosts(path string, limit int) (hosts []string, total int, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer f.Close()
-	raw, err := webscan.ParseTopSitesCSV(f, limit)
+	raw, err := webscan.ParseTopSitesCSV(f, 0)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	seen := make(map[string]struct{}, len(raw))
 	out := make([]string, 0, len(raw))
@@ -269,7 +281,11 @@ func loadHosts(path string, limit int) ([]string, error) {
 		seen[h] = struct{}{}
 		out = append(out, h)
 	}
-	return out, nil
+	total = len(out)
+	if limit > 0 && limit < len(out) {
+		out = out[:limit]
+	}
+	return out, total, nil
 }
 
 func checkpointPathFor(flagValue, outPath string) (string, error) {

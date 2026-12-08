@@ -80,7 +80,7 @@ $ trustprune create --file wh.json --app java --out java-cas.pem
 
 ## Baseline allowlists
 
-trustprune ships two starting baselines, both as SHA-256 fingerprints of Mozilla [certdata.txt](https://raw.githubusercontent.com/mozilla-firefox/firefox/main/security/nss/lib/ckfw/builtins/certdata.txt) roots trusted for TLS server authentication. Neither is a full top-1-million scan or a Censys observed list, and neither is a signed hosted list.
+trustprune ships two starting baselines, both as SHA-256 fingerprints of Mozilla [certdata.txt](https://raw.githubusercontent.com/mozilla-firefox/firefox/main/security/nss/lib/ckfw/builtins/certdata.txt) roots trusted for TLS server authentication. Neither is a full top-1-million scan, and neither is a signed hosted list. The web baseline is itself a site scan of observed roots. There is no hosted internet-wide third-party observed-scan baseline (Censys, Project Sonar, or similar); see [Observed-scan lists](#observed-scan-lists).
 
 `--file` accepts these https URLs directly. `http://` and any other scheme are rejected. `--sha256` is optional and is the SHA-256 of the file bytes (64 hex digits, any case). It is checked before the allowlist is parsed. `curl` still saves a local copy.
 
@@ -120,7 +120,20 @@ $ curl -fsSL https://trustprune.com/downloads/allowlists/web.yaml -o web.yaml
 $ trustprune allowlist --file web.yaml --dry-run
 ```
 
-Regenerate with `make web-allowlist LIST=/path/to/tranco.csv` after downloading a local Tranco CSV. `LIST` is required. That target dials the network and is not part of `make allowlists` or `make generate`. The scanner verifies each handshake only against the pinned `testdata/certdata.txt.gz` roots; fingerprints that are not in that set are never written. Each name is one TLS handshake, with no HTTP body. The generator writes a checkpoint next to the output file (or `CHECKPOINT=...`) every 1,000 hosts, and also flushes that checkpoint on SIGINT or SIGTERM. Re-run with `RESUME=1` to skip hosts already recorded; the finished file is the same as an uninterrupted scan of the same list. Default CI does not run a million-name scan. 16 workers is a conservative starting point on a residential connection.
+Regenerate with `make web-allowlist LIST=/path/to/tranco.csv` after downloading a local Tranco CSV. `LIST` is required. That target dials the network and is not part of `make allowlists` or `make generate`. The scanner verifies each handshake only against the pinned `testdata/certdata.txt.gz` roots; fingerprints that are not in that set are never written. Each name is one TLS handshake, with no HTTP body. The generator writes a checkpoint next to the output file (or `CHECKPOINT=...`) every 1,000 hosts, and also flushes that checkpoint on SIGINT or SIGTERM. Re-run with `RESUME=1` to skip hosts already recorded; the finished file is the same as an uninterrupted scan of the same list. `N=0` does not cap the scan: it scans every name in the list file. For a complete top-1-million scan, use a top-million CSV with `N=0`, or a full Tranco CSV with `N=1000000`. A full daily Tranco list can hold several million names, so an uncapped (`N=0`) run over one takes longer and uses more traffic than a million-name scan. Default CI does not run a million-name scan. A 1,000-name sample at 16 workers finished in about 42 seconds and used about 10 KB per name; a million names is on the order of half a day and about 10 GB, and may take longer if more names in the tail time out. 16 workers is a conservative starting point on a residential connection.
+
+### Observed-scan lists
+
+trustprune does not ship a Censys-observed or other internet-wide scan baseline next to the two files above.
+
+The original request pointed at the former [Censys certificate data](https://web.archive.org/web/20190823014019/https://censys.io/data) catalog and the old [scans.io Project Sonar SSL studies](https://web.archive.org/web/20180302162759/https://scans.io/study/sonar.ssl) (both archived). Those are not a public, redistributable source this project can use without a data agreement:
+
+- Rapid7's Project Sonar SSL datasets, previously on scans.io and opendata.rapid7.com, are now [Sonar Data](https://opendata.rapid7.com/about/). Access is a commercial or vetted partnership. The published terms forbid bulk redistribution.
+- [Censys research access](https://support.censys.io/en/articles/1316884-research-access-to-censys-data) requires an approved account. The [terms of service](https://censys.com/terms-of-service/) do not allow incorporating Censys Data into software or services distributed to third parties without a further agreement. A paid or private agreement is not required for this finding.
+
+Public Certificate Transparency logs are a public record of issued certificates, but there is no compact, redistributable snapshot of roots observed in those logs that default CI or a documented offline make target can consume. Standing up a log miner and publishing a derived list would be a new project. The usage-based baseline path that is already tooled is a complete Tranco top-1-million scan (`make web-allowlist`); that remaining work is tracked as [issue 536](https://github.com/adamdecaf/trustprune/issues/536).
+
+An observed-scan list would not be a complete census of every CA in use. Applying any baseline still requires a prior backup.
 
 ## Generating allowlists
 

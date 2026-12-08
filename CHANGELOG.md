@@ -12,6 +12,11 @@
 
 - The web-allowlist generator writes a checkpoint during a long scan and on SIGINT or SIGTERM, and can resume later with `-resume` (or `make web-allowlist RESUME=1`). A resumed run skips hosts already in the checkpoint and writes the same allowlist as an uninterrupted scan of the same list.
 
+### Documentation
+
+- The web-allowlist generator records whether a file is a complete scan of its source list or only a sample, so a full top-1-million baseline will not keep the old "large sample" header. Progress lines include elapsed time, rate, and an ETA. `make web-allowlist` and the allowlists docs note that a million-name run is a long network scan.
+- Recorded that trustprune does not ship a Censys or other internet-wide third-party observed-scan baseline. The hosted web.yaml file is already a site scan of observed roots. Rapid7 Project Sonar and Censys datasets are access-gated and do not allow bulk redistribution, and there is no compact public extract of Certificate Transparency roots that default CI can consume offline. The remaining usage-based baseline work is a full Tranco top-1-million scan.
+
 ## 1.1.0 - 2026-12-04
 
 ### Added
