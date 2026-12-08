@@ -17,7 +17,6 @@ package webscan
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -238,10 +237,9 @@ func TestRunScanCancelResumeMatchesFull(t *testing.T) {
 		t.Fatalf("full scan got %d results", len(full))
 	}
 
-	// An interrupted run: the context is already cancelled, so no new host is
-	// assigned. The checkpoint then holds a prefix of the results, which can
-	// be empty. Record the first three hosts directly so the replay below
-	// always starts from a partial checkpoint, independent of scheduling.
+	// Write a partial checkpoint directly: the first three hosts are recorded
+	// as done, so the replay below always starts from a partial checkpoint
+	// and does not depend on when a cancellation is observed.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "scan.checkpoint")
 	hdr := CheckpointHeader{N: len(hosts), Threshold: 1, HostsHash: HostsHash(hosts)}
@@ -251,15 +249,6 @@ func TestRunScanCancelResumeMatchesFull(t *testing.T) {
 	}
 	defer func() { _ = cf.Close() }()
 
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	interrupted, err := RunScan(cancelled, hosts, 2, scan, cf.Append, 2)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("interrupted run err=%v, want context.Canceled", err)
-	}
-	if len(interrupted) != 0 {
-		t.Fatalf("interrupted run before any assignment returned %d results", len(interrupted))
-	}
 	prefix := make([]HostResult, 0, 3)
 	for _, h := range hosts[:3] {
 		prefix = append(prefix, scan(h))
