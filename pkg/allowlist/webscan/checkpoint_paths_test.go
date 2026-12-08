@@ -36,14 +36,10 @@ func TestSameFilePath(t *testing.T) {
 	}
 	other := filepath.Join(dir, "web.yaml.checkpoint")
 
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	rel, err := filepath.Rel(cwd, out)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// A relative alias built inside the temp dir works on every platform;
+	// filepath.Rel cannot cross drives on Windows.
+	t.Chdir(dir)
+	rel := "web.yaml"
 
 	cases := []struct {
 		name string
