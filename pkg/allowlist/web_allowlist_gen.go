@@ -112,11 +112,25 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if checkpointPath != "" {
+		same, err := webscan.SameFilePath(checkpointPath, outPath)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if same {
+			log.Fatalf("-checkpoint %s and -out %s are the same file; the checkpoint would overwrite or delete the output", checkpointPath, outPath)
+		}
+	}
+	certdataHash, err := webscan.FileSHA256(certdataPath)
+	if err != nil {
+		log.Fatalf("hashing certdata %s: %v", certdataPath, err)
+	}
 	hdr := webscan.CheckpointHeader{
-		Version:   webscan.CheckpointVersion,
-		N:         len(hosts),
-		Threshold: threshold,
-		HostsHash: webscan.HostsHash(hosts),
+		Version:      webscan.CheckpointVersion,
+		N:            len(hosts),
+		Threshold:    threshold,
+		HostsHash:    webscan.HostsHash(hosts),
+		CertdataHash: certdataHash,
 	}
 	var (
 		cf       *webscan.CheckpointFile
@@ -319,6 +333,10 @@ func openOrCreateCheckpoint(path string, resume bool, hdr webscan.CheckpointHead
 		if got.N != hdr.N || got.HostsHash != hdr.HostsHash {
 			_ = cf.Close()
 			return nil, nil, fmt.Errorf("checkpoint %s is for a different host list (n=%d hash=%s; this run n=%d hash=%s)", path, got.N, got.HostsHash, hdr.N, hdr.HostsHash)
+		}
+		if got.CertdataHash != hdr.CertdataHash {
+			_ = cf.Close()
+			return nil, nil, fmt.Errorf("checkpoint %s was written with a different trust store (certdata %s; this run %s); start a new scan or use the original certdata", path, webscan.ShortHash(got.CertdataHash), webscan.ShortHash(hdr.CertdataHash))
 		}
 		return cf, results, nil
 	}

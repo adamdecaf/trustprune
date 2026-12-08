@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -47,6 +48,10 @@ type CheckpointHeader struct {
 	N         int    `json:"n"`
 	Threshold int    `json:"threshold"`
 	HostsHash string `json:"hostsHash"`
+	// CertdataHash is the hex SHA-256 of the trust-store file (certdata) the
+	// results were verified against. Results such as verify_fail depend on
+	// it, so a resume refuses a checkpoint recorded with a different store.
+	CertdataHash string `json:"certdataHash,omitempty"`
 }
 
 // HostResult is one completed name from a web-allowlist scan.
@@ -312,4 +317,73 @@ func (c *CheckpointFile) writeJSONLine(v any) error {
 		return err
 	}
 	return c.f.Sync()
+}
+
+func ShortHash(h string) string {
+	if h == "" {
+		return "(none)"
+	}
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
+}
+
+// FileSHA256 returns the hex SHA-256 of the file at path.
+func FileSHA256(path string) (string, error) {
+	bs, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(bs)), nil
+}
+
+// resolvedPath returns an absolute, cleaned path with symlinks resolved.
+// Components that do not exist yet are kept as they are, so a checkpoint
+// that has not been created can still be compared with the output path.
+func resolvedPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	rest := ""
+	cur := abs
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			return filepath.Join(resolved, rest), nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs, nil
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
+}
+
+// SameFilePath reports whether a and b name the same file, either because
+// both exist and are the same inode (hard links, symlinks) or because their
+// resolved absolute paths are equal (including when neither exists yet).
+func SameFilePath(a, b string) (bool, error) {
+	if a == "" || b == "" {
+		return false, nil
+	}
+	ai, aerr := os.Stat(a)
+	bi, berr := os.Stat(b)
+	if aerr == nil && berr == nil && os.SameFile(ai, bi) {
+		return true, nil
+	}
+	ra, err := resolvedPath(a)
+	if err != nil {
+		return false, err
+	}
+	rb, err := resolvedPath(b)
+	if err != nil {
+		return false, err
+	}
+	return ra == rb, nil
 }

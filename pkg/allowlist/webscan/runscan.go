@@ -21,8 +21,8 @@ import (
 )
 
 // RunScan scans hosts with up to workers concurrent calls to scan. It stops
-// assigning new hosts when ctx is cancelled, waits for in-flight work, and
-// persists any buffered results. every controls how often persist is called;
+// assigning new hosts when ctx is cancelled or persist fails, waits for
+// in-flight work, and persists any buffered results. every controls how often persist is called;
 // a value less than 1 is treated as 1. persist may be nil.
 //
 // The returned slice is in completion order. If the context is cancelled,
@@ -42,6 +42,8 @@ func RunScan(ctx context.Context, hosts []string, workers int, scan func(string)
 	}
 
 	jobs := make(chan string)
+	assignCtx, stopAssign := context.WithCancel(ctx)
+	defer stopAssign()
 	var (
 		mu      sync.Mutex
 		all     []HostResult
@@ -61,6 +63,9 @@ func RunScan(ctx context.Context, hosts []string, workers int, scan func(string)
 		batch := append([]HostResult(nil), pending...)
 		if err := persist(batch); err != nil {
 			persErr = err
+			// Stop handing out new hosts. Workers already running finish,
+			// and the caller gets this error.
+			stopAssign()
 			return
 		}
 		pending = pending[:0]
@@ -92,7 +97,7 @@ func RunScan(ctx context.Context, hosts []string, workers int, scan func(string)
 loop:
 	for _, host := range hosts {
 		select {
-		case <-ctx.Done():
+		case <-assignCtx.Done():
 			assignErr = ctx.Err()
 			break loop
 		case jobs <- host:
@@ -109,5 +114,11 @@ loop:
 	if err != nil {
 		return out, err
 	}
-	return out, assignErr
+	if assignErr != nil {
+		return out, assignErr
+	}
+	// A cancellation that arrives after the last host was assigned leaves
+	// assignErr nil. Report it so the caller does not treat the run as
+	// complete and write output.
+	return out, ctx.Err()
 }

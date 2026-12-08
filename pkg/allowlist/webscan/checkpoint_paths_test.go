@@ -1,0 +1,112 @@
+// Copyright 2026 Adam Shannon
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package webscan
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestSameFilePath(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "web.yaml")
+	if err := os.WriteFile(out, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.yaml")
+	if err := os.Symlink(out, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	hard := filepath.Join(dir, "hard.yaml")
+	if err := os.Link(out, hard); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "web.yaml.checkpoint")
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(cwd, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		a, b string
+		want bool
+	}{
+		{"identical", out, out, true},
+		{"relative alias", rel, out, true},
+		{"dot segments", filepath.Join(dir, ".", "sub", "..", "web.yaml"), out, true},
+		{"symlink", link, out, true},
+		{"hard link", hard, out, true},
+		{"different", other, out, false},
+		{"neither exists", filepath.Join(dir, "a"), filepath.Join(dir, "b"), false},
+		{"neither exists same", filepath.Join(dir, "new", "a"), filepath.Join(dir, "new", ".", "a"), true},
+		{"empty checkpoint disabled", "", out, false},
+	}
+	for _, tc := range cases {
+		got, err := SameFilePath(tc.a, tc.b)
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("%s: SameFilePath(%q, %q)=%v want %v", tc.name, tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+func TestCheckpointHeaderKeepsCertdataHash(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	store := filepath.Join(dir, "certdata.txt")
+	if err := os.WriteFile(store, []byte("store-one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h1, err := FileSHA256(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store, []byte("store-two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h2, err := FileSHA256(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h1 == h2 || len(h1) != 64 {
+		t.Fatalf("digests h1=%s h2=%s", h1, h2)
+	}
+
+	path := filepath.Join(dir, "scan.checkpoint")
+	cf, err := CreateCheckpoint(path, CheckpointHeader{N: 1, HostsHash: "h", CertdataHash: h1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cf.Close(); err != nil {
+		t.Fatal(err)
+	}
+	hdr, _, err := LoadCheckpoint(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hdr.CertdataHash != h1 {
+		t.Fatalf("certdataHash=%q want %q", hdr.CertdataHash, h1)
+	}
+}

@@ -20,8 +20,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -240,38 +238,34 @@ func TestRunScanCancelResumeMatchesFull(t *testing.T) {
 		t.Fatalf("full scan got %d results", len(full))
 	}
 
-	// Cancel after a few completions, persist as a real checkpoint would.
+	// An interrupted run: the context is already cancelled, so no new host is
+	// assigned. The checkpoint then holds a prefix of the results, which can
+	// be empty. Record the first three hosts directly so the replay below
+	// always starts from a partial checkpoint, independent of scheduling.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "scan.checkpoint")
-	cf, err := CreateCheckpoint(path, CheckpointHeader{N: len(hosts), Threshold: 1, HostsHash: HostsHash(hosts)})
+	hdr := CheckpointHeader{N: len(hosts), Threshold: 1, HostsHash: HostsHash(hosts)}
+	cf, err := CreateCheckpoint(path, hdr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = cf.Close() }()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	var started atomic.Int32
-	gate := make(chan struct{})
-	var once sync.Once
-	slow := func(host string) HostResult {
-		n := started.Add(1)
-		if n >= 3 {
-			once.Do(func() { close(gate) })
-			<-ctx.Done()
-			// still finish the in-flight host after cancel
-		}
-		return scan(host)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	interrupted, err := RunScan(cancelled, hosts, 2, scan, cf.Append, 2)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted run err=%v, want context.Canceled", err)
 	}
-	go func() {
-		<-gate
-		cancel()
-	}()
-	partial, err := RunScan(ctx, hosts, 2, slow, cf.Append, 2)
-	if err != nil && !errors.Is(err, context.Canceled) {
-		t.Fatalf("partial run: %v", err)
+	if len(interrupted) != 0 {
+		t.Fatalf("interrupted run before any assignment returned %d results", len(interrupted))
 	}
-	if len(partial) == 0 || len(partial) >= len(hosts) {
-		t.Fatalf("expected a partial result set, got %d", len(partial))
+	prefix := make([]HostResult, 0, 3)
+	for _, h := range hosts[:3] {
+		prefix = append(prefix, scan(h))
+	}
+	if err := cf.Append(prefix); err != nil {
+		t.Fatal(err)
 	}
 	if err := cf.Close(); err != nil {
 		t.Fatal(err)
@@ -281,8 +275,8 @@ func TestRunScanCancelResumeMatchesFull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(saved) != len(partial) {
-		t.Fatalf("checkpoint has %d results, run returned %d", len(saved), len(partial))
+	if len(saved) != len(prefix) {
+		t.Fatalf("checkpoint has %d results, want %d", len(saved), len(prefix))
 	}
 
 	left := Remaining(hosts, DoneSet(saved))

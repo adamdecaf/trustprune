@@ -189,7 +189,8 @@ allowlists:
 #
 # Resume an interrupted run:
 #   make web-allowlist LIST=/path/to/tranco-1m.csv LIST_ID=<id> N=0 WORKERS=16 \
-#     RESUME=1 LIST_URL=https://tranco-list.eu/download/<id>/1000000
+#     RESUME=1 LIST_URL=https://tranco-list.eu/download/<id>/1000000 \
+#     LIST_DATE='<date window>'
 LIST ?=
 N ?= 0
 THRESHOLD ?= 1
