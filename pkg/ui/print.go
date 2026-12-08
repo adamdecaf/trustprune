@@ -287,7 +287,7 @@ func formatListLabels(cert *x509.Certificate, now time.Time) string {
 	if len(labels) == 0 {
 		return "-"
 	}
-	return strings.Join(labels, ",")
+	return allowlist.JoinLabels(labels)
 }
 
 // rowPath is the verbose PATH cell for certificate i.

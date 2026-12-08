@@ -205,3 +205,21 @@ func mintP256TestCert(t *testing.T, pub, signer any, cn string, isCA bool, now t
 	}
 	return cert
 }
+
+func TestJoinLabels(t *testing.T) {
+	t.Parallel()
+	if got := JoinLabels(nil); got != "" {
+		t.Fatalf("nil=%q", got)
+	}
+	if got := JoinLabels([]string{ListLabelP256CA}); got != ListLabelP256CA {
+		t.Fatalf("one=%q", got)
+	}
+	got := JoinLabels([]string{ListBlocklistPrefix + "ccadb", ListLabelP256CA})
+	want := "blocklist:ccadb,p256-ca"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if strings.Contains(got, ", ") || strings.Contains(got, " ") {
+		t.Fatalf("joined labels should have no spaces: %q", got)
+	}
+}

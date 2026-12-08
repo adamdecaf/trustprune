@@ -83,7 +83,7 @@ func TestListChainConnectP256CALabels(t *testing.T) {
 		t.Fatalf("list code=%d stderr=%s", list.code, list.stderr)
 	}
 	if !hasP256CALabel(rowForSubject(t, list.stdout, "cli-p256-root")) {
-		t.Fatalf("list missing p-256 ca on the CA:\n%s", list.stdout)
+		t.Fatalf("list missing p256-ca on the CA:\n%s", list.stdout)
 	}
 	if hasP256CALabel(rowForSubject(t, list.stdout, "cli-p256-leaf")) {
 		t.Fatalf("list labeled the P-256 leaf:\n%s", list.stdout)
@@ -110,10 +110,10 @@ func TestListChainConnectP256CALabels(t *testing.T) {
 	for _, r := range rows {
 		byName[r.Subject] = r.Labels
 	}
-	if !containsLabel(byName["cli-p256-root"], "p-256 ca") {
+	if !containsLabel(byName["cli-p256-root"], "p256-ca") {
 		t.Fatalf("json labels for P-256 CA: %v\n%s", byName, listJSON.stdout)
 	}
-	if containsLabel(byName["cli-p256-leaf"], "p-256 ca") {
+	if containsLabel(byName["cli-p256-leaf"], "p256-ca") {
 		t.Fatalf("json labeled the leaf: %v", byName)
 	}
 
@@ -122,7 +122,7 @@ func TestListChainConnectP256CALabels(t *testing.T) {
 		t.Fatalf("chain code=%d stderr=%s stdout=%s", chain.code, chain.stderr, chain.stdout)
 	}
 	if !hasP256CALabel(rowForSubject(t, chain.stdout, "cli-p256-root")) {
-		t.Fatalf("chain missing p-256 ca on the CA:\n%s", chain.stdout)
+		t.Fatalf("chain missing p256-ca on the CA:\n%s", chain.stdout)
 	}
 	if hasP256CALabel(rowForSubject(t, chain.stdout, "cli-p256-leaf")) {
 		t.Fatalf("chain labeled the leaf:\n%s", chain.stdout)
@@ -145,7 +145,7 @@ func TestListChainConnectP256CALabels(t *testing.T) {
 		t.Fatalf("connect code=%d stderr=%s stdout=%s", conn.code, conn.stderr, conn.stdout)
 	}
 	if !hasP256CALabel(rowForSubject(t, conn.stdout, "cli-p256-root")) {
-		t.Fatalf("connect missing p-256 ca on the CA:\n%s", conn.stdout)
+		t.Fatalf("connect missing p256-ca on the CA:\n%s", conn.stdout)
 	}
 	if hasP256CALabel(rowForSubject(t, conn.stdout, "cli-p256-leaf")) {
 		t.Fatalf("connect labeled the leaf:\n%s", conn.stdout)
@@ -225,7 +225,7 @@ func rowForSubject(t *testing.T, out, subject string) string {
 }
 
 func hasP256CALabel(row string) bool {
-	return strings.Contains(row, "p-256 ca")
+	return strings.Contains(row, "p256-ca")
 }
 
 func containsLabel(labels []string, want string) bool {

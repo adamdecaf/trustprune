@@ -65,7 +65,7 @@ func TestP256CALabelOnChainAndConnect(t *testing.T) {
 	assertSubjectLabel(t, out, "p256-inter", allowlist.ListLabelP256CA)
 	assertSubjectLabel(t, out, "p256-root2", allowlist.ListLabelP256CA)
 	if strings.Count(out, allowlist.ListLabelP256CA) != 2 {
-		t.Fatalf("want two p-256 ca labels:\n%s", out)
+		t.Fatalf("want two p256-ca labels:\n%s", out)
 	}
 }
 
@@ -80,7 +80,7 @@ func TestP256CALabelJSONNeverNull(t *testing.T) {
 	if strings.Contains(got, `"labels": null`) {
 		t.Fatalf("labels encoded as null:\n%s", got)
 	}
-	if !strings.Contains(got, `"labels": []`) || !strings.Contains(got, `"p-256 ca"`) {
+	if !strings.Contains(got, `"labels": []`) || !strings.Contains(got, `"p256-ca"`) {
 		t.Fatalf("json =\n%s", got)
 	}
 }
