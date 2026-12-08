@@ -15,9 +15,12 @@
 package webscan
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestSameFilePath(t *testing.T) {
@@ -164,5 +167,48 @@ func TestResolvedPathDotDotWithoutSymlinks(t *testing.T) {
 	}
 	if got != root {
 		t.Fatalf("resolvedPath(root/../..)=%q want %q", got, root)
+	}
+}
+
+func TestResolvedPathSiblingSymlinkChainBounded(t *testing.T) {
+	dir := t.TempDir()
+	sep := string(filepath.Separator)
+	if err := os.Mkdir(filepath.Join(dir, "real"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// X0 -> real, and Xn -> X(n-1)/../X(n-1). Each level follows the
+	// previous level twice, so the work doubles per level.
+	prev := "real"
+	const depth = 25
+	for n := 0; n <= depth; n++ {
+		name := fmt.Sprintf("X%d", n)
+		target := "real"
+		if n > 0 {
+			target = prev + sep + ".." + sep + prev
+		}
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		prev = name
+	}
+	type result struct {
+		path string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		p, err := resolvedPath(filepath.Join(dir, prev, "scan.checkpoint"))
+		done <- result{p, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err == nil {
+			t.Fatalf("expected a too-many-symlinks error, got %q", r.path)
+		}
+		if !strings.Contains(r.err.Error(), "too many symlinks") {
+			t.Fatalf("unexpected error: %v", r.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("resolving a chain of sibling symlinks did not finish quickly")
 	}
 }

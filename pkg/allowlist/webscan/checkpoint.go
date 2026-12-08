@@ -338,8 +338,10 @@ func FileSHA256(path string) (string, error) {
 	return fmt.Sprintf("%x", sha256.Sum256(bs)), nil
 }
 
-// maxSymlinkHops bounds symlink resolution so a link loop ends in an error.
-const maxSymlinkHops = 40
+// maxSymlinkTraversals bounds the total number of symlinks followed while
+// resolving one path, across all branches, so a link loop or a chain of
+// sibling links ends in an error instead of running for a long time.
+const maxSymlinkTraversals = 40
 
 // resolvedPath returns an absolute path with symlinks resolved, including a
 // dangling symlink, whose target is resolved through its parent directories.
@@ -348,13 +350,13 @@ const maxSymlinkHops = 40
 // exist yet are kept as they are, so a checkpoint that has not been created
 // can still be compared with the output path.
 func resolvedPath(path string) (string, error) {
-	return resolvePath(path, 0)
+	traversals := 0
+	return resolvePath(path, &traversals)
 }
 
-func resolvePath(path string, hops int) (string, error) {
-	if hops > maxSymlinkHops {
-		return "", fmt.Errorf("too many symlinks resolving %s", path)
-	}
+// resolvePath resolves path. traversals counts the symlinks followed so far
+// in the whole resolution and is shared by every recursive call.
+func resolvePath(path string, traversals *int) (string, error) {
 	abs, err := absNoClean(path)
 	if err != nil {
 		return "", err
@@ -381,12 +383,19 @@ func resolvePath(path string, hops int) (string, error) {
 			return "", err
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
+			*traversals++
+			if *traversals > maxSymlinkTraversals {
+				return "", fmt.Errorf("too many symlinks resolving %s", path)
+			}
 			target, err := os.Readlink(next)
 			if err != nil {
 				return "", err
 			}
-			target = symlinkTargetPath(prefix, target)
-			prefix, err = resolvePath(target, hops+1)
+			target, err = symlinkTargetPath(prefix, target)
+			if err != nil {
+				return "", err
+			}
+			prefix, err = resolvePath(target, traversals)
 			if err != nil {
 				return "", err
 			}
@@ -412,11 +421,13 @@ func absNoClean(path string) (string, error) {
 	}
 	vol := filepath.VolumeName(path)
 	if vol != "" {
-		// Windows drive-relative path such as "C:foo".
-		if strings.EqualFold(vol, filepath.VolumeName(wd)) {
-			return joinElem(wd, path[len(vol):]), nil
+		// Windows drive-relative path such as "D:foo": relative to that
+		// drive's own current directory.
+		base, err := driveCurrentDir(vol)
+		if err != nil {
+			return "", err
 		}
-		return joinElem(vol+string(filepath.Separator), path[len(vol):]), nil
+		return joinElem(base, path[len(vol):]), nil
 	}
 	if os.IsPathSeparator(path[0]) {
 		// Windows path rooted on the current drive, such as "\foo".
@@ -496,9 +507,9 @@ func applyLexical(prefix string, comps []string) string {
 
 // symlinkTargetPath makes a symlink target absolute relative to dir, the
 // resolved directory that holds the link, without cleaning "..".
-func symlinkTargetPath(dir, target string) string {
+func symlinkTargetPath(dir, target string) (string, error) {
 	if filepath.IsAbs(target) {
-		return target
+		return target, nil
 	}
 	vol := filepath.VolumeName(target)
 	rest := target[len(vol):]
@@ -510,15 +521,17 @@ func symlinkTargetPath(dir, target string) string {
 		if vol == "" {
 			vol = filepath.VolumeName(dir)
 		}
-		return joinElem(vol+string(filepath.Separator), rest)
+		return joinElem(vol+string(filepath.Separator), rest), nil
 	case vol != "":
-		// Windows drive-relative path such as "C:foo".
-		if strings.EqualFold(vol, filepath.VolumeName(dir)) {
-			return joinElem(dir, rest)
+		// Windows drive-relative symlink target such as "D:foo": relative
+		// to that drive's own current directory, not to the link.
+		base, err := driveCurrentDir(vol)
+		if err != nil {
+			return "", err
 		}
-		return joinElem(vol+string(filepath.Separator), rest)
+		return joinElem(base, rest), nil
 	}
-	return joinElem(dir, target)
+	return joinElem(dir, target), nil
 }
 
 // SameFilePath reports whether a and b name the same file, either because
