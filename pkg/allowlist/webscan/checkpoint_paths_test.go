@@ -106,3 +106,57 @@ func TestCheckpointHeaderKeepsCertdataHash(t *testing.T) {
 		t.Fatalf("certdataHash=%q want %q", hdr.CertdataHash, h1)
 	}
 }
+
+func TestSameFilePathSymlinkDotDot(t *testing.T) {
+	dir := t.TempDir()
+	sep := string(filepath.Separator)
+	target := filepath.Join(dir, "target")
+	if err := os.MkdirAll(filepath.Join(target, "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(filepath.Join(target, "child"), link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// Neither scan.checkpoint exists yet. Built by concatenation because
+	// filepath.Join would clean ".." before the guard sees it.
+	alias := link + sep + ".." + sep + "scan.checkpoint"
+	checkpoint := filepath.Join(target, "scan.checkpoint")
+	got, err := SameFilePath(alias, checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got {
+		a, _ := resolvedPath(alias)
+		b, _ := resolvedPath(checkpoint)
+		t.Fatalf("SameFilePath(%q, %q)=false; resolved %q and %q", alias, checkpoint, a, b)
+	}
+	got, err = SameFilePath(alias, filepath.Join(dir, "scan.checkpoint"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got {
+		t.Fatalf("SameFilePath(%q, lexical parent) should be false", alias)
+	}
+}
+
+func TestResolvedPathDotDotWithoutSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	sep := string(filepath.Separator)
+	got, err := resolvedPath(dir + sep + "a" + sep + "b" + sep + ".." + sep + "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "a", "c"); got != want {
+		t.Fatalf("resolvedPath=%q want %q", got, want)
+	}
+	// ".." at the root stays at the root.
+	root, _ := splitVolumeRoot(dir)
+	got, err = resolvedPath(root + ".." + sep + "..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != root {
+		t.Fatalf("resolvedPath(root/../..)=%q want %q", got, root)
+	}
+}
