@@ -157,11 +157,40 @@ allowlists:
 
 # web-allowlist writes the top-sites web baseline. It dials the network and
 # is not part of make allowlists or make generate, which stay offline.
+# Default CI must not scan a million names.
 #
-# LIST is required. Example:
+# Each name is one TLS handshake (no HTTP body). The generator writes a
+# checkpoint (default: $(WEB_ALLOWLIST_OUT).checkpoint) every 1000 hosts and
+# on SIGINT or SIGTERM, then exits 130. Resume with RESUME=1 to skip hosts
+# already in the checkpoint; the finished YAML is the same as an
+# uninterrupted run of the same list. A successful run removes the checkpoint.
+# Passing a different list or N than the checkpoint is an error.
+#
+# A 1,000-name sample from Tranco 947L2 with WORKERS=16 and TIMEOUT=8s took
+# about 42 seconds (about 24 names/s) and about 10 KB of traffic per name,
+# with a 70% verification rate. A linear 1,000,000-name extrapolation is
+# about 11-12 hours and about 10 GB; the tail of a million-name list may be
+# slower if more names time out. 16 workers is a conservative starting point
+# on a residential connection; the default is 64.
+#
+# LIST is required. Example (current 50k sample):
 #   make web-allowlist LIST=/tmp/tranco-947L2-100000.csv LIST_ID=947L2 N=50000 \
 #     LIST_URL=https://tranco-list.eu/download/947L2/100000 \
 #     LIST_DATE='2026-11-27 (daily list, window 2026-10-29 to 2026-11-27)'
+#
+# N=0 does not cap the scan: it scans every name in the LIST file. For a
+# complete top-1-million scan, use a top-million CSV with N=0, or a full
+# Tranco CSV with N=1000000. A full daily Tranco list can hold several
+# million names, so an uncapped (N=0) run over one takes longer and uses
+# more traffic than a million-name scan:
+#   make web-allowlist LIST=/path/to/tranco-1m.csv LIST_ID=<id> N=0 WORKERS=16 \
+#     LIST_URL=https://tranco-list.eu/download/<id>/1000000 \
+#     LIST_DATE='<date window>'
+#
+# Resume an interrupted run:
+#   make web-allowlist LIST=/path/to/tranco-1m.csv LIST_ID=<id> N=0 WORKERS=16 \
+#     RESUME=1 LIST_URL=https://tranco-list.eu/download/<id>/1000000 \
+#     LIST_DATE='<date window>'
 LIST ?=
 N ?= 0
 THRESHOLD ?= 1
@@ -173,10 +202,13 @@ WORKERS ?= 64
 TIMEOUT ?= 8s
 CERTDATA ?= testdata/certdata.txt.gz
 WEB_ALLOWLIST_OUT ?= docs/downloads/allowlists/web.yaml
+CHECKPOINT ?=
+RESUME ?= 0
+CHECKPOINT_EVERY ?= 1000
 
 web-allowlist:
 	@if [ -z "$(LIST)" ]; then echo "LIST is required (local Tranco CSV)" >&2; exit 1; fi
-	CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list "$(LIST)" -n "$(N)" -threshold "$(THRESHOLD)" -certdata "$(CERTDATA)" -out "$(WEB_ALLOWLIST_OUT)" -list-name "$(LIST_NAME)" -list-id "$(LIST_ID)" -list-url "$(LIST_URL)" -list-date "$(LIST_DATE)" -workers "$(WORKERS)" -timeout "$(TIMEOUT)"
+	CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list "$(LIST)" -n "$(N)" -threshold "$(THRESHOLD)" -certdata "$(CERTDATA)" -out "$(WEB_ALLOWLIST_OUT)" -list-name "$(LIST_NAME)" -list-id "$(LIST_ID)" -list-url "$(LIST_URL)" -list-date "$(LIST_DATE)" -workers "$(WORKERS)" -timeout "$(TIMEOUT)" -checkpoint "$(CHECKPOINT)" -checkpoint-every "$(CHECKPOINT_EVERY)" $(if $(filter 1 yes true,$(RESUME)),-resume,)
 
 test: check
 	$(MAKE) linux

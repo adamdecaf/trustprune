@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"crypto/x509"
 	"fmt"
 	"io"
@@ -234,6 +235,7 @@ type Report struct {
 	ListDate       string
 	CertdataSource string
 	N              int
+	ListTotal      int // names in the source list; 0 means unknown
 	Success        int
 	Distrusted     int // leaves issued after a root ServerDistrustAfter cutoff
 	Threshold      int
@@ -266,7 +268,7 @@ func (r Report) YAML() []byte {
 		fmt.Fprintf(&b, "# Success rate: %.1f%%\n", 100*float64(r.Success)/float64(r.N))
 	}
 	fmt.Fprintf(&b, "# Distrusted (leaf NotBefore after root CKA_NSS_SERVER_DISTRUST_AFTER): %d\n", r.Distrusted)
-	b.WriteString("# This is a large sample of the source list, not a full top-1-million scan.\n")
+	b.WriteString(r.coverageComment())
 	if r.CertdataSource != "" {
 		fmt.Fprintf(&b, "# Trust store: %s\n", r.CertdataSource)
 	}
@@ -314,6 +316,22 @@ func (r Report) EncodeYAML() ([]byte, error) {
 		return nil, fmt.Errorf("no roots met threshold %d after scanning %d hosts (%d successful verifications)", threshold, r.N, r.Success)
 	}
 	return r.YAML(), nil
+}
+
+// coverageComment describes whether this file is a complete scan of
+// the source list or only a sample. A full top-1-million baseline is
+// a complete scan of at least 1,000,000 names.
+func (r Report) coverageComment() string {
+	switch {
+	case r.ListTotal > r.N && r.N > 0:
+		return fmt.Sprintf("# This is a sample of %d names from a source list of %d, not a complete scan of that list.\n", r.N, r.ListTotal)
+	case r.N >= 1000000 && (r.ListTotal == 0 || r.ListTotal == r.N):
+		return fmt.Sprintf("# This is a complete scan of the source list (%d names).\n", r.N)
+	case r.ListTotal == r.N && r.N > 0:
+		return fmt.Sprintf("# This is a complete scan of the source list (%d names), not a top-1-million list.\n", r.N)
+	default:
+		return "# This is a large sample of the source list, not a full top-1-million scan.\n"
+	}
 }
 
 func reportListLabel(r Report) string {
@@ -395,11 +413,34 @@ func LoadMozillaRootsFile(path string) (*x509.CertPool, map[string]*Root, error)
 	if err != nil {
 		return nil, nil, err
 	}
+	return loadMozillaRootsBody(path, body)
+}
+
+func loadMozillaRootsBody(path string, body []byte) (*x509.CertPool, map[string]*Root, error) {
 	plain, err := gunzipIfNeeded(path, body, maxCertdataBytes)
 	if err != nil {
 		return nil, nil, err
 	}
 	return LoadMozillaRoots(plain)
+}
+
+// LoadMozillaRootsFileSnapshot reads path once and returns the
+// trusted-server roots parsed from those bytes together with the hex
+// SHA-256 of the same bytes. The digest therefore always describes the
+// trust store that was used, even if the file changes afterwards.
+func LoadMozillaRootsFileSnapshot(path string) (pool *x509.CertPool, known map[string]*Root, digest string, err error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, nil, "", fmt.Errorf("empty certdata path")
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	pool, known, err = loadMozillaRootsBody(path, body)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return pool, known, fmt.Sprintf("%x", sha256.Sum256(body)), nil
 }
 
 func gunzipIfNeeded(path string, body []byte, limit int64) ([]byte, error) {
