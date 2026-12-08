@@ -172,7 +172,11 @@ allowlists:
 #     LIST_URL=https://tranco-list.eu/download/947L2/100000 \
 #     LIST_DATE='2026-11-27 (daily list, window 2026-10-29 to 2026-11-27)'
 #
-# A complete top-1-million scan uses a full Tranco CSV and N=0 (or N=1000000):
+# N=0 does not cap the scan: it scans every name in the LIST file. For a
+# complete top-1-million scan, use a top-million CSV with N=0, or a full
+# Tranco CSV with N=1000000. A full daily Tranco list can hold several
+# million names, so an uncapped (N=0) run over one takes longer and uses
+# more traffic than a million-name scan:
 #   make web-allowlist LIST=/path/to/tranco-1m.csv LIST_ID=<id> N=0 WORKERS=16 \
 #     LIST_URL=https://tranco-list.eu/download/<id>/1000000 \
 #     LIST_DATE='<date window>'
