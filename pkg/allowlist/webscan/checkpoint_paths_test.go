@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +112,11 @@ func TestCheckpointHeaderKeepsCertdataHash(t *testing.T) {
 }
 
 func TestSameFilePathSymlinkDotDot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Windows DOS paths apply ".." before following symlinks; see
+		// TestSameFilePathWindowsLexicalDotDot.
+		t.Skip("POSIX filesystem-order test")
+	}
 	dir := t.TempDir()
 	sep := string(filepath.Separator)
 	target := filepath.Join(dir, "target")
@@ -171,6 +177,11 @@ func TestResolvedPathDotDotWithoutSymlinks(t *testing.T) {
 }
 
 func TestResolvedPathSiblingSymlinkChainBounded(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// The ".." in each symlink target is applied lexically on Windows,
+		// so the chain does not expand and resolves without an error.
+		t.Skip("POSIX filesystem-order test")
+	}
 	dir := t.TempDir()
 	sep := string(filepath.Separator)
 	if err := os.Mkdir(filepath.Join(dir, "real"), 0o700); err != nil {
