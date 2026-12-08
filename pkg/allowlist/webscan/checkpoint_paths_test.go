@@ -147,7 +147,13 @@ func TestResolvedPathDotDotWithoutSymlinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(dir, "a", "c"); got != want {
+	// Compare with the resolved form of the expected path, because macOS
+	// temp dirs live under /var, a symlink to /private/var.
+	want, err := resolvedPath(filepath.Join(dir, "a", "c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
 		t.Fatalf("resolvedPath=%q want %q", got, want)
 	}
 	// ".." at the root stays at the root.
