@@ -361,6 +361,9 @@ func resolvePath(path string, traversals *int) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Windows DOS paths normalize ".." before following reparse points, so
+	// clean lexically first there. POSIX keeps filesystem order.
+	abs = cleanDotDotForOS(abs)
 	root, rest := splitVolumeRoot(abs)
 	prefix := root
 	comps := splitComponents(rest)
@@ -401,7 +404,7 @@ func resolvePath(path string, traversals *int) (string, error) {
 			}
 			continue
 		}
-		prefix = next
+		prefix = canonicalExistingPath(next)
 	}
 	return prefix, nil
 }
@@ -554,5 +557,5 @@ func SameFilePath(a, b string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return ra == rb, nil
+	return sameResolvedPath(ra, rb), nil
 }

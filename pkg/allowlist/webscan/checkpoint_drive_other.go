@@ -24,3 +24,20 @@ import "fmt"
 func driveCurrentDir(vol string) (string, error) {
 	return "", fmt.Errorf("drive-relative paths are not supported: %s", vol)
 }
+
+// cleanDotDotForOS leaves path unchanged on POSIX, where ".." is applied
+// after following symlinks, in filesystem order.
+func cleanDotDotForOS(path string) string {
+	return path
+}
+
+// canonicalExistingPath keeps the input spelling on POSIX, where file
+// systems are case-sensitive.
+func canonicalExistingPath(path string) string {
+	return path
+}
+
+// sameResolvedPath compares resolved paths exactly on POSIX.
+func sameResolvedPath(a, b string) bool {
+	return a == b
+}
