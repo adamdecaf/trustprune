@@ -169,7 +169,7 @@ EE Certification Centre Root CA           =       RSA-2048   1811  3e84ba4342908
 ...
 ```
 
-`--format long` prints each certificate as a multi-line dump. Empty optional fields stay hidden. `NotBefore` and `NotAfter` are UTC RFC3339, each on its own line.
+`--format long` prints each certificate as a multi-line dump. Empty optional fields stay hidden. `NotBefore` and `NotAfter` are UTC RFC3339, each on its own line. When any list label applies, a `Labels` line is included with the same tokens as the table `LABELS` column (omitted when none apply).
 
 ```
 $ trustprune list --format long
@@ -182,6 +182,7 @@ Certificate
   NotAfter: 2029-07-24T14:15:12Z
   KEY: RSA-2048
   DAYS: 1300
+  Labels: distrusted,blocklist:mozilla,rsa2048-ca
   IsCA: true
 ...
 ```
