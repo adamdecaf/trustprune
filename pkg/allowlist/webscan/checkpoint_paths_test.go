@@ -15,9 +15,13 @@
 package webscan
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestSameFilePath(t *testing.T) {
@@ -104,5 +108,118 @@ func TestCheckpointHeaderKeepsCertdataHash(t *testing.T) {
 	}
 	if hdr.CertdataHash != h1 {
 		t.Fatalf("certdataHash=%q want %q", hdr.CertdataHash, h1)
+	}
+}
+
+func TestSameFilePathSymlinkDotDot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Windows DOS paths apply ".." before following symlinks; see
+		// TestSameFilePathWindowsLexicalDotDot.
+		t.Skip("POSIX filesystem-order test")
+	}
+	dir := t.TempDir()
+	sep := string(filepath.Separator)
+	target := filepath.Join(dir, "target")
+	if err := os.MkdirAll(filepath.Join(target, "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(filepath.Join(target, "child"), link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// Neither scan.checkpoint exists yet. Built by concatenation because
+	// filepath.Join would clean ".." before the guard sees it.
+	alias := link + sep + ".." + sep + "scan.checkpoint"
+	checkpoint := filepath.Join(target, "scan.checkpoint")
+	got, err := SameFilePath(alias, checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got {
+		a, _ := resolvedPath(alias)
+		b, _ := resolvedPath(checkpoint)
+		t.Fatalf("SameFilePath(%q, %q)=false; resolved %q and %q", alias, checkpoint, a, b)
+	}
+	got, err = SameFilePath(alias, filepath.Join(dir, "scan.checkpoint"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got {
+		t.Fatalf("SameFilePath(%q, lexical parent) should be false", alias)
+	}
+}
+
+func TestResolvedPathDotDotWithoutSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	sep := string(filepath.Separator)
+	got, err := resolvedPath(dir + sep + "a" + sep + "b" + sep + ".." + sep + "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Compare with the resolved form of the expected path, because macOS
+	// temp dirs live under /var, a symlink to /private/var.
+	want, err := resolvedPath(filepath.Join(dir, "a", "c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("resolvedPath=%q want %q", got, want)
+	}
+	// ".." at the root stays at the root.
+	root, _ := splitVolumeRoot(dir)
+	got, err = resolvedPath(root + ".." + sep + "..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != root {
+		t.Fatalf("resolvedPath(root/../..)=%q want %q", got, root)
+	}
+}
+
+func TestResolvedPathSiblingSymlinkChainBounded(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// The ".." in each symlink target is applied lexically on Windows,
+		// so the chain does not expand and resolves without an error.
+		t.Skip("POSIX filesystem-order test")
+	}
+	dir := t.TempDir()
+	sep := string(filepath.Separator)
+	if err := os.Mkdir(filepath.Join(dir, "real"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// X0 -> real, and Xn -> X(n-1)/../X(n-1). Each level follows the
+	// previous level twice, so the work doubles per level.
+	prev := "real"
+	const depth = 25
+	for n := 0; n <= depth; n++ {
+		name := fmt.Sprintf("X%d", n)
+		target := "real"
+		if n > 0 {
+			target = prev + sep + ".." + sep + prev
+		}
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		prev = name
+	}
+	type result struct {
+		path string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		p, err := resolvedPath(filepath.Join(dir, prev, "scan.checkpoint"))
+		done <- result{p, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err == nil {
+			t.Fatalf("expected a too-many-symlinks error, got %q", r.path)
+		}
+		if !strings.Contains(r.err.Error(), "too many symlinks") {
+			t.Fatalf("unexpected error: %v", r.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("resolving a chain of sibling symlinks did not finish quickly")
 	}
 }
