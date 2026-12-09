@@ -380,6 +380,44 @@ func TestLongPrinterShowsLabels(t *testing.T) {
 	}
 }
 
+func TestLongPrinterOmitsLabelsLineWhenNoneApply(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	// A generated ECDSA P-384 leaf: not a CA, so no p256-ca or rsa2048-ca,
+	// and its fingerprint is in no denylist or blocklist.
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "leaf.example"},
+		NotBefore:    goldenNow.Add(-24 * time.Hour),
+		NotAfter:     goldenNow.Add(365 * 24 * time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if labels := allowlist.ListLabels(cert, goldenNow); len(labels) != 0 {
+		t.Fatalf("test cert should have no list labels, got %v", labels)
+	}
+	var buf bytes.Buffer
+	if err := (longPrinter{now: goldenNow}).write(&buf, []*x509.Certificate{cert}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "  Subject: leaf.example\n") {
+		t.Fatalf("missing cert block:\n%s", out)
+	}
+	if strings.Contains(out, "Labels:") {
+		t.Fatalf("long block for a cert with no list labels has a Labels line:\n%s", out)
+	}
+}
+
 func TestLongPrinterGolden(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	certs := lotsCerts(t)
