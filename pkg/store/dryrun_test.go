@@ -28,6 +28,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,7 +106,11 @@ func TestAllowlistSummaryLine(t *testing.T) {
 	if got := AllowlistSummaryLine(3, 2, 1, 0, nil); got != "3 removed, 2 kept, 1 unmatched" {
 		t.Fatalf("got %q", got)
 	}
-	if got := AllowlistSummaryLine(63, 109, 0, 4, []string{"mozilla"}); got != "63 removed, 109 kept, 4 allowlisted but blocked (mozilla)" {
+	if got := AllowlistSummaryLine(63, 109, 0, 4, []SourceHit{{"mozilla", 4}}); got != "63 removed, 109 kept, 4 allowlisted but blocked (mozilla=4)" {
+		t.Fatalf("got %q", got)
+	}
+	hits := []SourceHit{{"ccadb", 30}, {"empty", 0}, {allowlist.ListLabelRSA2048CA, 4}}
+	if got := AllowlistSummaryLine(40, 10, 0, 33, hits); got != "40 removed, 10 kept, 33 allowlisted but blocked (ccadb=30, rsa2048-ca=4)" {
 		t.Fatalf("got %q", got)
 	}
 	if got := AllowlistDryRunSummaryLine(2, 3, 0, 0, nil); got != "dry-run: 2 kept, 3 removed" {
@@ -114,7 +119,7 @@ func TestAllowlistSummaryLine(t *testing.T) {
 	if got := AllowlistDryRunSummaryLine(2, 3, 52, 0, nil); got != "dry-run: 2 kept, 3 removed, 52 unmatched" {
 		t.Fatalf("got %q", got)
 	}
-	if got := AllowlistDryRunSummaryLine(109, 63, 1, 4, []string{"mozilla"}); got != "dry-run: 109 kept, 63 removed, 1 unmatched, 4 allowlisted but blocked (mozilla)" {
+	if got := AllowlistDryRunSummaryLine(109, 63, 1, 4, []SourceHit{{"mozilla", 4}}); got != "dry-run: 109 kept, 63 removed, 1 unmatched, 4 allowlisted but blocked (mozilla=4)" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -211,7 +216,7 @@ func TestFinishAllowlistReportsAllowlistedButBlocked(t *testing.T) {
 	}
 
 	out := buf.String()
-	if !strings.Contains(out, "dry-run: 1 kept, 2 removed, 1 allowlisted but blocked (mozilla)") {
+	if !strings.Contains(out, "dry-run: 1 kept, 2 removed, 1 allowlisted but blocked (mozilla=1)") {
 		t.Fatalf("missing blocked summary:\n%s", out)
 	}
 	if !strings.Contains(out, "unmatched") {
@@ -246,7 +251,7 @@ func TestFinishAllowlistReportsAllowlistedButBlocked(t *testing.T) {
 	if stats.Kept != 1 || stats.Removed != 2 || stats.Blocked != 1 {
 		t.Fatalf("stats kept=%d removed=%d blocked=%d", stats.Kept, stats.Removed, stats.Blocked)
 	}
-	if len(stats.BlockedSources) != 1 || stats.BlockedSources[0] != "mozilla" {
+	if len(stats.BlockedSources) != 1 || stats.BlockedSources[0] != (SourceHit{"mozilla", 1}) {
 		t.Fatalf("blocked sources %v", stats.BlockedSources)
 	}
 }
@@ -261,7 +266,7 @@ func TestAllowlistedButBlockedDenylistSource(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("n=%d", n)
 	}
-	if len(sources) != 1 || sources[0] != "deny" {
+	if len(sources) != 1 || sources[0] != (SourceHit{"deny", 1}) {
 		t.Fatalf("sources %v", sources)
 	}
 	if !strings.Contains(RemoveReasonSuffix(cert, al), "deny") {
@@ -287,12 +292,13 @@ func TestAllowlistedButBlockedSourceOrder(t *testing.T) {
 		t.Fatalf("n=%d", n)
 	}
 	want := []string{"deny", "mozilla", allowlist.ListLabelP256CA}
-	if len(sources) != len(want) {
+	got := SourceNames(sources)
+	if len(got) != len(want) {
 		t.Fatalf("sources %v, want %v", sources, want)
 	}
 	for i := range want {
-		if sources[i] != want[i] {
-			t.Fatalf("sources %v, want %v", sources, want)
+		if got[i] != want[i] || sources[i].Count != 1 {
+			t.Fatalf("sources %v, want %v each with 1 hit", sources, want)
 		}
 	}
 }
@@ -317,12 +323,13 @@ func TestAllowlistedButBlockedSourceOrderStrictKeys(t *testing.T) {
 		t.Fatalf("n=%d", n)
 	}
 	want := []string{"deny", "mozilla", allowlist.ListLabelP256CA, allowlist.ListLabelRSA2048CA}
-	if len(sources) != len(want) {
+	got := SourceNames(sources)
+	if len(got) != len(want) {
 		t.Fatalf("sources %v, want %v", sources, want)
 	}
 	for i := range want {
-		if sources[i] != want[i] {
-			t.Fatalf("sources %v, want %v", sources, want)
+		if got[i] != want[i] || sources[i].Count != 1 {
+			t.Fatalf("sources %v, want %v each with 1 hit", sources, want)
 		}
 	}
 }
@@ -767,7 +774,7 @@ func TestReportAllowlistDryRunJSON(t *testing.T) {
 		[]string{"then run /bin/true"},
 		details,
 		[]string{"deadbeef"},
-		1, []string{"mozilla"}, al,
+		1, []SourceHit{{"mozilla", 1}}, al,
 	)
 	out := buf.String()
 	if strings.Contains(out, "Kept:") || strings.Contains(out, "dry-run: would remove") || strings.Contains(out, "no changes made") {
@@ -819,7 +826,7 @@ func TestReportAllowlistDryRunJSON(t *testing.T) {
 		[]string{"then run /bin/true"},
 		details,
 		[]string{"deadbeef"},
-		1, []string{"mozilla"}, al,
+		1, []SourceHit{{"mozilla", 1}}, al,
 	)
 	if buf.String() != out {
 		t.Fatalf("verbose JSON differed\n%s\n---\n%s", out, buf.String())
@@ -851,7 +858,7 @@ func TestReportAllowlistDryRunJSONStrictBlocked(t *testing.T) {
 		[]*x509.Certificate{p384},
 		[]*x509.Certificate{p256},
 		nil, nil, details, nil,
-		1, []string{allowlist.ListLabelP256CA}, al,
+		1, []SourceHit{{allowlist.ListLabelP256CA, 1}}, al,
 	)
 	out := buf.String()
 	var plan jsonAllowlistPlan
@@ -900,7 +907,7 @@ func TestReportAllowlistDryRunJSONStrictKeysBlocked(t *testing.T) {
 		[]*x509.Certificate{rsa3072},
 		[]*x509.Certificate{rsa2048},
 		nil, nil, details, nil,
-		1, []string{allowlist.ListLabelRSA2048CA}, al,
+		1, []SourceHit{{allowlist.ListLabelRSA2048CA, 1}}, al,
 	)
 	out := buf.String()
 	var plan jsonAllowlistPlan
@@ -927,12 +934,29 @@ func TestReportAllowlistDryRunJSONStrictKeysBlocked(t *testing.T) {
 	}
 }
 
+func TestRemoveReasonsLabelsRSA2048CAWithoutStrictKeys(t *testing.T) {
+	rsa2048 := mintAllowlistTestRSACA(t, "rsa2048-no-strict-keys.test", 44, 2048)
+	rsa3072 := mintAllowlistTestRSACA(t, "rsa3072-no-strict-keys.test", 45, 3072)
+	// The allowlist names neither certificate and does not enable --strict-keys.
+	al := allowlist.Allowlist{}
+	if al.StrictKeys() {
+		t.Fatal("strict-keys should be off")
+	}
+	got := RemoveReasons(rsa2048, al)
+	if !slices.Contains(got, allowlist.ListLabelRSA2048CA) {
+		t.Fatalf("RSA-2048 CA remove reasons=%q, want %q", got, allowlist.ListLabelRSA2048CA)
+	}
+	if got := RemoveReasons(rsa3072, al); slices.Contains(got, allowlist.ListLabelRSA2048CA) {
+		t.Fatalf("RSA-3072 CA remove reasons=%q, should not include %q", got, allowlist.ListLabelRSA2048CA)
+	}
+}
+
 func TestWriteAllowlistCountAndResultJSON(t *testing.T) {
 	t.Cleanup(func() {
 		ResetAllowlistStats()
 		SetAllowlistFormat("")
 	})
-	recordAllowlistStats(2, 3, []string{"abcd"}, 1, []string{"mozilla"})
+	recordAllowlistStats(2, 3, []string{"abcd"}, 1, []SourceHit{{"mozilla", 1}})
 
 	var buf bytes.Buffer
 	if err := WriteAllowlistCountJSON(&buf, 3); err != nil {
@@ -957,7 +981,95 @@ func TestWriteAllowlistCountAndResultJSON(t *testing.T) {
 	if result.DryRun || result.Removed != 3 || result.Kept != 2 || result.Blocked != 1 {
 		t.Fatalf("result %+v", result)
 	}
-	if len(result.Unmatched) != 1 || result.Unmatched[0] != "abcd" || len(result.BlockedSources) != 1 {
+	if len(result.Unmatched) != 1 || result.Unmatched[0] != "abcd" || len(result.BlockedSources) != 1 || result.BlockedCounts["mozilla"] != 1 {
 		t.Fatalf("result extras %+v", result)
+	}
+}
+
+func TestAllowlistedButBlockedCountsPerSource(t *testing.T) {
+	// Two certs are blocked by mozilla; one of them is also a P-256 CA with
+	// --strict. The total counts certificates once; each source counts the
+	// certificates it blocked. A source with no hits is not returned.
+	a := mintAllowlistTestCACurve(t, "count-a.test", 50, elliptic.P384())
+	b := mintAllowlistTestCA(t, "count-b-p256.test", 51)
+	c := mintAllowlistTestCACurve(t, "count-c-kept.test", 52, elliptic.P384())
+	aFP := certutil.GetHexSHA256Fingerprint(*a)
+	bFP := certutil.GetHexSHA256Fingerprint(*b)
+	cFP := certutil.GetHexSHA256Fingerprint(*c)
+	t.Cleanup(allowlist.AddBlocklistedForTest("mozilla", aFP))
+	t.Cleanup(allowlist.AddBlocklistedForTest("mozilla", bFP))
+
+	al := allowlist.Allowlist{Fingerprints: []string{aFP, bFP, cFP}}.WithStrict(true).WithStrictKeys(true)
+	n, hits := AllowlistedButBlocked(al, []*x509.Certificate{a, b, c})
+	if n != 2 {
+		t.Fatalf("n=%d, want 2", n)
+	}
+	want := []SourceHit{{"mozilla", 2}, {allowlist.ListLabelP256CA, 1}}
+	if len(hits) != len(want) || hits[0] != want[0] || hits[1] != want[1] {
+		t.Fatalf("hits %v, want %v (rsa2048-ca has no hits and must be omitted)", hits, want)
+	}
+	if got := AllowlistSummaryLine(5, 1, 0, n, hits); !strings.HasSuffix(got, "2 allowlisted but blocked (mozilla=2, p256-ca=1)") {
+		t.Fatalf("summary %q", got)
+	}
+}
+
+func TestAllowlistDryRunJSONPoliciesAndCounts(t *testing.T) {
+	p256 := mintAllowlistTestCA(t, "policies-p256.test", 53)
+	rsa := mintAllowlistTestRSACA(t, "policies-rsa2048.test", 54, 2048)
+	blocklisted := mintAllowlistTestCACurve(t, "policies-blocklisted.test", 55, elliptic.P384())
+	p256FP := certutil.GetHexSHA256Fingerprint(*p256)
+	rsaFP := certutil.GetHexSHA256Fingerprint(*rsa)
+	blFP := certutil.GetHexSHA256Fingerprint(*blocklisted)
+	t.Cleanup(allowlist.AddBlocklistedForTest("mozilla", blFP))
+
+	al := allowlist.Allowlist{Fingerprints: []string{p256FP, rsaFP, blFP}}.WithStrict(true).WithStrictKeys(true)
+	removed := []*x509.Certificate{p256, rsa, blocklisted}
+	n, hits := AllowlistedButBlocked(al, removed)
+
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRunVerbose(false)
+	SetAllowlistFormat(AllowlistFormatJSON)
+	t.Cleanup(func() {
+		SetDryRunOutput(nil)
+		SetDryRunVerbose(false)
+		SetAllowlistFormat("")
+	})
+	details := reportDryRunCertDetails("remove", removed)
+	reportAllowlistDryRun("certifi", "/tmp/ca.pem", nil, removed, nil, nil, details, nil, n, hits, al)
+
+	var plan jsonAllowlistPlan
+	if err := json.Unmarshal(buf.Bytes(), &plan); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, buf.String())
+	}
+	byFP := make(map[string]jsonAllowlistCert)
+	for _, c := range plan.Removed {
+		byFP[c.SHA256] = c
+	}
+	if got := byFP[p256FP].Policies; len(got) != 1 || got[0] != allowlist.ListLabelP256CA {
+		t.Fatalf("P-256 policies %v", got)
+	}
+	if got := byFP[rsaFP].Policies; len(got) != 1 || got[0] != allowlist.ListLabelRSA2048CA {
+		t.Fatalf("RSA-2048 policies %v", got)
+	}
+	if got := byFP[blFP]; len(got.Policies) != 0 || len(got.Blocklists) != 1 || got.Blocklists[0] != "mozilla" {
+		t.Fatalf("blocklisted cert policies=%v blocklists=%v, want no policies and mozilla", got.Policies, got.Blocklists)
+	}
+	for _, c := range plan.Blocked {
+		if c.SHA256 == blFP && len(c.Policies) != 0 {
+			t.Fatalf("blocked blocklist cert has policies %v", c.Policies)
+		}
+	}
+	wantCounts := map[string]int{"mozilla": 1, allowlist.ListLabelP256CA: 1, allowlist.ListLabelRSA2048CA: 1}
+	if len(plan.BlockedCounts) != len(wantCounts) {
+		t.Fatalf("blocked_counts %v, want %v", plan.BlockedCounts, wantCounts)
+	}
+	for k, v := range wantCounts {
+		if plan.BlockedCounts[k] != v {
+			t.Fatalf("blocked_counts %v, want %v", plan.BlockedCounts, wantCounts)
+		}
+	}
+	if len(plan.BlockedSources) != 3 {
+		t.Fatalf("blocked_sources %v", plan.BlockedSources)
 	}
 }

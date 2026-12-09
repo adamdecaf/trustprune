@@ -358,7 +358,7 @@ func formatConnectPresentedText(chain, roots []*x509.Certificate, handshakeErr e
 			labels = []string{connectNotInStoreMark}
 			hintFP = full
 		}
-		labels = appendP256CALabel(labels, cert, i == 0)
+		labels = appendKeyPolicyLabels(labels, cert, i == 0)
 		rows[i] = []string{
 			strconv.Itoa(i),
 			connectName(cert.Subject),
@@ -764,10 +764,22 @@ func appendP256CALabel(labels []string, cert *x509.Certificate, isLeaf bool) []s
 	return append(labels, allowlist.ListLabelP256CA)
 }
 
-// p256CALabels returns the p256-ca label alone, or an empty slice
-// (never nil) so JSON encodes "labels": [].
+func appendRSA2048CALabel(labels []string, cert *x509.Certificate, isLeaf bool) []string {
+	if isLeaf || !certutil.HasRSA2048CAKey(cert) {
+		return labels
+	}
+	return append(labels, allowlist.ListLabelRSA2048CA)
+}
+
+func appendKeyPolicyLabels(labels []string, cert *x509.Certificate, isLeaf bool) []string {
+	labels = appendP256CALabel(labels, cert, isLeaf)
+	return appendRSA2048CALabel(labels, cert, isLeaf)
+}
+
+// p256CALabels returns key-policy labels (p256-ca and/or rsa2048-ca),
+// or an empty slice (never nil) so JSON encodes "labels": [].
 func p256CALabels(cert *x509.Certificate, isLeaf bool) []string {
-	labels := appendP256CALabel(nil, cert, isLeaf)
+	labels := appendKeyPolicyLabels(nil, cert, isLeaf)
 	if labels == nil {
 		return []string{}
 	}

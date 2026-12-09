@@ -66,7 +66,7 @@ func TestCLIAllowlistStrict(t *testing.T) {
 	if plain.code != 0 {
 		t.Fatalf("default dry-run code=%d stdout=%s stderr=%s", plain.code, plain.stdout, plain.stderr)
 	}
-	if strings.Contains(plain.stdout, "allowlisted but blocked (p256-ca)") {
+	if strings.Contains(plain.stdout, "allowlisted but blocked (p256-ca=1)") {
 		t.Fatalf("default dry-run dropped P-256 CA:\n%s", plain.stdout)
 	}
 	if !strings.Contains(plain.stdout, "dry-run: 2 kept, 0 removed") {
@@ -78,7 +78,7 @@ func TestCLIAllowlistStrict(t *testing.T) {
 	if strict.code != 0 {
 		t.Fatalf("strict dry-run code=%d stdout=%s stderr=%s", strict.code, strict.stdout, strict.stderr)
 	}
-	if !strings.Contains(strict.stdout, "allowlisted but blocked (p256-ca)") {
+	if !strings.Contains(strict.stdout, "allowlisted but blocked (p256-ca=1)") {
 		t.Fatalf("strict dry-run missing blocked clause:\n%s", strict.stdout)
 	}
 	if !strings.Contains(strict.stdout, "dry-run: 1 kept, 1 removed") {
@@ -93,7 +93,7 @@ func TestCLIAllowlistStrict(t *testing.T) {
 	if apply.code != 0 {
 		t.Fatalf("strict apply code=%d stdout=%s stderr=%s", apply.code, apply.stdout, apply.stderr)
 	}
-	if !strings.Contains(apply.stdout, "1 removed, 1 kept") || !strings.Contains(apply.stdout, "allowlisted but blocked (p256-ca)") {
+	if !strings.Contains(apply.stdout, "1 removed, 1 kept") || !strings.Contains(apply.stdout, "allowlisted but blocked (p256-ca=1)") {
 		t.Fatalf("strict apply stdout:\n%s", apply.stdout)
 	}
 	left, err := store.CertifiStoreAt(bundle).List(nil)

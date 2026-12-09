@@ -338,58 +338,203 @@ func FileSHA256(path string) (string, error) {
 	return fmt.Sprintf("%x", sha256.Sum256(bs)), nil
 }
 
-// maxSymlinkHops bounds symlink resolution so a link loop ends in an error.
-const maxSymlinkHops = 40
+// maxSymlinkTraversals bounds the total number of symlinks followed while
+// resolving one path, across all branches, so a link loop or a chain of
+// sibling links ends in an error instead of running for a long time.
+const maxSymlinkTraversals = 40
 
-// resolvedPath returns an absolute, cleaned path with symlinks resolved,
-// including a dangling symlink in the last component, whose target is
-// resolved through its parent directories. Components that do not exist
-// yet are kept as they are, so a checkpoint that has not been created can
-// still be compared with the output path.
+// resolvedPath returns an absolute path with symlinks resolved, including a
+// dangling symlink, whose target is resolved through its parent directories.
+// Components are resolved in filesystem order, so "link/.." is the parent of
+// the link's target, not the parent of the link. Components that do not
+// exist yet are kept as they are, so a checkpoint that has not been created
+// can still be compared with the output path.
 func resolvedPath(path string) (string, error) {
-	return resolvePath(path, 0)
+	traversals := 0
+	return resolvePath(path, &traversals)
 }
 
-func resolvePath(path string, hops int) (string, error) {
-	if hops > maxSymlinkHops {
-		return "", fmt.Errorf("too many symlinks resolving %s", path)
-	}
-	abs, err := filepath.Abs(path)
+// resolvePath resolves path. traversals counts the symlinks followed so far
+// in the whole resolution and is shared by every recursive call.
+func resolvePath(path string, traversals *int) (string, error) {
+	abs, err := absNoClean(path)
 	if err != nil {
 		return "", err
 	}
-	rest := ""
-	cur := abs
-	for {
-		resolved, err := filepath.EvalSymlinks(cur)
-		if err == nil {
-			return filepath.Join(resolved, rest), nil
+	// Windows DOS paths normalize ".." before following reparse points, so
+	// clean lexically first there. POSIX keeps filesystem order.
+	abs = cleanDotDotForOS(abs)
+	root, rest := splitVolumeRoot(abs)
+	prefix := root
+	comps := splitComponents(rest)
+	for i, comp := range comps {
+		switch comp {
+		case ".":
+			continue
+		case "..":
+			prefix = parentDir(prefix)
+			continue
 		}
-		if !os.IsNotExist(err) {
+		next := joinElem(prefix, comp)
+		fi, err := os.Lstat(next)
+		if err != nil {
+			if os.IsNotExist(err) {
+				// Nothing from here on exists, so no later component can
+				// be a symlink and the rest can be applied lexically.
+				return applyLexical(prefix, comps[i:]), nil
+			}
 			return "", err
 		}
-		if fi, lerr := os.Lstat(cur); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
-			// Dangling symlink: follow it to its target and resolve that.
-			target, rerr := os.Readlink(cur)
-			if rerr != nil {
-				return "", rerr
+		if fi.Mode()&os.ModeSymlink != 0 {
+			*traversals++
+			if *traversals > maxSymlinkTraversals {
+				return "", fmt.Errorf("too many symlinks resolving %s", path)
 			}
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(filepath.Dir(cur), target)
+			target, err := os.Readlink(next)
+			if err != nil {
+				return "", err
 			}
-			rt, rerr := resolvePath(target, hops+1)
-			if rerr != nil {
-				return "", rerr
+			target, err = symlinkTargetPath(prefix, target)
+			if err != nil {
+				return "", err
 			}
-			return filepath.Join(rt, rest), nil
+			prefix, err = resolvePath(target, traversals)
+			if err != nil {
+				return "", err
+			}
+			continue
 		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return abs, nil
-		}
-		rest = filepath.Join(filepath.Base(cur), rest)
-		cur = parent
+		prefix = canonicalExistingPath(next)
 	}
+	return prefix, nil
+}
+
+// absNoClean makes path absolute without calling Clean, so that ".."
+// components survive until the walk can apply them after any symlinks.
+func absNoClean(path string) (string, error) {
+	if path == "" {
+		path = "."
+	}
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	vol := filepath.VolumeName(path)
+	if vol != "" {
+		// Windows drive-relative path such as "D:foo": relative to that
+		// drive's own current directory.
+		base, err := driveCurrentDir(vol)
+		if err != nil {
+			return "", err
+		}
+		return joinElem(base, path[len(vol):]), nil
+	}
+	if os.IsPathSeparator(path[0]) {
+		// Windows path rooted on the current drive, such as "\foo".
+		return joinElem(filepath.VolumeName(wd)+string(filepath.Separator), path), nil
+	}
+	return joinElem(wd, path), nil
+}
+
+// splitVolumeRoot splits an absolute path into its root (volume name plus
+// separator, such as "/", "C:\" or "\\host\share\") and the remainder.
+func splitVolumeRoot(abs string) (root, rest string) {
+	vol := filepath.VolumeName(abs)
+	rest = trimLeadingSeps(abs[len(vol):])
+	return vol + string(filepath.Separator), rest
+}
+
+func splitComponents(rest string) []string {
+	var comps []string
+	start := 0
+	for i := 0; i <= len(rest); i++ {
+		if i == len(rest) || os.IsPathSeparator(rest[i]) {
+			if i > start {
+				comps = append(comps, rest[start:i])
+			}
+			start = i + 1
+		}
+	}
+	return comps
+}
+
+func trimLeadingSeps(s string) string {
+	for len(s) > 0 && os.IsPathSeparator(s[0]) {
+		s = s[1:]
+	}
+	return s
+}
+
+func joinElem(prefix, comp string) string {
+	comp = trimLeadingSeps(comp)
+	if comp == "" {
+		return prefix
+	}
+	if prefix == "" || os.IsPathSeparator(prefix[len(prefix)-1]) {
+		return prefix + comp
+	}
+	return prefix + string(filepath.Separator) + comp
+}
+
+// parentDir returns the parent of a resolved prefix, stopping at the root.
+func parentDir(prefix string) string {
+	root, rest := splitVolumeRoot(prefix)
+	if rest == "" {
+		return root
+	}
+	i := len(rest) - 1
+	for i >= 0 && !os.IsPathSeparator(rest[i]) {
+		i--
+	}
+	if i < 0 {
+		return root
+	}
+	return root + rest[:i]
+}
+
+func applyLexical(prefix string, comps []string) string {
+	for _, comp := range comps {
+		switch comp {
+		case ".":
+		case "..":
+			prefix = parentDir(prefix)
+		default:
+			prefix = joinElem(prefix, comp)
+		}
+	}
+	return prefix
+}
+
+// symlinkTargetPath makes a symlink target absolute relative to dir, the
+// resolved directory that holds the link, without cleaning "..".
+func symlinkTargetPath(dir, target string) (string, error) {
+	if filepath.IsAbs(target) {
+		return target, nil
+	}
+	vol := filepath.VolumeName(target)
+	rest := target[len(vol):]
+	rooted := len(rest) > 0 && os.IsPathSeparator(rest[0])
+	switch {
+	case rooted:
+		// Windows path rooted on a drive, such as "\foo": use the drive
+		// of the target, or of the link when the target names none.
+		if vol == "" {
+			vol = filepath.VolumeName(dir)
+		}
+		return joinElem(vol+string(filepath.Separator), rest), nil
+	case vol != "":
+		// Windows drive-relative symlink target such as "D:foo": relative
+		// to that drive's own current directory, not to the link.
+		base, err := driveCurrentDir(vol)
+		if err != nil {
+			return "", err
+		}
+		return joinElem(base, rest), nil
+	}
+	return joinElem(dir, target), nil
 }
 
 // SameFilePath reports whether a and b name the same file, either because
@@ -412,5 +557,5 @@ func SameFilePath(a, b string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return ra == rb, nil
+	return sameResolvedPath(ra, rb), nil
 }

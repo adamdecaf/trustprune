@@ -252,9 +252,9 @@ const (
 	ListLabelDeny       = "deny"
 	ListLabelDistrusted = "distrusted"
 	ListLabelP256CA     = "p256-ca"
-	// ListLabelRSA2048CA is the allowlist --strict-keys remove reason
-	// and blocked-source name. It is not applied as a list label;
-	// RSA-2048 CA keys are a fire drill, not a Chrome policy.
+	// ListLabelRSA2048CA labels a CA certificate with an RSA-2048 key
+	// in list, chain, and connect, and is the allowlist --strict-keys
+	// remove reason and blocked-source name. A leaf is not labeled.
 	ListLabelRSA2048CA  = "rsa2048-ca"
 	ListBlocklistPrefix = "blocklist:"
 )
@@ -295,8 +295,9 @@ func BlocklistIDs(cert *x509.Certificate) []string {
 // deny (built-in denylist), distrusted (a recorded Mozilla
 // CKA_NSS_SERVER_DISTRUST_AFTER instant that is not after now),
 // blocklist:<id> for each BlocklistIDs entry, then p256-ca when the
-// certificate is a CA with an ECDSA P-256 key. A P-256 leaf is not
-// labeled. now is time.Now when zero.
+// certificate is a CA with an ECDSA P-256 key, then rsa2048-ca when
+// the certificate is a CA with an RSA-2048 key. A leaf is not labeled
+// for either key policy. now is time.Now when zero.
 func ListLabels(cert *x509.Certificate, now time.Time) []string {
 	if cert == nil {
 		return nil
@@ -317,6 +318,9 @@ func ListLabels(cert *x509.Certificate, now time.Time) []string {
 	}
 	if certutil.HasECDSAP256CAKey(cert) {
 		labels = append(labels, ListLabelP256CA)
+	}
+	if certutil.HasRSA2048CAKey(cert) {
+		labels = append(labels, ListLabelRSA2048CA)
 	}
 	return labels
 }
