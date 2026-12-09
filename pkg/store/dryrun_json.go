@@ -29,6 +29,10 @@ type jsonAllowlistCert struct {
 	Subject    string   `json:"subject"`
 	Reason     string   `json:"reason,omitempty"`
 	Blocklists []string `json:"blocklists,omitempty"`
+	// Policies are the key policies (p256-ca, rsa2048-ca) that are
+	// enabled and apply to this certificate. They are separate from the
+	// built-in blocklists above.
+	Policies []string `json:"policies,omitempty"`
 }
 
 // jsonAllowlistPlan is the document written by allowlist --dry-run --format json.
@@ -43,6 +47,9 @@ type jsonAllowlistPlan struct {
 	UnparsableKept []string            `json:"unparsable_kept,omitempty"`
 	Extras         []string            `json:"extras,omitempty"`
 	BlockedSources []string            `json:"blocked_sources,omitempty"`
+	// BlockedCounts is how many allowlisted certificates each source
+	// blocked. A certificate blocked by several sources counts under each.
+	BlockedCounts map[string]int `json:"blocked_counts,omitempty"`
 }
 
 // jsonAllowlistResult is the document written by a real allowlist --format json run.
@@ -53,6 +60,9 @@ type jsonAllowlistResult struct {
 	Unmatched      []string `json:"unmatched,omitempty"`
 	Blocked        int      `json:"blocked,omitempty"`
 	BlockedSources []string `json:"blocked_sources,omitempty"`
+	// BlockedCounts is how many allowlisted certificates each source
+	// blocked. A certificate blocked by several sources counts under each.
+	BlockedCounts map[string]int `json:"blocked_counts,omitempty"`
 }
 
 // jsonAllowlistCount is the document written by allowlist --count --format json.
@@ -60,7 +70,7 @@ type jsonAllowlistCount struct {
 	Count int `json:"count"`
 }
 
-func writeAllowlistDryRunJSON(w io.Writer, storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras, unmatched []string, blocked int, blockedSources []string, al allowlist.Allowlist) {
+func writeAllowlistDryRunJSON(w io.Writer, storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras, unmatched []string, blocked int, blockedSources []SourceHit, al allowlist.Allowlist) {
 	_ = blocked // counts are implied by the blocked array; kept for call-site symmetry
 	plan := jsonAllowlistPlan{
 		Store:          storeName,
@@ -72,7 +82,8 @@ func writeAllowlistDryRunJSON(w io.Writer, storeName, path string, kept, removed
 		Unmatched:      append([]string(nil), unmatched...),
 		UnparsableKept: append([]string(nil), rawKeep...),
 		Extras:         append([]string(nil), extras...),
-		BlockedSources: append([]string(nil), blockedSources...),
+		BlockedSources: SourceNames(blockedSources),
+		BlockedCounts:  sourceCounts(blockedSources),
 	}
 	if len(plan.Unmatched) == 0 {
 		plan.Unmatched = nil
@@ -107,6 +118,9 @@ func jsonAllowlistCerts(certs []*x509.Certificate, al allowlist.Allowlist, withR
 			}
 			if ids := allowlist.BlocklistIDs(c); len(ids) > 0 {
 				row.Blocklists = ids
+			}
+			if policies := keyPolicies(c, al); len(policies) > 0 {
+				row.Policies = policies
 			}
 		}
 		out = append(out, row)
@@ -159,10 +173,22 @@ func WriteAllowlistResultJSON(w io.Writer) error {
 		}
 		if stats.Blocked > 0 {
 			doc.Blocked = stats.Blocked
-			doc.BlockedSources = append([]string(nil), stats.BlockedSources...)
+			doc.BlockedSources = SourceNames(stats.BlockedSources)
+			doc.BlockedCounts = sourceCounts(stats.BlockedSources)
 		}
 	}
 	return encodeJSON(w, doc)
+}
+
+func sourceCounts(hits []SourceHit) map[string]int {
+	if len(hits) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(hits))
+	for _, h := range hits {
+		out[h.Source] = h.Count
+	}
+	return out
 }
 
 func encodeJSON(w io.Writer, v any) error {

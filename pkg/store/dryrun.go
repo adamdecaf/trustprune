@@ -56,7 +56,27 @@ type AllowlistStats struct {
 	Removed        int
 	Unmatched      []string
 	Blocked        int
-	BlockedSources []string
+	BlockedSources []SourceHit
+}
+
+// SourceHit is one block source and how many allowlisted certificates it
+// removed. A certificate blocked by several sources counts once under each,
+// so the per-source counts can add up to more than the blocked total.
+type SourceHit struct {
+	Source string
+	Count  int
+}
+
+// SourceNames returns the source names of hits, in order.
+func SourceNames(hits []SourceHit) []string {
+	if len(hits) == 0 {
+		return nil
+	}
+	names := make([]string, len(hits))
+	for i, h := range hits {
+		names[i] = h.Source
+	}
+	return names
 }
 
 // SetDryRun enables or disables dry-run mode for store mutations.
@@ -161,18 +181,19 @@ func LastAllowlistStats() (AllowlistStats, bool) {
 		out.Unmatched = append([]string(nil), out.Unmatched...)
 	}
 	if len(out.BlockedSources) > 0 {
-		out.BlockedSources = append([]string(nil), out.BlockedSources...)
+		out.BlockedSources = append([]SourceHit(nil), out.BlockedSources...)
 	}
 	return out, true
 }
 
-func recordAllowlistStats(kept, removed int, unmatched []string, blocked int, blockedSources []string) {
-	var copied, sources []string
+func recordAllowlistStats(kept, removed int, unmatched []string, blocked int, blockedSources []SourceHit) {
+	var copied []string
+	var sources []SourceHit
 	if len(unmatched) > 0 {
 		copied = append([]string(nil), unmatched...)
 	}
 	if len(blockedSources) > 0 {
-		sources = append([]string(nil), blockedSources...)
+		sources = append([]SourceHit(nil), blockedSources...)
 	}
 	dryRunMu.Lock()
 	allowlistStats = &AllowlistStats{
@@ -190,8 +211,9 @@ func recordAllowlistStats(kept, removed int, unmatched []string, blocked int, bl
 // non-verbose run still reports fingerprints that matched nothing.
 // When blocked is greater than zero, the count of allowlisted
 // certificates a built-in denylist or blocklist still removed is
-// appended, with the short source names in parentheses.
-func AllowlistSummaryLine(removed, kept, unmatched, blocked int, blockedSources []string) string {
+// appended, with each source that blocked and its count in parentheses
+// (for example "ccadb=30, rsa2048-ca=4"). Sources with no hits are omitted.
+func AllowlistSummaryLine(removed, kept, unmatched, blocked int, blockedSources []SourceHit) string {
 	s := fmt.Sprintf("%d removed, %d kept", removed, kept)
 	if unmatched > 0 {
 		s += fmt.Sprintf(", %d unmatched", unmatched)
@@ -201,7 +223,7 @@ func AllowlistSummaryLine(removed, kept, unmatched, blocked int, blockedSources 
 }
 
 // AllowlistDryRunSummaryLine is the final line of an allowlist dry-run plan.
-func AllowlistDryRunSummaryLine(kept, removed, unmatched, blocked int, blockedSources []string) string {
+func AllowlistDryRunSummaryLine(kept, removed, unmatched, blocked int, blockedSources []SourceHit) string {
 	s := fmt.Sprintf("dry-run: %d kept, %d removed", kept, removed)
 	if unmatched > 0 {
 		s += fmt.Sprintf(", %d unmatched", unmatched)
@@ -210,11 +232,18 @@ func AllowlistDryRunSummaryLine(kept, removed, unmatched, blocked int, blockedSo
 	return s
 }
 
-func allowlistBlockedClause(blocked int, sources []string) string {
+func allowlistBlockedClause(blocked int, sources []SourceHit) string {
 	if blocked <= 0 {
 		return ""
 	}
-	src := strings.Join(sources, ", ")
+	parts := make([]string, 0, len(sources))
+	for _, h := range sources {
+		if h.Count <= 0 {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s=%d", h.Source, h.Count))
+	}
+	src := strings.Join(parts, ", ")
 	if src == "" {
 		src = "blocklist"
 	}
@@ -225,16 +254,16 @@ func allowlistBlockedClause(blocked int, sources []string) string {
 // but a built-in denylist or blocklist still caused to be removed,
 // or that strict mode dropped because the certificate is a CA with
 // an ECDSA P-256 key, or that strict-keys mode dropped because the
-// certificate is a CA with an RSA-2048 key. Sources are unique short
-// names in a stable order: deny, then the BlocklistIDs order (chromium,
-// mozilla, onecrl, apple, ccadb, microsoft), then "p256-ca" when
-// strict mode applies, then "rsa2048-ca" when strict-keys mode applies.
-func AllowlistedButBlocked(al allowlist.Allowlist, removed []*x509.Certificate) (int, []string) {
+// certificate is a CA with an RSA-2048 key. It also returns, for each
+// source that blocked at least one of them, how many it blocked. Sources
+// with no hits are not returned. They are in a stable order: deny, then
+// the BlocklistIDs order (chromium, mozilla, onecrl, apple, ccadb,
+// microsoft), then "p256-ca" when strict mode applies, then "rsa2048-ca"
+// when strict-keys mode applies. A certificate hit by several sources
+// counts once in the total and once under each source.
+func AllowlistedButBlocked(al allowlist.Allowlist, removed []*x509.Certificate) (int, []SourceHit) {
 	var n int
-	hasDeny := false
-	hasP256 := false
-	hasRSA2048 := false
-	blocklistSeen := make(map[string]struct{})
+	counts := make(map[string]int)
 	for _, c := range removed {
 		if c == nil || !al.Named(c) {
 			continue
@@ -242,50 +271,62 @@ func AllowlistedButBlocked(al allowlist.Allowlist, removed []*x509.Certificate) 
 		blocked := false
 		if denied, _ := allowlist.Denied(c); denied {
 			blocked = true
-			hasDeny = true
+			counts["deny"]++
 		}
 		for _, id := range allowlist.BlocklistIDs(c) {
 			blocked = true
-			blocklistSeen[id] = struct{}{}
+			counts[id]++
 		}
-		if al.Strict() && certutil.HasECDSAP256CAKey(c) {
+		for _, policy := range keyPolicies(c, al) {
 			blocked = true
-			hasP256 = true
-		}
-		if al.StrictKeys() && certutil.HasRSA2048CAKey(c) {
-			blocked = true
-			hasRSA2048 = true
+			counts[policy]++
 		}
 		if blocked {
 			n++
 		}
 	}
-	var sources []string
-	if hasDeny {
-		sources = append(sources, "deny")
+	var hits []SourceHit
+	add := func(src string) {
+		if c, ok := counts[src]; ok {
+			hits = append(hits, SourceHit{Source: src, Count: c})
+			delete(counts, src)
+		}
 	}
+	add("deny")
 	// Documented BlocklistIDs order, independent of the order of removed.
 	for _, id := range []string{"chromium", "mozilla", "onecrl", "apple", "ccadb", "microsoft"} {
-		if _, ok := blocklistSeen[id]; ok {
-			sources = append(sources, id)
-			delete(blocklistSeen, id)
-		}
+		add(id)
 	}
-	if len(blocklistSeen) > 0 {
-		extra := make([]string, 0, len(blocklistSeen))
-		for id := range blocklistSeen {
+	policies := map[string]struct{}{
+		allowlist.ListLabelP256CA:    {},
+		allowlist.ListLabelRSA2048CA: {},
+	}
+	extra := make([]string, 0, len(counts))
+	for id := range counts {
+		if _, ok := policies[id]; !ok {
 			extra = append(extra, id)
 		}
-		sort.Strings(extra)
-		sources = append(sources, extra...)
 	}
-	if hasP256 {
-		sources = append(sources, allowlist.ListLabelP256CA)
+	sort.Strings(extra)
+	for _, id := range extra {
+		add(id)
 	}
-	if hasRSA2048 {
-		sources = append(sources, allowlist.ListLabelRSA2048CA)
+	add(allowlist.ListLabelP256CA)
+	add(allowlist.ListLabelRSA2048CA)
+	return n, hits
+}
+
+// keyPolicies returns the key policies (p256-ca, rsa2048-ca) that are
+// enabled on al and apply to c. They are separate from blocklists.
+func keyPolicies(c *x509.Certificate, al allowlist.Allowlist) []string {
+	var out []string
+	if al.Strict() && certutil.HasECDSAP256CAKey(c) {
+		out = append(out, allowlist.ListLabelP256CA)
 	}
-	return n, sources
+	if al.StrictKeys() && certutil.HasRSA2048CAKey(c) {
+		out = append(out, allowlist.ListLabelRSA2048CA)
+	}
+	return out
 }
 
 // RemoveReasonSuffix is appended to a verbose remove/distrust line.
@@ -498,7 +539,7 @@ func reportDryRunCerts(prefix string, certs []*x509.Certificate) []string {
 // the summary stays last. The unmatched count is always in the summary
 // when it is greater than zero. Kept is omitted when there is nothing
 // to list.
-func reportAllowlistDryRun(storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras []string, details []dryRunDetail, unmatched []string, blocked int, blockedSources []string, al allowlist.Allowlist) {
+func reportAllowlistDryRun(storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras []string, details []dryRunDetail, unmatched []string, blocked int, blockedSources []SourceHit, al allowlist.Allowlist) {
 	w := dryRunWriter()
 	if AllowlistFormat() == AllowlistFormatJSON {
 		writeAllowlistDryRunJSON(w, storeName, path, kept, removed, rawKeep, extras, unmatched, blocked, blockedSources, al)
