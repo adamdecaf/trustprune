@@ -93,7 +93,7 @@ func TestCLIAllowlistStrict(t *testing.T) {
 	if named.code != 0 {
 		t.Fatalf("drop-p256-ca dry-run code=%d stdout=%s stderr=%s", named.code, named.stdout, named.stderr)
 	}
-	if !strings.Contains(named.stdout, "allowlisted but blocked (p256-ca)") {
+	if !strings.Contains(named.stdout, "allowlisted but blocked (p256-ca=1)") {
 		t.Fatalf("drop-p256-ca dry-run missing blocked clause:\n%s", named.stdout)
 	}
 	if !strings.Contains(named.stdout, "dry-run: 1 kept, 1 removed") {

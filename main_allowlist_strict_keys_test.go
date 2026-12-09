@@ -88,7 +88,7 @@ func TestCLIAllowlistStrictKeys(t *testing.T) {
 	if named.code != 0 {
 		t.Fatalf("drop-rsa2048-ca dry-run code=%d stdout=%s stderr=%s", named.code, named.stdout, named.stderr)
 	}
-	if !strings.Contains(named.stdout, "allowlisted but blocked (rsa2048-ca)") {
+	if !strings.Contains(named.stdout, "allowlisted but blocked (rsa2048-ca=1)") {
 		t.Fatalf("drop-rsa2048-ca dry-run missing blocked clause:\n%s", named.stdout)
 	}
 	if !strings.Contains(named.stdout, "dry-run: 1 kept, 1 removed") {
