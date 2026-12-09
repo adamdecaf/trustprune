@@ -398,10 +398,12 @@ func flagAllowlistForce() *cli.BoolFlag {
 }
 
 // flagAllowlistStrict drops CA certificates that use an ECDSA P-256 key
-// when applying or generating an allowlist. It defaults to off.
+// when applying or generating an allowlist. --drop-p256-ca is the
+// primary name; --strict is a documented alias. It defaults to off.
 func flagAllowlistStrict() *cli.BoolFlag {
 	return &cli.BoolFlag{
-		Name:        "strict",
+		Name:        "drop-p256-ca",
+		Aliases:     []string{"strict"},
 		Usage:       "drop CA certificates that use an ECDSA P-256 key",
 		HideDefault: true,
 		Local:       true,
@@ -409,12 +411,14 @@ func flagAllowlistStrict() *cli.BoolFlag {
 }
 
 // flagAllowlistStrictKeys drops CA certificates that use an RSA-2048
-// key when applying or generating an allowlist. It defaults to off
-// and is a fire drill only; Chrome has not scheduled distrust of
-// those keys.
+// key when applying or generating an allowlist. --drop-rsa2048-ca is
+// the primary name; --strict-keys is a documented alias. It defaults
+// to off and is a fire drill only; Chrome has not scheduled distrust
+// of those keys.
 func flagAllowlistStrictKeys() *cli.BoolFlag {
 	return &cli.BoolFlag{
-		Name:        "strict-keys",
+		Name:        "drop-rsa2048-ca",
+		Aliases:     []string{"strict-keys"},
 		Usage:       "drop CA certificates that use an RSA-2048 key (not a Chrome requirement)",
 		HideDefault: true,
 		Local:       true,

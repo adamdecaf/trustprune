@@ -97,7 +97,7 @@ func allowlistCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "allowlist",
 		Usage: "Remove trust from certificates which do not match the allowlist in <path>",
-		UsageText: `trustprune allowlist --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--dry-run] [--strict] [--strict-keys] [--force] [--count] [--format table|json] [-v]
+		UsageText: `trustprune allowlist --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--dry-run] [--drop-p256-ca] [--drop-rsa2048-ca] [--force] [--count] [--format table|json] [-v]
 
   Remove untrusted certificates from a store for the platform
     trustprune allowlist --file allowlist.json
@@ -148,17 +148,19 @@ func allowlistCommand(st *runState) *cli.Command {
     trustprune allowlist --file allowlist.yaml --dry-run --format json
     trustprune allowlist --file allowlist.yaml --count --format json
 
-  --strict drops CA certificates that use an ECDSA P-256 key, even when
-  this allowlist names them. A leaf (site) certificate with a P-256 key
-  is not dropped for this reason. The default is off. This is ahead of
-  Chrome's planned distrust of those CA keys at 00:00:00 UTC on 15 March 2027.
-    trustprune allowlist --file allowlist.yaml --strict --dry-run
+  --drop-p256-ca drops CA certificates that use an ECDSA P-256 key, even
+  when this allowlist names them. A leaf (site) certificate with a P-256
+  key is not dropped for this reason. The default is off. This is ahead
+  of Chrome's planned distrust of those CA keys at 00:00:00 UTC on
+  15 March 2027. --strict is an alias of --drop-p256-ca.
+    trustprune allowlist --file allowlist.yaml --drop-p256-ca --dry-run
 
-  --strict-keys drops CA certificates that use an RSA-2048 key, even when
-  this allowlist names them. A leaf (site) certificate with an RSA-2048
-  key is not dropped for this reason. The default is off. This is a fire
-  drill only; Chrome has not scheduled distrust of RSA-2048 CA keys.
-    trustprune allowlist --file allowlist.yaml --strict-keys --dry-run
+  --drop-rsa2048-ca drops CA certificates that use an RSA-2048 key, even
+  when this allowlist names them. A leaf (site) certificate with an
+  RSA-2048 key is not dropped for this reason. The default is off. This
+  is a fire drill only; Chrome has not scheduled distrust of RSA-2048
+  CA keys. --strict-keys is an alias of --drop-rsa2048-ca.
+    trustprune allowlist --file allowlist.yaml --drop-rsa2048-ca --dry-run
 
   Remove untrusted certificates in an explicit OpenSSL PEM CA bundle
     trustprune allowlist --app openssl --file allowlist.json --bundle /path/to/ca-bundle.pem
@@ -214,8 +216,8 @@ func allowlistAction(_ context.Context, c *cli.Command) error {
 	store.SetAllowlistFormat(format)
 	file := flagString(c, "file")
 	opts := allowlistFetchOpts(c)
-	opts.Strict = c.Bool("strict")
-	opts.StrictKeys = c.Bool("strict-keys")
+	opts.Strict = c.Bool("drop-p256-ca")
+	opts.StrictKeys = c.Bool("drop-rsa2048-ca")
 	app := flagString(c, "app")
 	bundle := flagString(c, "bundle")
 	path := storePath(c)
@@ -829,7 +831,7 @@ func genAllowlistCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "gen-allowlist",
 		Usage: "Create an allowlist from various sources",
-		UsageText: `trustprune gen-allowlist --out <where> [--hosts <hosts>] [--presets <names>] [--no-presets] [--file <file>] [--from <type>] [--strict] [--strict-keys] [--stats] [-v]
+		UsageText: `trustprune gen-allowlist --out <where> [--hosts <hosts>] [--presets <names>] [--no-presets] [--file <file>] [--from <type>] [--drop-p256-ca] [--drop-rsa2048-ca] [--stats] [-v]
 
   Generate an allowlist and write it to the filesystem. (At wherever --out points to.)
   The --out extension chooses the format: .json writes JSON; .yaml or .yml writes YAML.
@@ -864,18 +866,19 @@ func genAllowlistCommand(st *runState) *cli.Command {
   -v, --verbose prints full fingerprints in the summary table. The default
   prints the first 16 characters.
 
-  --strict omits CA certificates that use an ECDSA P-256 key from the
-  generated file and prints a NOTE for each one. A leaf (site)
+  --drop-p256-ca omits CA certificates that use an ECDSA P-256 key from
+  the generated file and prints a NOTE for each one. A leaf (site)
   certificate with a P-256 key is not omitted for this reason. The
-  default is off.
-    trustprune gen-allowlist --out allowlist.yaml --hosts example.com --strict
+  default is off. --strict is an alias of --drop-p256-ca.
+    trustprune gen-allowlist --out allowlist.yaml --hosts example.com --drop-p256-ca
 
-  --strict-keys omits CA certificates that use an RSA-2048 key from the
-  generated file and prints a NOTE for each one. A leaf (site)
+  --drop-rsa2048-ca omits CA certificates that use an RSA-2048 key from
+  the generated file and prints a NOTE for each one. A leaf (site)
   certificate with an RSA-2048 key is not omitted for this reason. The
   default is off. This is a fire drill only; Chrome has not scheduled
-  distrust of RSA-2048 CA keys.
-    trustprune gen-allowlist --out allowlist.yaml --hosts example.com --strict-keys
+  distrust of RSA-2048 CA keys. --strict-keys is an alias of
+  --drop-rsa2048-ca.
+    trustprune gen-allowlist --out allowlist.yaml --hosts example.com --drop-rsa2048-ca
 
 APPS
   Supported apps: ` + store.FormatAppsHelpLine(),
@@ -933,8 +936,8 @@ func genAllowlistAction(_ context.Context, c *cli.Command) error {
 		Hosts:      hosts,
 		Presets:    presets,
 		NoPresets:  c.Bool("no-presets"),
-		Strict:     c.Bool("strict"),
-		StrictKeys: c.Bool("strict-keys"),
+		Strict:     c.Bool("drop-p256-ca"),
+		StrictKeys: c.Bool("drop-rsa2048-ca"),
 		Verbose:    isVerbose(c),
 		Stats:      c.Bool("stats"),
 	})

@@ -60,7 +60,7 @@ Allowlist completed successfully
 128 removed, 40 kept
 ```
 
-The last line is how many certificates were removed or distrusted, and how many were kept. Counts depend on the store. Fingerprints in the file that matched no certificate add `, K unmatched` to that line. Certificates the allowlist named but a built-in denylist or blocklist still removed add `, P allowlisted but blocked (<source>=<n>, ...)`. `--strict` also drops CA certificates that use an ECDSA P-256 key, even when the allowlist names them, and those add `, P allowlisted but blocked (...)` with `p256-ca=<n>`. A leaf (site) certificate with a P-256 key is not dropped for this reason. The default is off. `--strict-keys` does the same for CA certificates that use an RSA-2048 key (`rsa2048-ca`). That mode is a fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys. A leaf (site) certificate with an RSA-2048 key is not dropped for this reason. The default is off. `-v` / `--verbose` also lists unmatched fingerprints under `Unmatched allowlist entries:` and adds a reason to each remove line (`[not in allowlist]`, `[blocklist:mozilla]`, `[deny]`, `[p256-ca]`, `[rsa2048-ca]`). `--count` prints only the removed count.
+The last line is how many certificates were removed or distrusted, and how many were kept. Counts depend on the store. Fingerprints in the file that matched no certificate add `, K unmatched` to that line. Certificates the allowlist named but a built-in denylist or blocklist still removed add `, P allowlisted but blocked (<source>=<n>, ...)`. `--drop-p256-ca` (alias `--strict`) also drops CA certificates that use an ECDSA P-256 key, even when the allowlist names them, and those add `, P allowlisted but blocked (...)` with `p256-ca=<n>`. A leaf (site) certificate with a P-256 key is not dropped for this reason. The default is off. `--drop-rsa2048-ca` (alias `--strict-keys`) does the same for CA certificates that use an RSA-2048 key (`rsa2048-ca`). That mode is a fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys. A leaf (site) certificate with an RSA-2048 key is not dropped for this reason. The default is off. `-v` / `--verbose` also lists unmatched fingerprints under `Unmatched allowlist entries:` and adds a reason to each remove line (`[not in allowlist]`, `[blocklist:mozilla]`, `[deny]`, `[p256-ca]`, `[rsa2048-ca]`). `--count` prints only the removed count.
 
 You can also apply an allowlist against an application's certificate store:
 
@@ -179,8 +179,8 @@ wall: 160ms
 
 ```
 $ trustprune gen-allowlist --out allowlist.yaml --hosts example.com --no-presets --stats
-$ trustprune gen-allowlist --out allowlist.yaml --hosts example.com --strict
-$ trustprune gen-allowlist --out allowlist.yaml --hosts example.com --strict-keys
+$ trustprune gen-allowlist --out allowlist.yaml --hosts example.com --drop-p256-ca
+$ trustprune gen-allowlist --out allowlist.yaml --hosts example.com --drop-rsa2048-ca
 ```
 
 The summary table is still printed on stdout. `--stats` only adds the block above on stderr.
@@ -262,9 +262,9 @@ A smaller denylist is always applied as well, including when an allowlist names 
 
 Each entry has two SHA-256 values: the certificate itself, and the certificate's SubjectPublicKeyInfo. A later certificate that reuses a denylisted key is rejected even though its own fingerprint is new. `gen-allowlist` skips these CAs and prints a `NOTE:` line. They are not written to the allowlist file. There is no flag to turn this off.
 
-`--strict` also omits CA certificates that use an ECDSA P-256 key and prints a `NOTE:` for each one. A leaf (site) certificate with a P-256 key is not omitted for this reason. The default is off, so generated allowlists do not change until you opt in. This is ahead of Chrome's planned distrust of those CA keys at 00:00 UTC on 15 March 2027. See [Keeping HTTPS Connections Safe in Chrome](https://blog.google/security/keeping-https-connections-safe-in-chrome/).
+`--drop-p256-ca` (alias `--strict`) also omits CA certificates that use an ECDSA P-256 key and prints a `NOTE:` for each one. A leaf (site) certificate with a P-256 key is not omitted for this reason. The default is off, so generated allowlists do not change until you opt in. This is ahead of Chrome's planned distrust of those CA keys at 00:00 UTC on 15 March 2027. See [Keeping HTTPS Connections Safe in Chrome](https://blog.google/security/keeping-https-connections-safe-in-chrome/).
 
-`--strict-keys` omits CA certificates that use an RSA-2048 key and prints a `NOTE:` for each one. A leaf (site) certificate with an RSA-2048 key is not omitted for this reason. The default is off. This is a fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys.
+`--drop-rsa2048-ca` (alias `--strict-keys`) omits CA certificates that use an RSA-2048 key and prints a `NOTE:` for each one. A leaf (site) certificate with an RSA-2048 key is not omitted for this reason. The default is off. This is a fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys.
 
 The list is hand-curated. `go generate ./pkg/allowlist` prints how to refresh it and does not download anything. Recompute a fingerprint from the source named on that entry before adding it, and leave it out when you are not sure. Tests do not use the network.
 

@@ -149,11 +149,11 @@ func TestCLIAllowlistDryRunDefaultAndVerbose(t *testing.T) {
 	if !strings.Contains(helpBody, "--format") || !strings.Contains(helpBody, "json") {
 		t.Fatalf("allowlist help missing --format json:\n%s", helpBody)
 	}
-	if !strings.Contains(helpBody, "--strict") || !strings.Contains(helpBody, "ECDSA P-256") {
-		t.Fatalf("allowlist help missing --strict:\n%s", helpBody)
+	if !strings.Contains(helpBody, "--drop-p256-ca") || !strings.Contains(helpBody, "--strict") || !strings.Contains(helpBody, "ECDSA P-256") {
+		t.Fatalf("allowlist help missing --drop-p256-ca / --strict:\n%s", helpBody)
 	}
-	if !strings.Contains(helpBody, "--strict-keys") || !strings.Contains(helpBody, "RSA-2048") || !strings.Contains(helpBody, "not a Chrome requirement") {
-		t.Fatalf("allowlist help missing --strict-keys:\n%s", helpBody)
+	if !strings.Contains(helpBody, "--drop-rsa2048-ca") || !strings.Contains(helpBody, "--strict-keys") || !strings.Contains(helpBody, "RSA-2048") || !strings.Contains(helpBody, "not a Chrome requirement") {
+		t.Fatalf("allowlist help missing --drop-rsa2048-ca / --strict-keys:\n%s", helpBody)
 	}
 
 	bundle := filepath.Join(t.TempDir(), "cacert.pem")

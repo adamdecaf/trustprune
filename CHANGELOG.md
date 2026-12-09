@@ -10,6 +10,8 @@
 
 - `allowlist --strict-keys` and `gen-allowlist --strict-keys` drop CA certificates that use an RSA-2048 key, based on the certificate's key type and modulus size, not a name or a fixed inventory. The default is off. A leaf (site) certificate with an RSA-2048 key is not dropped for this reason. On `allowlist`, a named RSA-2048 CA is reported as allowlisted but blocked (`rsa2048-ca`). On `gen-allowlist`, each skipped CA prints a `NOTE:` and is omitted from the written file. This is a fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys. The announced 15 March 2027 change is only for ECDSA P-256 CA keys.
 
+- `allowlist` and `gen-allowlist` accept `--drop-p256-ca` and `--drop-rsa2048-ca` as clearer names for the P-256 and RSA-2048 CA key policies. `--strict` and `--strict-keys` remain as aliases, so existing scripts keep working.
+
 ### Changed
 
 - List LABELS and allowlist JSON `reason` (and verbose remove reasons) use space-free tokens (`p256-ca`, `rsa2048-ca`) and the same comma separator with no spaces, so the table and JSON match and are easy to split.

@@ -84,6 +84,18 @@ func TestCLIAllowlistStrictKeys(t *testing.T) {
 	}
 	assertSameBytes(t, bundle, before)
 
+	named := runCLI(t, bin, home, "allowlist", "--app", "certifi", "--store", bundle, "--file", alPath, "--drop-rsa2048-ca", "--dry-run")
+	if named.code != 0 {
+		t.Fatalf("drop-rsa2048-ca dry-run code=%d stdout=%s stderr=%s", named.code, named.stdout, named.stderr)
+	}
+	if !strings.Contains(named.stdout, "allowlisted but blocked (rsa2048-ca=1)") {
+		t.Fatalf("drop-rsa2048-ca dry-run missing blocked clause:\n%s", named.stdout)
+	}
+	if !strings.Contains(named.stdout, "dry-run: 1 kept, 1 removed") {
+		t.Fatalf("drop-rsa2048-ca dry-run summary:\n%s", named.stdout)
+	}
+	assertSameBytes(t, bundle, before)
+
 	apply := runCLI(t, bin, home, "allowlist", "--app", "certifi", "--store", bundle, "--file", alPath, "--strict-keys")
 	if apply.code != 0 {
 		t.Fatalf("strict-keys apply code=%d stdout=%s stderr=%s", apply.code, apply.stdout, apply.stderr)
