@@ -71,7 +71,43 @@ func TestListLabelsP256CA(t *testing.T) {
 	}
 	rsaCA := mintP256TestCert(t, &rsaKey.PublicKey, rsaKey, "generated-rsa-ca", true, now, nil)
 	if slices.Contains(ListLabels(rsaCA, now), ListLabelP256CA) {
-		t.Fatalf("RSA CA was labeled: %q", ListLabels(rsaCA, now))
+		t.Fatalf("RSA CA was labeled p-256: %q", ListLabels(rsaCA, now))
+	}
+	if !slices.Contains(ListLabels(rsaCA, now), ListLabelRSA2048CA) {
+		t.Fatalf("RSA-2048 CA labels=%q, want %q", ListLabels(rsaCA, now), ListLabelRSA2048CA)
+	}
+}
+
+func TestListLabelsRSA2048CA(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+
+	key2048, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := mintP256TestCert(t, &key2048.PublicKey, key2048, "generated-rsa2048-ca", true, now, nil)
+	got := ListLabels(ca, now)
+	if !slices.Contains(got, ListLabelRSA2048CA) {
+		t.Fatalf("RSA-2048 CA labels=%q, want %q", got, ListLabelRSA2048CA)
+	}
+
+	leafKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := mintP256TestCert(t, &leafKey.PublicKey, key2048, "generated-rsa2048-leaf", false, now, ca)
+	if slices.Contains(ListLabels(leaf, now), ListLabelRSA2048CA) {
+		t.Fatalf("RSA-2048 leaf was labeled: %q", ListLabels(leaf, now))
+	}
+
+	key3072, err := rsa.GenerateKey(rand.Reader, 3072)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsa3072 := mintP256TestCert(t, &key3072.PublicKey, key3072, "generated-rsa3072-ca", true, now, nil)
+	if slices.Contains(ListLabels(rsa3072, now), ListLabelRSA2048CA) {
+		t.Fatalf("RSA-3072 CA was labeled: %q", ListLabels(rsa3072, now))
 	}
 }
 

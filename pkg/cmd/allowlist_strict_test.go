@@ -113,7 +113,7 @@ func TestAllowlistStrictDropsP256CAInTempStore(t *testing.T) {
 		t.Fatalf("strict dry-run wrote stdout %q", stdout)
 	}
 	planText := plan.String()
-	if !strings.Contains(planText, "allowlisted but blocked (p256-ca)") {
+	if !strings.Contains(planText, "allowlisted but blocked (p256-ca=1)") {
 		t.Fatalf("strict dry-run missing blocked clause:\n%s", planText)
 	}
 	if !strings.Contains(planText, "dry-run: 2 kept, 1 removed") {
@@ -132,7 +132,7 @@ func TestAllowlistStrictDropsP256CAInTempStore(t *testing.T) {
 	stdout = captureStdout(t, func() error {
 		return AllowlistForAppWithStore("certifi", bundle, alPath, allowlist.FetchOptions{Strict: true}, nil)
 	})
-	if !strings.Contains(stdout, "1 removed, 2 kept") || !strings.Contains(stdout, "allowlisted but blocked (p256-ca)") {
+	if !strings.Contains(stdout, "1 removed, 2 kept") || !strings.Contains(stdout, "allowlisted but blocked (p256-ca=1)") {
 		t.Fatalf("strict apply stdout:\n%s", stdout)
 	}
 	left, err := store.CertifiStoreAt(bundle).List(nil)

@@ -72,7 +72,7 @@ $ ./trustprune connect --url https://google.com
 ok https://google.com tls1.3 root=<name> sha256=<16 hex> leaf-expires=<YYYY-MM-DD>
 ```
 
-`-v` prints the verified chain (leaf first) after the summary. Columns are INDEX, SUBJECT, ISSUER, NOT-AFTER, the 16-character SHA-256 prefix, and LABELS. LABELS is `-` when none apply. A CA certificate with an ECDSA P-256 key is labeled `p256-ca`, including on a verified chain; a P-256 leaf is not. `--format json` prints one object and ignores `-v`. SHA-256 values in JSON are the full hex fingerprint. `verified` is true. `chain` is the verified chain, leaf first, through the trust anchor. `not_after` is UTC RFC 3339. Text `leaf-expires` and the table `NOT-AFTER` column stay `YYYY-MM-DD`.
+`-v` prints the verified chain (leaf first) after the summary. Columns are INDEX, SUBJECT, ISSUER, NOT-AFTER, the 16-character SHA-256 prefix, and LABELS. LABELS is `-` when none apply. A CA certificate with an ECDSA P-256 key is labeled `p256-ca`, and a CA certificate with an RSA-2048 key is labeled `rsa2048-ca`, including on a verified chain; a leaf is not labeled for either key policy. `--format json` prints one object and ignores `-v`. SHA-256 values in JSON are the full hex fingerprint. `verified` is true. `chain` is the verified chain, leaf first, through the trust anchor. `not_after` is UTC RFC 3339. Text `leaf-expires` and the table `NOT-AFTER` column stay `YYYY-MM-DD`.
 
 A handshake failure is one short line, and the exit status stays 1:
 
@@ -111,7 +111,7 @@ $ trustprune chain --url example.com
 $ trustprune chain example.com --remote
 ```
 
-The default table matches `connect -v`: INDEX, SUBJECT, ISSUER, NOT-AFTER, the 16-character SHA-256 prefix, and LABELS. LABELS is `-` when none apply. A CA certificate with an ECDSA P-256 key is labeled `p256-ca`; a P-256 leaf is not. Several labels are comma-separated with no spaces. `-v` / `--verbose` prints the full 64-character SHA-256 in that table. JSON always uses the full fingerprint. The leaf is shown even when it is not in the store. On a `--remote` lookup, intermediates the server presents are included when they chain to a trusted root, and are not labeled `untrusted`. `--untrusted`, `--expired`, and `--revoked` include those certificates and put `untrusted`, `expired`, `not yet valid`, or `blocklisted` in LABELS. `--expired` also includes a certificate that is not yet valid (`NotBefore` in the future) and labels it `not yet valid`. `--revoked` uses the offline Chromium, Mozilla, OneCRL, Apple, CCADB, and Microsoft disabled blocklists (labeled `blocklisted`). `--all` is those three flags. `--url` implies `--remote`, which dials the URL only when no local chain is found (30s timeout). Full detail: [usage](usage.md#chain).
+The default table matches `connect -v`: INDEX, SUBJECT, ISSUER, NOT-AFTER, the 16-character SHA-256 prefix, and LABELS. LABELS is `-` when none apply. A CA certificate with an ECDSA P-256 key is labeled `p256-ca`, and a CA with an RSA-2048 key is labeled `rsa2048-ca`; a leaf is not labeled for either key policy. Several labels are comma-separated with no spaces. `-v` / `--verbose` prints the full 64-character SHA-256 in that table. JSON always uses the full fingerprint. The leaf is shown even when it is not in the store. On a `--remote` lookup, intermediates the server presents are included when they chain to a trusted root, and are not labeled `untrusted`. `--untrusted`, `--expired`, and `--revoked` include those certificates and put `untrusted`, `expired`, `not yet valid`, or `blocklisted` in LABELS. `--expired` also includes a certificate that is not yet valid (`NotBefore` in the future) and labels it `not yet valid`. `--revoked` uses the offline Chromium, Mozilla, OneCRL, Apple, CCADB, and Microsoft disabled blocklists (labeled `blocklisted`). `--all` is those three flags. `--url` implies `--remote`, which dials the URL only when no local chain is found (30s timeout). Full detail: [usage](usage.md#chain).
 
 An incomplete chain exits 1. Text prints a note. JSON sets `complete` to false, sets `missing_issuer` to the issuer name when no issuer was found (omitted for a cycle or a too-long chain), and sets `stopped_at` to the last certificate found. The note is not in the JSON. The report has no `ERROR:` prefix. A complete chain exits 0.
 
@@ -148,7 +148,7 @@ Compared fields for a single certificate are subject, issuer, serial, validity, 
 
 The cli sub-command `list` will output a list of certificates installed (and trusted) in the certificate store. This option defaults to the platform (Linux, OSX, or Windows), but can be switched to an application via the `--app` flag. `--out <path>` writes that formatted output to a file for every format and for `--count`. Stdout stays empty.
 
-Show certificates installed in the platform. The default format is a table with uppercase headers SUBJECT, ISSUER, KEY, DAYS, SHA256-FINGERPRINT (16-character preview), and LABELS. Each column is as wide as its longest header or cell, and columns are separated by two spaces. SUBJECT and ISSUER are capped at 40 characters in the default table, with a mid-ellipsis when cut so a distinguishing suffix (for example `- G2`) is kept. `-v` / `--verbose` prints full names. ISSUER shows `=` when the full issuer name matches the subject (self-signed roots). DAYS shows `expired` when the certificate is past `NotAfter`, `N!` when fewer than 90 days remain, and the plain day count otherwise. LABELS is `-` when none apply. Values come from the built-in denylist and the Chromium, Mozilla, OneCRL, Apple, CCADB, and Microsoft disabled blocklists (`deny`, `distrusted`, `blocklist:chromium`, `blocklist:mozilla`, `blocklist:onecrl`, `blocklist:apple`, `blocklist:ccadb`, `blocklist:microsoft`), and `p256-ca` for a CA certificate with an ECDSA P-256 key (a P-256 leaf is not labeled). Several labels are joined with a comma and no spaces. Every list format, including this table, uses the same order: subject (case-insensitive), then SHA-256 fingerprint.
+Show certificates installed in the platform. The default format is a table with uppercase headers SUBJECT, ISSUER, KEY, DAYS, SHA256-FINGERPRINT (16-character preview), and LABELS. Each column is as wide as its longest header or cell, and columns are separated by two spaces. SUBJECT and ISSUER are capped at 40 characters in the default table, with a mid-ellipsis when cut so a distinguishing suffix (for example `- G2`) is kept. `-v` / `--verbose` prints full names. ISSUER shows `=` when the full issuer name matches the subject (self-signed roots). DAYS shows `expired` when the certificate is past `NotAfter`, `N!` when fewer than 90 days remain, and the plain day count otherwise. LABELS is `-` when none apply. Values come from the built-in denylist and the Chromium, Mozilla, OneCRL, Apple, CCADB, and Microsoft disabled blocklists (`deny`, `distrusted`, `blocklist:chromium`, `blocklist:mozilla`, `blocklist:onecrl`, `blocklist:apple`, `blocklist:ccadb`, `blocklist:microsoft`), and `p256-ca` for a CA certificate with an ECDSA P-256 key or `rsa2048-ca` for a CA certificate with an RSA-2048 key (a leaf is not labeled for either key policy). Several labels are joined with a comma and no spaces. Every list format, including this table, uses the same order: subject (case-insensitive), then SHA-256 fingerprint.
 
 ```
 $ trustprune list
@@ -169,7 +169,7 @@ EE Certification Centre Root CA           =       RSA-2048   1811  3e84ba4342908
 ...
 ```
 
-`--format long` prints each certificate as a multi-line dump. Empty optional fields stay hidden. `NotBefore` and `NotAfter` are UTC RFC3339, each on its own line.
+`--format long` prints each certificate as a multi-line dump. Empty optional fields stay hidden. `NotBefore` and `NotAfter` are UTC RFC3339, each on its own line. When any list label applies, a `Labels` line is included with the same tokens as the table `LABELS` column (omitted when none apply).
 
 ```
 $ trustprune list --format long
@@ -182,6 +182,7 @@ Certificate
   NotAfter: 2029-07-24T14:15:12Z
   KEY: RSA-2048
   DAYS: 1300
+  Labels: distrusted,blocklist:mozilla,rsa2048-ca
   IsCA: true
 ...
 ```

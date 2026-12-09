@@ -487,6 +487,11 @@ func (p longPrinter) write(w io.Writer, certs []*x509.Certificate) error {
 		if err := writef("  DAYS: %d\n", certutil.DaysUntilExpiry(certs[i], now)); err != nil {
 			return err
 		}
+		if labels := formatListLabels(certs[i], now); labels != "-" {
+			if err := writef("  Labels: %s\n", labels); err != nil {
+				return err
+			}
+		}
 
 		if certs[i].IsCA {
 			if err := writef("  IsCA: %t\n", certs[i].IsCA); err != nil {
