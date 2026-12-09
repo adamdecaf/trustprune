@@ -84,7 +84,7 @@ func TestAllowlistStrictKeysDropsRSA2048CAInTempStore(t *testing.T) {
 	if stdout != "" {
 		t.Fatalf("default dry-run wrote stdout %q", stdout)
 	}
-	if strings.Contains(plan.String(), "allowlisted but blocked (rsa2048-ca)") {
+	if strings.Contains(plan.String(), "allowlisted but blocked (rsa2048-ca=1)") {
 		t.Fatalf("default dry-run treated RSA-2048 as blocked:\n%s", plan.String())
 	}
 	after, err := os.ReadFile(bundle)
@@ -103,7 +103,7 @@ func TestAllowlistStrictKeysDropsRSA2048CAInTempStore(t *testing.T) {
 		t.Fatalf("strict-keys dry-run wrote stdout %q", stdout)
 	}
 	planText := plan.String()
-	if !strings.Contains(planText, "allowlisted but blocked (rsa2048-ca)") {
+	if !strings.Contains(planText, "allowlisted but blocked (rsa2048-ca=1)") {
 		t.Fatalf("strict-keys dry-run missing blocked clause:\n%s", planText)
 	}
 	if !strings.Contains(planText, "dry-run: 1 kept, 1 removed") {
@@ -122,7 +122,7 @@ func TestAllowlistStrictKeysDropsRSA2048CAInTempStore(t *testing.T) {
 	stdout = captureStdout(t, func() error {
 		return AllowlistForAppWithStore("certifi", bundle, alPath, allowlist.FetchOptions{StrictKeys: true}, nil)
 	})
-	if !strings.Contains(stdout, "1 removed, 1 kept") || !strings.Contains(stdout, "allowlisted but blocked (rsa2048-ca)") {
+	if !strings.Contains(stdout, "1 removed, 1 kept") || !strings.Contains(stdout, "allowlisted but blocked (rsa2048-ca=1)") {
 		t.Fatalf("strict-keys apply stdout:\n%s", stdout)
 	}
 	left, err := store.CertifiStoreAt(bundle).List(nil)

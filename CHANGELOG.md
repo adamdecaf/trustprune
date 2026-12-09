@@ -16,12 +16,19 @@
 
 - List LABELS and allowlist JSON `reason` (and verbose remove reasons) use space-free tokens (`p256-ca`, `rsa2048-ca`) and the same comma separator with no spaces, so the table and JSON match and are easy to split.
 
+- `allowlist` lists, in the `allowlisted but blocked (...)` summary, only the sources that blocked at least one allowlisted certificate, each with a count (for example `(ccadb=30, rsa2048-ca=4)`). With `--format json`, `blocked_counts` has the same counts in both the dry-run plan and the real-run summary. In the dry-run JSON plan, a removed or blocked certificate has a `policies` array (`p256-ca`, `rsa2048-ca`) beside `blocklists` when an enabled key policy applies to it, instead of the policy appearing only in `reason`. `blocked_sources` is unchanged.
+
 - The web-allowlist generator writes a checkpoint during a long scan and on SIGINT or SIGTERM, and can resume later with `-resume` (or `make web-allowlist RESUME=1`). A resumed run skips hosts already in the checkpoint and writes the same allowlist as an uninterrupted scan of the same list.
+
+- The web-allowlist generator's check that `-checkpoint` and `-out` are not the same file now resolves path components in filesystem order, so an alias such as `link/../scan.checkpoint`, where `link` is a symlink to a subdirectory, is caught before the scan starts.
 
 ### Documentation
 
 - The web-allowlist generator records whether a file is a complete scan of its source list or only a sample, so a full top-1-million baseline will not keep the old "large sample" header. Progress lines include elapsed time, rate, and an ETA. `make web-allowlist` and the allowlists docs note that a million-name run is a long network scan.
 - Recorded that trustprune does not ship a Censys or other internet-wide third-party observed-scan baseline. The hosted web.yaml file is already a site scan of observed roots. Rapid7 Project Sonar and Censys datasets are access-gated and do not allow bulk redistribution, and there is no compact public extract of Certificate Transparency roots that default CI can consume offline. The remaining usage-based baseline work is a full Tranco top-1-million scan.
+
+- `list`, `chain`, and `connect` label a CA certificate that uses an RSA-2048 key as `rsa2048-ca`, the same way P-256 CAs are labeled `p256-ca`. A leaf (site) certificate with an RSA-2048 key is not labeled. `list --format json` includes the label in `labels` when it applies. Because the allowlist remove reasons come from the same labels, verbose `allowlist` remove lines and the JSON `reason` now also show `rsa2048-ca` for any removed RSA-2048 CA, even without `--strict-keys`.
+- `list --format long` includes a `Labels` line when any list label applies, using the same tokens as the table `LABELS` column. The line is omitted when none apply.
 
 ## 1.1.0 - 2026-12-04
 
