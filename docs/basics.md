@@ -182,7 +182,7 @@ Certificate
   NotAfter: 2029-07-24T14:15:12Z
   KEY: RSA-2048
   DAYS: 1300
-  Labels: distrusted,blocklist:mozilla
+  Labels: distrusted,blocklist:mozilla,rsa2048-ca
   IsCA: true
 ...
 ```

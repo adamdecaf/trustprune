@@ -360,15 +360,17 @@ func TestLongPrinterShowsLabels(t *testing.T) {
 		}
 		hasLabels := strings.Contains(block, "\n  Labels: ")
 		if strings.Contains(block, "43df5774b03e7fef") {
-			if !strings.Contains(block, "\n  Labels: distrusted,blocklist:mozilla\n") {
+			// RSA-2048 CA: also labeled rsa2048-ca.
+			if !strings.Contains(block, "\n  Labels: distrusted,blocklist:mozilla,rsa2048-ca\n") {
 				t.Errorf("G2 block missing expected Labels line:\n%s", block)
 			}
 			sawLabeled = true
 			continue
 		}
 		if strings.Contains(block, "73c176434f1bc6d5") {
-			if hasLabels {
-				t.Errorf("unlabeled Entrust Root CA block has a Labels line:\n%s", block)
+			// RSA-2048 CA with no other label: only rsa2048-ca.
+			if !hasLabels || !strings.Contains(block, "\n  Labels: rsa2048-ca\n") {
+				t.Errorf("Entrust Root CA block should have only the rsa2048-ca Labels line:\n%s", block)
 			}
 			sawUnlabeled = true
 		}
