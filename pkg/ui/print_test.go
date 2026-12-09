@@ -1117,8 +1117,8 @@ func TestTableAndJSONLabelsFromBlocklist(t *testing.T) {
 			continue
 		}
 		if strings.Contains(line, "73c176434f1bc6d5") {
-			if !strings.HasSuffix(strings.TrimRight(line, " "), "-") {
-				t.Errorf("plain row should be unlabeled:\n%s", line)
+			if !strings.Contains(line, "rsa2048-ca") {
+				t.Errorf("Entrust Root CA row missing rsa2048-ca label:\n%s", line)
 			}
 			sawPlain = true
 		}

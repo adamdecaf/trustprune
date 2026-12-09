@@ -345,9 +345,6 @@ func RemoveReasons(c *x509.Certificate, al allowlist.Allowlist) []string {
 		parts = append(parts, "not in allowlist")
 	}
 	parts = append(parts, allowlist.ListLabels(c, time.Time{})...)
-	if al.StrictKeys() && certutil.HasRSA2048CAKey(c) {
-		parts = append(parts, allowlist.ListLabelRSA2048CA)
-	}
 	return parts
 }
 

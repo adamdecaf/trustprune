@@ -28,6 +28,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -930,6 +931,23 @@ func TestReportAllowlistDryRunJSONStrictKeysBlocked(t *testing.T) {
 	}
 	if len(plan.BlockedSources) != 1 || plan.BlockedSources[0] != allowlist.ListLabelRSA2048CA {
 		t.Fatalf("blocked_sources %v", plan.BlockedSources)
+	}
+}
+
+func TestRemoveReasonsLabelsRSA2048CAWithoutStrictKeys(t *testing.T) {
+	rsa2048 := mintAllowlistTestRSACA(t, "rsa2048-no-strict-keys.test", 44, 2048)
+	rsa3072 := mintAllowlistTestRSACA(t, "rsa3072-no-strict-keys.test", 45, 3072)
+	// The allowlist names neither certificate and does not enable --strict-keys.
+	al := allowlist.Allowlist{}
+	if al.StrictKeys() {
+		t.Fatal("strict-keys should be off")
+	}
+	got := RemoveReasons(rsa2048, al)
+	if !slices.Contains(got, allowlist.ListLabelRSA2048CA) {
+		t.Fatalf("RSA-2048 CA remove reasons=%q, want %q", got, allowlist.ListLabelRSA2048CA)
+	}
+	if got := RemoveReasons(rsa3072, al); slices.Contains(got, allowlist.ListLabelRSA2048CA) {
+		t.Fatalf("RSA-3072 CA remove reasons=%q, should not include %q", got, allowlist.ListLabelRSA2048CA)
 	}
 }
 
