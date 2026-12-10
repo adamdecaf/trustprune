@@ -344,7 +344,18 @@ func RemoveReasons(c *x509.Certificate, al allowlist.Allowlist) []string {
 	if !al.Named(c) {
 		parts = append(parts, "not in allowlist")
 	}
-	parts = append(parts, allowlist.ListLabels(c, time.Time{})...)
+	for _, label := range allowlist.ListLabels(c, time.Time{}) {
+		// p256-ca and rsa2048-ca are list labels for any CA with that key.
+		// In a remove reason they name a key policy that removed the
+		// certificate, so they appear only when that policy is enabled.
+		if label == allowlist.ListLabelP256CA && !al.Strict() {
+			continue
+		}
+		if label == allowlist.ListLabelRSA2048CA && !al.StrictKeys() {
+			continue
+		}
+		parts = append(parts, label)
+	}
 	return parts
 }
 
