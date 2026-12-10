@@ -79,7 +79,7 @@ func TestCLIAllowlistStrictKeys(t *testing.T) {
 	if !strings.Contains(strict.stdout, "dry-run: 1 kept, 1 removed") {
 		t.Fatalf("strict-keys dry-run summary:\n%s", strict.stdout)
 	}
-	if !strings.Contains(strict.stdout, "[rsa2048-ca]") {
+	if !strings.Contains(strict.stdout, "rsa2048-ca") {
 		t.Fatalf("strict-keys verbose dry-run missing reason:\n%s", strict.stdout)
 	}
 	assertSameBytes(t, bundle, before)

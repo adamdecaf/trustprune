@@ -25,6 +25,8 @@
 
 - `allowlist` remove reasons (verbose `allowlist` remove lines and the JSON `reason`) no longer include `p256-ca` or `rsa2048-ca` when the matching key policy is off. A key-policy label appears in a reason only when `--drop-p256-ca` or `--drop-rsa2048-ca` (aliases `--strict` and `--strict-keys`) is set and the certificate is a CA with that key. Previously the reasons included the label for any removed RSA-2048 or P-256 CA, because they reused the `list` labels.
 
+- `allowlist --dry-run -v` prints kept and removed certificates in one aligned table with ACTION, SUBJECT, SHA256, and REASON columns, sorted like `list`. Kept certificates have ACTION `keep`, and removed or distrusted certificates have `remove` or `distrust`, plus a note such as `from <path>` or `(alias …)` depending on the store. Previously removed certificates were free-text lines (`  remove <subject> (SHA256 <hex>) [reasons]`) after a separate Kept table. SUBJECT is capped at 40 characters, the same as the `list` table, with a mid-ellipsis when cut, in both the verbose table and the default Kept table.
+
 ### Documentation
 
 - The web-allowlist generator records whether a file is a complete scan of its source list or only a sample, so a full top-1-million baseline will not keep the old "large sample" header. Progress lines include elapsed time, rate, and an ETA. `make web-allowlist` and the allowlists docs note that a million-name run is a long network scan.

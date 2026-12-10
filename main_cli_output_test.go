@@ -234,8 +234,14 @@ func TestCLIAllowlistDryRunDefaultAndVerbose(t *testing.T) {
 	if !strings.HasSuffix(verb.stdout, closing) {
 		t.Fatalf("verbose stdout does not end with %q\n%s", closing, verb.stdout)
 	}
-	if !strings.Contains(verb.stdout, "Kept:\n") || !strings.Contains(verb.stdout, "\n  "+removeDetail+"\n") {
-		t.Fatalf("verbose plan missing remove detail %q:\n%s", removeDetail, verb.stdout)
+	if !strings.Contains(verb.stdout, "ACTION  SUBJECT") || !strings.Contains(verb.stdout, "SHA256") || !strings.Contains(verb.stdout, "REASON") {
+		t.Fatalf("verbose plan missing ACTION SUBJECT SHA256 REASON table:\n%s", verb.stdout)
+	}
+	if strings.Contains(verb.stdout, "Kept:\n") || strings.Contains(verb.stdout, "\n  remove ") {
+		t.Fatalf("verbose plan still uses the separate Kept table or free-text remove lines:\n%s", verb.stdout)
+	}
+	if !hasActionRow(verb.stdout, "remove") || !hasActionRow(verb.stdout, "keep") {
+		t.Fatalf("verbose plan should have keep and remove rows:\n%s", verb.stdout)
 	}
 
 	long := runCLI(t, bin, home, "allowlist", "-app", "certifi", "-store", bundle, "-file", alPath, "--dry-run", "--v")
@@ -525,4 +531,14 @@ func TestCLIAllowlistRejectsMalformedFingerprints(t *testing.T) {
 			t.Fatalf("missing %q\nstdout=%s\nstderr=%s", want, res.stdout, res.stderr)
 		}
 	})
+}
+
+// hasActionRow reports whether out has a table row whose first column is action.
+func hasActionRow(out, action string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, action+" ") || line == action {
+			return true
+		}
+	}
+	return false
 }

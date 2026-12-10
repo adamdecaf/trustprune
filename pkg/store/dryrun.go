@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/adamdecaf/trustprune/pkg/ui"
 	"unicode/utf8"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
@@ -561,10 +563,17 @@ func reportAllowlistDryRun(storeName, path string, kept, removed []*x509.Certifi
 	for _, line := range extras {
 		fmt.Fprintf(w, "  %s\n", line)
 	}
-	writeKeptBlock(w, kept, rawKeep)
+	verboseTable := DryRunVerbose() && hasCertDetails(details)
+	if verboseTable {
+		writeVerbosePlanTable(w, kept, removed, rawKeep, details, al)
+	} else {
+		writeKeptBlock(w, kept, rawKeep)
+	}
 	if DryRunVerbose() {
-		for _, line := range withRemoveReasons(sortDryRunDetails(details), al) {
-			fmt.Fprintf(w, "  %s\n", line)
+		if !verboseTable {
+			for _, line := range withRemoveReasons(sortDryRunDetails(details), al) {
+				fmt.Fprintf(w, "  %s\n", line)
+			}
 		}
 		WriteUnmatchedAllowlist(w, unmatched)
 	}
@@ -600,11 +609,120 @@ func FormatKeptTable(kept []*x509.Certificate) string {
 			continue
 		}
 		rows = append(rows, []string{
-			certutil.StringifyPKIXName(c.Subject),
+			planSubject(c),
 			certutil.GetHexSHA256Fingerprint(*c),
 		})
 	}
 	return alignColumns([]string{"SUBJECT", "SHA256"}, rows)
+}
+
+// planSubject is the SUBJECT cell of an allowlist dry-run plan table. It is
+// capped at the list SUBJECT width, with a mid-ellipsis when cut.
+func planSubject(c *x509.Certificate) string {
+	return ui.TruncateTableColumn(certutil.StringifyPKIXName(c.Subject))
+}
+
+// detailAction splits a verbose detail line for a certificate into its
+// action and an optional note. Lines are "<action> <cert line>" with an
+// optional trailing note, such as "remove <cert line> from <path>",
+// "remove <cert line> (alias <alias>)", or "distrust <cert line> (nick <nick>)".
+func detailAction(d dryRunDetail) (action, note string) {
+	line := formatCertLine(d.cert)
+	i := strings.Index(d.text, line)
+	if i < 0 {
+		return strings.TrimSpace(d.text), ""
+	}
+	return strings.TrimSpace(d.text[:i]), strings.TrimSpace(d.text[i+len(line):])
+}
+
+// hasCertDetails reports whether any verbose detail line describes a
+// certificate.
+func hasCertDetails(details []dryRunDetail) bool {
+	for _, d := range details {
+		if d.cert != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// writeVerbosePlanTable prints the verbose allowlist dry-run plan as one
+// table with ACTION, SUBJECT, SHA256, and REASON columns. Kept certificates
+// have ACTION "keep" and no reason. Removed or distrusted certificates have
+// the action from their detail line ("remove", "distrust", or an action with
+// a note such as "remove from <path>") and their remove reasons. Detail
+// lines without a certificate, such as kept unparsable PEM blocks, follow
+// the table. Certificates are sorted like list.
+func writeVerbosePlanTable(w io.Writer, kept, removed []*x509.Certificate, rawKeep []string, details []dryRunDetail, al allowlist.Allowlist) {
+	type row struct {
+		cert   *x509.Certificate
+		action string
+		note   string
+	}
+	var rows []row
+	for _, c := range kept {
+		rows = append(rows, row{cert: c, action: "keep"})
+	}
+	seen := make(map[*x509.Certificate]bool)
+	for _, d := range sortDryRunDetails(details) {
+		if d.cert == nil {
+			continue
+		}
+		action, note := detailAction(d)
+		rows = append(rows, row{cert: d.cert, action: action, note: note})
+		seen[d.cert] = true
+	}
+	// A removed certificate without a detail line still gets a row.
+	for _, c := range removed {
+		if c != nil && !seen[c] {
+			rows = append(rows, row{cert: c, action: "remove"})
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i].cert, rows[j].cert
+		if a == nil || b == nil {
+			return a != nil
+		}
+		return certutil.Less(a, b)
+	})
+	cells := make([][]string, 0, len(rows))
+	for _, r := range rows {
+		action := r.action
+		if r.note != "" {
+			action += " " + r.note
+		}
+		subject, fp, reason := "(nil certificate)", "", ""
+		if r.cert != nil {
+			subject = planSubject(r.cert)
+			fp = certutil.GetHexSHA256Fingerprint(*r.cert)
+			if r.action != "keep" {
+				reason = allowlist.JoinLabels(RemoveReasons(r.cert, al))
+			}
+		}
+		cells = append(cells, []string{action, subject, fp, reason})
+	}
+	table := alignColumns([]string{"ACTION", "SUBJECT", "SHA256", "REASON"}, cells)
+	// Rows with an empty REASON would otherwise end in the separator spaces.
+	lines := strings.Split(strings.TrimSuffix(table, "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimRight(line, " ")
+	}
+	fmt.Fprintln(w, strings.Join(lines, "\n"))
+	printed := make(map[string]bool)
+	for _, line := range rawKeep {
+		fmt.Fprintf(w, "  %s\n", line)
+		printed[line] = true
+	}
+	// Detail lines without a certificate, such as "keep unparsable PEM
+	// block (N bytes)", follow the table unless the same line was already
+	// printed from rawKeep.
+	for _, d := range details {
+		if d.cert != nil || printed[d.text] {
+			continue
+		}
+		fmt.Fprintf(w, "  %s\n", d.text)
+		printed[d.text] = true
+	}
 }
 
 func sortDryRunDetails(details []dryRunDetail) []dryRunDetail {
