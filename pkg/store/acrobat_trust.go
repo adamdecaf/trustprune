@@ -21,9 +21,16 @@ import (
 	"strings"
 )
 
-// AcrobatNotInstalledReport is the list --app acrobat text when no registry
-// key, no plist, and no address book is found. The process exits 0.
-const AcrobatNotInstalledReport = "acrobat: not installed"
+// acrobatNotFoundLooked describes what list --app acrobat searched for when
+// it found none of it.
+const acrobatNotFoundLooked = "Acrobat or Reader registry key, preferences plist, or address book"
+
+// errAcrobatNotInstalled is the list --app acrobat error when no registry
+// key, no plist, and no address book is found. It wraps ErrStoreNotFound and
+// names the app and what was looked for, like every other missing store.
+func errAcrobatNotInstalled() error {
+	return fmt.Errorf("acrobat: %w: no %s", ErrStoreNotFound, acrobatNotFoundLooked)
+}
 
 const acrobatTrustReportHeader = "acrobat trust settings (read only):"
 
@@ -73,8 +80,9 @@ type acrobatTrustProduct struct {
 var acrobatTrustRead = platformAcrobatTrustRead
 
 // AcrobatTrustReport is the read-only settings report for list --app acrobat.
-// The text has no trailing newline. When Acrobat is not installed the text
-// is AcrobatNotInstalledReport.
+// The text has no trailing newline. When Acrobat is not installed (no
+// registry key, no plist, and no address book) the error wraps
+// ErrStoreNotFound, so the command exits 1 like any other missing store.
 func AcrobatTrustReport() (string, error) {
 	products, err := acrobatTrustRead()
 	if err != nil {
@@ -84,14 +92,14 @@ func AcrobatTrustReport() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if len(products) == 0 && strings.TrimSpace(book) == "" {
+		return "", errAcrobatNotInstalled()
+	}
 	return renderAcrobatTrustReport(products, book), nil
 }
 
 func renderAcrobatTrustReport(products []acrobatTrustProduct, book string) string {
 	book = strings.TrimSpace(book)
-	if len(products) == 0 && book == "" {
-		return AcrobatNotInstalledReport
-	}
 	ordered := append([]acrobatTrustProduct(nil), products...)
 	sortAcrobatTrustProducts(ordered)
 

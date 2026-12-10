@@ -956,7 +956,7 @@ func listCommand(st *runState) *cli.Command {
 
   Acrobat prints a read-only report of AATL, EUTL, and Windows store trust
   settings. It does not list address book entries. When Acrobat is not
-  installed the line is "acrobat: not installed" and the exit code is 0.
+  installed it exits 1 with an ERROR that names what was looked for.
     trustprune list --app acrobat
 
   List certificates from a file (no --app). --file here is not a store path.

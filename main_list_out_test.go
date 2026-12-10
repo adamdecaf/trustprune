@@ -28,8 +28,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/adamdecaf/trustprune/pkg/store"
 )
 
 func TestListOutCLI(t *testing.T) {
@@ -629,34 +627,34 @@ func TestAppsFormatIndependentOfList(t *testing.T) {
 func TestListAcrobatTrustReportCLI(t *testing.T) {
 	bin := cliBinary(t)
 	home := t.TempDir()
-	res := runCLI(t, bin, home, "list", "--app", "acrobat")
-	if res.code != 0 {
-		t.Fatalf("code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
-	}
-	if res.stderr != "" {
-		t.Fatalf("stderr=%q", res.stderr)
-	}
-	if runtime.GOOS == "windows" {
-		out := strings.TrimSpace(res.stdout)
-		if out != store.AcrobatNotInstalledReport && !strings.HasPrefix(res.stdout, "acrobat trust settings (read only):") {
-			t.Fatalf("stdout=%q", res.stdout)
-		}
-	} else if res.stdout != store.AcrobatNotInstalledReport+"\n" {
-		t.Fatalf("stdout=%q", res.stdout)
-	}
-
+	const wantErr = "ERROR: acrobat: store not found: no Acrobat or Reader registry key, preferences plist, or address book"
 	outPath := filepath.Join(t.TempDir(), "report.txt")
-	fileRun := runCLI(t, bin, home, "list", "--app", "acrobat", "--out", outPath)
-	if fileRun.code != 0 || fileRun.stdout != "" || fileRun.stderr != "" {
-		t.Fatalf("code=%d stdout=%q stderr=%q", fileRun.code, fileRun.stdout, fileRun.stderr)
+
+	for _, args := range [][]string{
+		{"list", "--app", "acrobat"},
+		{"list", "--app", "acrobat", "--format", "json"},
+		{"list", "--app", "acrobat", "--out", outPath},
+	} {
+		res := runCLI(t, bin, home, args...)
+		if runtime.GOOS == "windows" && res.code == 0 {
+			// A Windows machine that has Acrobat or Reader settings reads
+			// them instead of reporting a missing store.
+			continue
+		}
+		// Not installed matches every other missing store: exit 1, an
+		// ERROR on stderr that names the app and what was looked for, and
+		// nothing on stdout, including with --format json.
+		if res.code != 1 || res.stdout != "" {
+			t.Fatalf("%v: code=%d stdout=%q stderr=%q", args, res.code, res.stdout, res.stderr)
+		}
+		if !strings.Contains(res.stderr, wantErr) {
+			t.Fatalf("%v: stderr=%q, want %q", args, res.stderr, wantErr)
+		}
 	}
-	// #nosec G304 -- output path under t.TempDir
-	got, err := os.ReadFile(outPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != res.stdout {
-		t.Fatalf("file=%q stdout=%q", got, res.stdout)
+	if runtime.GOOS != "windows" {
+		if _, err := os.Stat(outPath); !os.IsNotExist(err) {
+			t.Fatalf("--out wrote a file for a missing Acrobat: %v", err)
+		}
 	}
 }
 

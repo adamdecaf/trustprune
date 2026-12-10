@@ -39,11 +39,18 @@ func TestAcrobatTrustReportNotInstalled(t *testing.T) {
 	})
 
 	got, err := AcrobatTrustReport()
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		t.Fatalf("report=%q, want a store-not-found error", got)
 	}
-	if got != AcrobatNotInstalledReport {
-		t.Fatalf("report=%q", got)
+	if !errors.Is(err, ErrStoreNotFound) {
+		t.Fatalf("error %v does not wrap ErrStoreNotFound", err)
+	}
+	want := "acrobat: store not found: no Acrobat or Reader registry key, preferences plist, or address book"
+	if err.Error() != want {
+		t.Fatalf("error=%q, want %q", err.Error(), want)
+	}
+	if got != "" {
+		t.Fatalf("report=%q, want empty with an error", got)
 	}
 	entries, err := os.ReadDir(home)
 	if err != nil {
@@ -103,7 +110,7 @@ func TestAcrobatTrustReportFakeValues(t *testing.T) {
 	if got != want {
 		t.Fatalf("report=\n%s\nwant=\n%s", got, want)
 	}
-	if strings.Contains(got, AcrobatNotInstalledReport) {
+	if strings.Contains(got, "not installed") {
 		t.Fatalf("installed report says not installed:\n%s", got)
 	}
 	entries, err := os.ReadDir(home)
@@ -146,8 +153,8 @@ func TestAcrobatTrustReportReadError(t *testing.T) {
 		return nil, errors.New("boom")
 	})
 	_, err := AcrobatTrustReport()
-	if err == nil || strings.Contains(err.Error(), "not installed") {
-		t.Fatalf("err=%v", err)
+	if err == nil || errors.Is(err, ErrStoreNotFound) {
+		t.Fatalf("err=%v, want a read error that is not a missing store", err)
 	}
 }
 
@@ -288,7 +295,7 @@ func TestAcrobatDefaultsTrustSettings(t *testing.T) {
 		t.Fatalf("MSStore=%+v", p.MSStore)
 	}
 	rendered := renderAcrobatTrustReport(products, "")
-	if strings.Contains(rendered, AcrobatNotInstalledReport) || !strings.Contains(rendered, "0x60 (signatures)") || !strings.Contains(rendered, "address book: not found") {
+	if strings.Contains(rendered, "not installed") || !strings.Contains(rendered, "0x60 (signatures)") || !strings.Contains(rendered, "address book: not found") {
 		t.Fatalf("rendered=\n%s", rendered)
 	}
 

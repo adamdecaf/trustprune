@@ -323,8 +323,8 @@ func ListCertsForPlatform(cfg *ui.Config) error {
 // The supported applications are listed in the readme. This includes
 // non-traditional applications like NSS.
 // --app acrobat prints a read-only trust settings report instead of
-// certificates. When Acrobat is not installed the text is
-// store.AcrobatNotInstalledReport and the command exits 0.
+// certificates. When Acrobat is not installed the error wraps
+// store.ErrStoreNotFound and the command exits 1, like any other app.
 func ListCertsForApp(app string, cfg *ui.Config) error {
 	if strings.ToLower(app) == "acrobat" {
 		return listAcrobatTrustReport(cfg)
