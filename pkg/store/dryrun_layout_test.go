@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/x509"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -107,10 +108,11 @@ func TestVerbosePlanTableAllKept(t *testing.T) {
 	}
 }
 
-func TestVerbosePlanTableCollapsesNoteWhitespace(t *testing.T) {
+func TestVerbosePlanTableQuotesNoteWhitespace(t *testing.T) {
 	c := mintAllowlistTestCA(t, "Spaced Path CA", 73)
+	path := "/etc/ssl/two  spaces\nand\ta newline.pem "
 	details := []dryRunDetail{
-		dryRunCertLine("remove "+formatCertLine(c)+" from /etc/ssl/two  spaces\nand\ta newline.pem", c),
+		dryRunCertLine("remove "+formatCertLine(c)+" from "+path, c),
 	}
 	var buf bytes.Buffer
 	writeVerbosePlanTable(&buf, nil, []*x509.Certificate{c}, nil, details, allowlist.Allowlist{})
@@ -119,7 +121,87 @@ func TestVerbosePlanTableCollapsesNoteWhitespace(t *testing.T) {
 	if len(lines) != 2 {
 		t.Fatalf("table should be a header and one row, got %d lines:\n%q", len(lines), out)
 	}
-	if !strings.HasPrefix(lines[1], "remove from /etc/ssl/two spaces and a newline.pem  ") {
-		t.Fatalf("ACTION note whitespace not collapsed:\n%q", out)
+	header, row := lines[0], lines[1]
+	// Columns line up: SUBJECT and SHA256 start where the header labels start.
+	for _, col := range []string{"SUBJECT", "SHA256"} {
+		want := strings.Index(header, col)
+		var got int
+		if col == "SHA256" {
+			fp := ""
+			for _, f := range strings.Fields(row) {
+				if len(f) == 64 {
+					fp = f
+					break
+				}
+			}
+			if fp == "" {
+				t.Fatalf("no SHA256 in row:\n%q", row)
+			}
+			got = strings.Index(row, fp)
+		} else {
+			got = strings.Index(row, "Spaced Path CA")
+		}
+		if got != want {
+			t.Errorf("%s column starts at %d, header at %d:\n%q\n%q", col, got, want, header, row)
+		}
 	}
+	// The quoted path in ACTION gives back the exact original path.
+	i := strings.Index(row, "from ")
+	if i < 0 {
+		t.Fatalf("no path note in row:\n%q", row)
+	}
+	// Read the Go-quoted string that follows "from ". The path itself can
+	// contain two spaces, so the column separator cannot be used to find
+	// its end.
+	quoted, ok := leadingQuotedString(row[i+len("from "):])
+	if !ok {
+		t.Fatalf("no quoted path after \"from \" in row:\n%q", row)
+	}
+	got, err := strconv.Unquote(quoted)
+	if err != nil {
+		t.Fatalf("ACTION path %q is not a quoted string: %v", quoted, err)
+	}
+	if got != path {
+		t.Fatalf("recovered path %q, want %q", got, path)
+	}
+}
+
+func TestQuoteActionNoteLeavesOrdinaryValuesAlone(t *testing.T) {
+	for _, note := range []string{
+		"from /etc/ssl/certs/ca.pem",
+		"from /etc/ssl/one space.pem",
+		"(alias myalias)",
+		"(nick nick1)",
+	} {
+		if got := quoteActionNote(note); got != note {
+			t.Errorf("quoteActionNote(%q) = %q, want unchanged", note, got)
+		}
+	}
+	for _, tc := range []struct{ note, want string }{
+		{"from /p/two  spaces", `from "/p/two  spaces"`},
+		{"from /p/trailing ", `from "/p/trailing "`},
+		{"from  /p/leading", `from " /p/leading"`},
+		{"(alias a\nb)", `(alias "a\nb")`},
+	} {
+		if got := quoteActionNote(tc.note); got != tc.want {
+			t.Errorf("quoteActionNote(%q) = %q, want %q", tc.note, got, tc.want)
+		}
+	}
+}
+
+// leadingQuotedString returns the Go-quoted string literal at the start of
+// s, including its quotes.
+func leadingQuotedString(s string) (string, bool) {
+	if !strings.HasPrefix(s, `"`) {
+		return "", false
+	}
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			return s[:i+1], true
+		}
+	}
+	return "", false
 }

@@ -21,12 +21,14 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/adamdecaf/trustprune/pkg/ui"
-	"unicode/utf8"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -632,15 +634,64 @@ func detailAction(d dryRunDetail) (action, note string) {
 	if i < 0 {
 		return strings.TrimSpace(d.text), ""
 	}
-	return strings.TrimSpace(d.text[:i]), strings.TrimSpace(d.text[i+len(line):])
+	// Only the single separator space before the note is dropped, so
+	// leading or trailing whitespace that belongs to the note is kept.
+	note = strings.TrimPrefix(d.text[i+len(line):], " ")
+	return strings.TrimSpace(d.text[:i]), note
 }
 
 // collapseCellSpace replaces every run of whitespace, including newlines
-// and tabs, in a table cell with one space, so a cell such as an ACTION
-// note with a path that contains spaces or newlines cannot break the
-// column alignment or split the row.
+// and tabs, in a table cell with one space. It is used for SUBJECT only:
+// an ACTION note can hold a path, and collapsing would change the path.
 func collapseCellSpace(s string) string {
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// needsQuotedNote reports whether a note value, such as a path, alias, or
+// nick, has whitespace that would break the table: repeated spaces, leading
+// or trailing whitespace, tabs, newlines, carriage returns, or other control
+// or Unicode spaces. Single interior spaces are fine.
+func needsQuotedNote(v string) bool {
+	prevSpace := false
+	runes := []rune(v)
+	for i, r := range runes {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			if r != ' ' || i == 0 || i == len(runes)-1 || prevSpace {
+				return true
+			}
+			prevSpace = true
+			continue
+		}
+		prevSpace = false
+	}
+	return false
+}
+
+// quoteNoteValue returns v in Go-quoted form when it needs quoting, so the
+// value can be recovered with strconv.Unquote. Otherwise it returns v.
+func quoteNoteValue(v string) string {
+	if needsQuotedNote(v) {
+		return strconv.Quote(v)
+	}
+	return v
+}
+
+// quoteActionNote quotes the value inside an ACTION note when the value
+// needs quoting: "from <path>", "(alias <alias>)", or "(nick <nick>)".
+// The "from " prefix or the parentheses stay outside the quotes, so the
+// value can be recovered with strconv.Unquote. The closing parenthesis of
+// an alias or nick is the last character of the note.
+func quoteActionNote(note string) string {
+	if strings.HasPrefix(note, "from ") {
+		return "from " + quoteNoteValue(note[len("from "):])
+	}
+	for _, prefix := range []string{"(alias ", "(nick "} {
+		if strings.HasPrefix(note, prefix) && strings.HasSuffix(note, ")") {
+			value := note[len(prefix) : len(note)-1]
+			return prefix + quoteNoteValue(value) + ")"
+		}
+	}
+	return quoteNoteValue(note)
 }
 
 // hasCerts reports whether certs has at least one non-nil certificate.
@@ -707,7 +758,7 @@ func writeVerbosePlanTable(w io.Writer, kept, removed []*x509.Certificate, rawKe
 	for _, r := range rows {
 		action := r.action
 		if r.note != "" {
-			action += " " + r.note
+			action += " " + quoteActionNote(r.note)
 		}
 		subject, fp, reason := "(nil certificate)", "", ""
 		if r.cert != nil {
@@ -717,7 +768,7 @@ func writeVerbosePlanTable(w io.Writer, kept, removed []*x509.Certificate, rawKe
 				reason = allowlist.JoinLabels(RemoveReasons(r.cert, al))
 			}
 		}
-		cells = append(cells, []string{collapseCellSpace(action), collapseCellSpace(subject), fp, reason})
+		cells = append(cells, []string{action, collapseCellSpace(subject), fp, reason})
 	}
 	table := alignColumns([]string{"ACTION", "SUBJECT", "SHA256", "REASON"}, cells)
 	// Rows with an empty REASON would otherwise end in the separator spaces.
