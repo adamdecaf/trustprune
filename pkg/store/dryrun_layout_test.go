@@ -208,3 +208,31 @@ func leadingQuotedString(s string) (string, bool) {
 	}
 	return "", false
 }
+
+func TestQuoteActionNoteDistinguishesLeadingQuote(t *testing.T) {
+	spaced := quoteActionNote("(nick a  b)")
+	literal := quoteActionNote(`(nick "a\x20\x20b")`)
+	if spaced == literal {
+		t.Errorf("nick a  b and literal \"a\\x20\\x20b\" both render as %q", spaced)
+	}
+	for _, tc := range []struct{ note, rendered, want string }{
+		{"(nick a  b)", spaced, "a  b"},
+		{`(nick "a\x20\x20b")`, literal, `"a\x20\x20b"`},
+	} {
+		if !strings.HasPrefix(tc.rendered, "(nick ") || !strings.HasSuffix(tc.rendered, ")") {
+			t.Fatalf("%q rendered as %q", tc.note, tc.rendered)
+		}
+		quoted := tc.rendered[len("(nick ") : len(tc.rendered)-1]
+		got, err := strconv.Unquote(quoted)
+		if err != nil {
+			t.Errorf("%q rendered as %q, which is not quoted: %v", tc.note, tc.rendered, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("%q rendered as %q, unquotes to %q, want %q", tc.note, tc.rendered, got, tc.want)
+		}
+	}
+	if got := quoteActionNote("(nick myalias)"); got != "(nick myalias)" {
+		t.Errorf("myalias should stay unquoted, got %q", got)
+	}
+}

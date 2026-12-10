@@ -668,9 +668,12 @@ func needsQuotedNote(v string) bool {
 }
 
 // quoteNoteValue returns v in Go-quoted form when it needs quoting, so the
-// value can be recovered with strconv.Unquote. Otherwise it returns v.
+// value can be recovered with strconv.Unquote. A value that was not quoted
+// is returned unchanged.
 func quoteNoteValue(v string) string {
-	if needsQuotedNote(v) {
+	// A value that starts with a quote is quoted too, so a literal value
+	// such as "a\x20\x20b" cannot look like the quoted form of a  b.
+	if needsQuotedNote(v) || strings.HasPrefix(v, `"`) {
 		// strconv.Quote leaves ASCII spaces as they are, so repeated spaces
 		// would still look like the two-space column separator. Write each
 		// space as \x20 instead; strconv.Unquote still recovers v exactly.
