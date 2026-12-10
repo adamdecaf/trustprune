@@ -23,6 +23,8 @@
 - The web-allowlist generator's check that `-checkpoint` and `-out` are not the same file now resolves path components in filesystem order, so an alias such as `link/../scan.checkpoint`, where `link` is a symlink to a subdirectory, is caught before the scan starts.
 - `list --app acrobat` exits 1 when Acrobat is not installed (no registry key, preferences plist, or address book). It prints `ERROR: acrobat: store not found: no Acrobat or Reader registry key, preferences plist, or address book` on stderr and nothing on stdout, including with `--format json` or `--out`, like every other missing app store. It used to print `acrobat: not installed` and exit 0. Scripts that relied on exit 0 should handle the error.
 
+- `allowlist` remove reasons (verbose `allowlist` remove lines and the JSON `reason`) no longer include `p256-ca` or `rsa2048-ca` when the matching key policy is off. A key-policy label appears in a reason only when `--drop-p256-ca` or `--drop-rsa2048-ca` (aliases `--strict` and `--strict-keys`) is set and the certificate is a CA with that key. Previously the reasons included the label for any removed RSA-2048 or P-256 CA, because they reused the `list` labels.
+
 ### Documentation
 
 - The web-allowlist generator records whether a file is a complete scan of its source list or only a sample, so a full top-1-million baseline will not keep the old "large sample" header. Progress lines include elapsed time, rate, and an ETA. `make web-allowlist` and the allowlists docs note that a million-name run is a long network scan.

@@ -934,20 +934,58 @@ func TestReportAllowlistDryRunJSONStrictKeysBlocked(t *testing.T) {
 	}
 }
 
-func TestRemoveReasonsLabelsRSA2048CAWithoutStrictKeys(t *testing.T) {
+func TestRemoveReasonsOmitKeyPoliciesWhenFlagsOff(t *testing.T) {
 	rsa2048 := mintAllowlistTestRSACA(t, "rsa2048-no-strict-keys.test", 44, 2048)
 	rsa3072 := mintAllowlistTestRSACA(t, "rsa3072-no-strict-keys.test", 45, 3072)
-	// The allowlist names neither certificate and does not enable --strict-keys.
+	p256 := mintAllowlistTestCA(t, "p256-no-strict.test", 46)
+	// The allowlist names none of the certificates and enables neither
+	// --drop-p256-ca nor --drop-rsa2048-ca.
 	al := allowlist.Allowlist{}
-	if al.StrictKeys() {
-		t.Fatal("strict-keys should be off")
+	if al.Strict() || al.StrictKeys() {
+		t.Fatal("key policies should be off")
 	}
-	got := RemoveReasons(rsa2048, al)
-	if !slices.Contains(got, allowlist.ListLabelRSA2048CA) {
-		t.Fatalf("RSA-2048 CA remove reasons=%q, want %q", got, allowlist.ListLabelRSA2048CA)
+	for _, c := range []struct {
+		name string
+		cert *x509.Certificate
+		key  string
+	}{
+		{"RSA-2048 CA", rsa2048, allowlist.ListLabelRSA2048CA},
+		{"P-256 CA", p256, allowlist.ListLabelP256CA},
+	} {
+		got := RemoveReasons(c.cert, al)
+		if slices.Contains(got, allowlist.ListLabelRSA2048CA) || slices.Contains(got, allowlist.ListLabelP256CA) {
+			t.Errorf("%s remove reasons=%q with key policies off, should not name a key policy", c.name, got)
+		}
+		if !slices.Contains(got, "not in allowlist") {
+			t.Errorf("%s remove reasons=%q, want %q", c.name, got, "not in allowlist")
+		}
 	}
 	if got := RemoveReasons(rsa3072, al); slices.Contains(got, allowlist.ListLabelRSA2048CA) {
 		t.Fatalf("RSA-3072 CA remove reasons=%q, should not include %q", got, allowlist.ListLabelRSA2048CA)
+	}
+}
+
+func TestRemoveReasonsNameKeyPolicyWhenFlagOn(t *testing.T) {
+	rsa2048 := mintAllowlistTestRSACA(t, "rsa2048-strict-keys.test", 47, 2048)
+	p256 := mintAllowlistTestCA(t, "p256-strict.test", 48)
+
+	keys := allowlist.Allowlist{}.WithStrictKeys(true)
+	got := RemoveReasons(rsa2048, keys)
+	if !slices.Contains(got, allowlist.ListLabelRSA2048CA) {
+		t.Errorf("RSA-2048 CA remove reasons=%q with --drop-rsa2048-ca, want %q", got, allowlist.ListLabelRSA2048CA)
+	}
+	if slices.Contains(got, allowlist.ListLabelP256CA) {
+		t.Errorf("RSA-2048 CA remove reasons=%q, should not include %q", got, allowlist.ListLabelP256CA)
+	}
+	// Enabling only the other policy does not add rsa2048-ca.
+	if got := RemoveReasons(rsa2048, allowlist.Allowlist{}.WithStrict(true)); slices.Contains(got, allowlist.ListLabelRSA2048CA) {
+		t.Errorf("RSA-2048 CA remove reasons=%q with only --drop-p256-ca, should not include %q", got, allowlist.ListLabelRSA2048CA)
+	}
+
+	strict := allowlist.Allowlist{}.WithStrict(true)
+	got = RemoveReasons(p256, strict)
+	if !slices.Contains(got, allowlist.ListLabelP256CA) {
+		t.Errorf("P-256 CA remove reasons=%q with --drop-p256-ca, want %q", got, allowlist.ListLabelP256CA)
 	}
 }
 
