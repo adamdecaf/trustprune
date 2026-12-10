@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"crypto/x509"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -125,37 +126,39 @@ func TestVerbosePlanTableQuotesNoteWhitespace(t *testing.T) {
 	// Columns line up: SUBJECT and SHA256 start where the header labels start.
 	for _, col := range []string{"SUBJECT", "SHA256"} {
 		want := strings.Index(header, col)
-		var got int
+		got := strings.Index(row, "Spaced Path CA")
 		if col == "SHA256" {
-			fp := ""
-			for _, f := range strings.Fields(row) {
-				if len(f) == 64 {
-					fp = f
-					break
-				}
-			}
-			if fp == "" {
-				t.Fatalf("no SHA256 in row:\n%q", row)
-			}
-			got = strings.Index(row, fp)
-		} else {
-			got = strings.Index(row, "Spaced Path CA")
+			got = strings.Index(row, certutil.GetHexSHA256Fingerprint(*c))
 		}
 		if got != want {
 			t.Errorf("%s column starts at %d, header at %d:\n%q\n%q", col, got, want, header, row)
 		}
 	}
-	// The quoted path in ACTION gives back the exact original path.
-	i := strings.Index(row, "from ")
-	if i < 0 {
-		t.Fatalf("no path note in row:\n%q", row)
+	// Split the row on the real column separator, two or more spaces.
+	cells := regexp.MustCompile(` {2,}`).Split(strings.TrimRight(row, " "), -1)
+	if len(cells) != 4 {
+		t.Fatalf("row should split into ACTION, SUBJECT, SHA256, REASON, got %d cells %q", len(cells), cells)
 	}
-	// Read the Go-quoted string that follows "from ". The path itself can
-	// contain two spaces, so the column separator cannot be used to find
-	// its end.
-	quoted, ok := leadingQuotedString(row[i+len("from "):])
+	if cells[1] != "Spaced Path CA" {
+		t.Errorf("SUBJECT cell = %q, want %q", cells[1], "Spaced Path CA")
+	}
+	if cells[2] != certutil.GetHexSHA256Fingerprint(*c) {
+		t.Errorf("SHA256 cell = %q, want %q", cells[2], certutil.GetHexSHA256Fingerprint(*c))
+	}
+	if cells[3] != "not in allowlist" {
+		t.Errorf("REASON cell = %q, want %q", cells[3], "not in allowlist")
+	}
+	// The quoted path in the ACTION cell gives back the exact original path.
+	i := strings.Index(cells[0], "from ")
+	if i < 0 {
+		t.Fatalf("no path note in ACTION cell %q", cells[0])
+	}
+	quoted, ok := leadingQuotedString(cells[0][i+len("from "):])
 	if !ok {
-		t.Fatalf("no quoted path after \"from \" in row:\n%q", row)
+		t.Fatalf("no quoted path after \"from \" in ACTION cell %q", cells[0])
+	}
+	if !strings.Contains(quoted, `\x20\x20`) {
+		t.Errorf("quoted path should write repeated spaces as \\x20: %q", quoted)
 	}
 	got, err := strconv.Unquote(quoted)
 	if err != nil {
@@ -178,9 +181,9 @@ func TestQuoteActionNoteLeavesOrdinaryValuesAlone(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ note, want string }{
-		{"from /p/two  spaces", `from "/p/two  spaces"`},
-		{"from /p/trailing ", `from "/p/trailing "`},
-		{"from  /p/leading", `from " /p/leading"`},
+		{"from /p/two  spaces", `from "/p/two\x20\x20spaces"`},
+		{"from /p/trailing ", `from "/p/trailing\x20"`},
+		{"from  /p/leading", `from "\x20/p/leading"`},
 		{"(alias a\nb)", `(alias "a\nb")`},
 	} {
 		if got := quoteActionNote(tc.note); got != tc.want {

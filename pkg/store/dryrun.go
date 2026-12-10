@@ -671,7 +671,11 @@ func needsQuotedNote(v string) bool {
 // value can be recovered with strconv.Unquote. Otherwise it returns v.
 func quoteNoteValue(v string) string {
 	if needsQuotedNote(v) {
-		return strconv.Quote(v)
+		// strconv.Quote leaves ASCII spaces as they are, so repeated spaces
+		// would still look like the two-space column separator. Write each
+		// space as \x20 instead; strconv.Unquote still recovers v exactly.
+		q := strconv.Quote(v)
+		return q[:1] + strings.ReplaceAll(q[1:len(q)-1], " ", `\x20`) + q[len(q)-1:]
 	}
 	return v
 }
