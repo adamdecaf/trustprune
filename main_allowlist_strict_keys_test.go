@@ -79,8 +79,12 @@ func TestCLIAllowlistStrictKeys(t *testing.T) {
 	if !strings.Contains(strict.stdout, "dry-run: 1 kept, 1 removed") {
 		t.Fatalf("strict-keys dry-run summary:\n%s", strict.stdout)
 	}
-	if !strings.Contains(strict.stdout, "[rsa2048-ca]") {
-		t.Fatalf("strict-keys verbose dry-run missing reason:\n%s", strict.stdout)
+	reason, ok := verbosePlanReason(strict.stdout, "remove", "CLI RSA2048 CA")
+	if !ok {
+		t.Fatalf("strict-keys verbose dry-run has no remove row for CLI RSA2048 CA:\n%s", strict.stdout)
+	}
+	if !strings.Contains(reason, "rsa2048-ca") {
+		t.Fatalf("strict-keys verbose dry-run REASON cell for CLI RSA2048 CA = %q, want rsa2048-ca:\n%s", reason, strict.stdout)
 	}
 	assertSameBytes(t, bundle, before)
 

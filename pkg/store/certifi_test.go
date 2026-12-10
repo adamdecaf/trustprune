@@ -208,11 +208,8 @@ func TestCertifiAllowlistDryRun_DefaultAndVerbose(t *testing.T) {
 	closing := "dry-run: no changes made\n" + AllowlistDryRunSummaryLine(len(keptCerts), len(details), 0, blocked, sources) + "\n"
 	defaultWant := header + keptBlock + closing
 	var verboseBlock strings.Builder
-	verboseBlock.WriteString(header)
-	verboseBlock.WriteString(keptBlock)
-	for _, line := range removeLines {
-		fmt.Fprintf(&verboseBlock, "  %s\n", line)
-	}
+	fmt.Fprintf(&verboseBlock, "dry-run: would remove certificates from certifi at %s\n", resolveCertifiCertPath(path))
+	verboseBlock.WriteString(formatVerbosePlanTableForTest(keptCerts, removedCerts, keep))
 	verboseBlock.WriteString(closing)
 	verboseWant := verboseBlock.String()
 

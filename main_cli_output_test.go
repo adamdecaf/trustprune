@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -234,8 +235,14 @@ func TestCLIAllowlistDryRunDefaultAndVerbose(t *testing.T) {
 	if !strings.HasSuffix(verb.stdout, closing) {
 		t.Fatalf("verbose stdout does not end with %q\n%s", closing, verb.stdout)
 	}
-	if !strings.Contains(verb.stdout, "Kept:\n") || !strings.Contains(verb.stdout, "\n  "+removeDetail+"\n") {
-		t.Fatalf("verbose plan missing remove detail %q:\n%s", removeDetail, verb.stdout)
+	if !strings.Contains(verb.stdout, "ACTION  SUBJECT") || !strings.Contains(verb.stdout, "SHA256") || !strings.Contains(verb.stdout, "REASON") {
+		t.Fatalf("verbose plan missing ACTION SUBJECT SHA256 REASON table:\n%s", verb.stdout)
+	}
+	if strings.Contains(verb.stdout, "Kept:\n") || strings.Contains(verb.stdout, "\n  remove ") {
+		t.Fatalf("verbose plan still uses the separate Kept table or free-text remove lines:\n%s", verb.stdout)
+	}
+	if !hasActionRow(verb.stdout, "remove") || !hasActionRow(verb.stdout, "keep") {
+		t.Fatalf("verbose plan should have keep and remove rows:\n%s", verb.stdout)
 	}
 
 	long := runCLI(t, bin, home, "allowlist", "-app", "certifi", "-store", bundle, "-file", alPath, "--dry-run", "--v")
@@ -525,4 +532,37 @@ func TestCLIAllowlistRejectsMalformedFingerprints(t *testing.T) {
 			t.Fatalf("missing %q\nstdout=%s\nstderr=%s", want, res.stdout, res.stderr)
 		}
 	})
+}
+
+// hasActionRow reports whether out has a table row whose first column is action.
+func hasActionRow(out, action string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, action+" ") || line == action {
+			return true
+		}
+	}
+	return false
+}
+
+// verbosePlanReason returns the REASON cell of the row in the verbose
+// allowlist dry-run table (ACTION SUBJECT SHA256 REASON) whose ACTION starts
+// with action and whose SUBJECT is subject. Columns are separated by two or
+// more spaces, and the SUBJECT cap keeps a subject on one line without a
+// run of two spaces. ok is false when there is no such row.
+func verbosePlanReason(out, action, subject string) (reason string, ok bool) {
+	sep := regexp.MustCompile(` {2,}`)
+	for _, line := range strings.Split(out, "\n") {
+		cells := sep.Split(strings.TrimRight(line, " "), -1)
+		if len(cells) < 3 || cells[1] != subject {
+			continue
+		}
+		if cells[0] != action && !strings.HasPrefix(cells[0], action+" ") {
+			continue
+		}
+		if len(cells) >= 4 {
+			return cells[3], true
+		}
+		return "", true
+	}
+	return "", false
 }
