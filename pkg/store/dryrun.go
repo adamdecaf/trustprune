@@ -563,7 +563,7 @@ func reportAllowlistDryRun(storeName, path string, kept, removed []*x509.Certifi
 	for _, line := range extras {
 		fmt.Fprintf(w, "  %s\n", line)
 	}
-	verboseTable := DryRunVerbose() && hasCertDetails(details)
+	verboseTable := DryRunVerbose() && (hasCertDetails(details) || hasCerts(kept) || hasCerts(removed))
 	if verboseTable {
 		writeVerbosePlanTable(w, kept, removed, rawKeep, details, al)
 	} else {
@@ -635,6 +635,24 @@ func detailAction(d dryRunDetail) (action, note string) {
 	return strings.TrimSpace(d.text[:i]), strings.TrimSpace(d.text[i+len(line):])
 }
 
+// collapseCellSpace replaces every run of whitespace, including newlines
+// and tabs, in a table cell with one space, so a cell such as an ACTION
+// note with a path that contains spaces or newlines cannot break the
+// column alignment or split the row.
+func collapseCellSpace(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// hasCerts reports whether certs has at least one non-nil certificate.
+func hasCerts(certs []*x509.Certificate) bool {
+	for _, c := range certs {
+		if c != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // hasCertDetails reports whether any verbose detail line describes a
 // certificate.
 func hasCertDetails(details []dryRunDetail) bool {
@@ -699,7 +717,7 @@ func writeVerbosePlanTable(w io.Writer, kept, removed []*x509.Certificate, rawKe
 				reason = allowlist.JoinLabels(RemoveReasons(r.cert, al))
 			}
 		}
-		cells = append(cells, []string{action, subject, fp, reason})
+		cells = append(cells, []string{collapseCellSpace(action), collapseCellSpace(subject), fp, reason})
 	}
 	table := alignColumns([]string{"ACTION", "SUBJECT", "SHA256", "REASON"}, cells)
 	// Rows with an empty REASON would otherwise end in the separator spaces.

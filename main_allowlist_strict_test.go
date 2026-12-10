@@ -84,8 +84,12 @@ func TestCLIAllowlistStrict(t *testing.T) {
 	if !strings.Contains(strict.stdout, "dry-run: 1 kept, 1 removed") {
 		t.Fatalf("strict dry-run summary:\n%s", strict.stdout)
 	}
-	if !strings.Contains(strict.stdout, "p256-ca") {
-		t.Fatalf("strict verbose dry-run missing reason:\n%s", strict.stdout)
+	reason, ok := verbosePlanReason(strict.stdout, "remove", "CLI P256 CA")
+	if !ok {
+		t.Fatalf("strict verbose dry-run has no remove row for CLI P256 CA:\n%s", strict.stdout)
+	}
+	if !strings.Contains(reason, "p256-ca") {
+		t.Fatalf("strict verbose dry-run REASON cell for CLI P256 CA = %q, want p256-ca:\n%s", reason, strict.stdout)
 	}
 	assertSameBytes(t, bundle, before)
 

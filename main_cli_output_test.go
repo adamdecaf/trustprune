@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -541,4 +542,27 @@ func hasActionRow(out, action string) bool {
 		}
 	}
 	return false
+}
+
+// verbosePlanReason returns the REASON cell of the row in the verbose
+// allowlist dry-run table (ACTION SUBJECT SHA256 REASON) whose ACTION starts
+// with action and whose SUBJECT is subject. Columns are separated by two or
+// more spaces, and the SUBJECT cap keeps a subject on one line without a
+// run of two spaces. ok is false when there is no such row.
+func verbosePlanReason(out, action, subject string) (reason string, ok bool) {
+	sep := regexp.MustCompile(` {2,}`)
+	for _, line := range strings.Split(out, "\n") {
+		cells := sep.Split(strings.TrimRight(line, " "), -1)
+		if len(cells) < 3 || cells[1] != subject {
+			continue
+		}
+		if cells[0] != action && !strings.HasPrefix(cells[0], action+" ") {
+			continue
+		}
+		if len(cells) >= 4 {
+			return cells[3], true
+		}
+		return "", true
+	}
+	return "", false
 }

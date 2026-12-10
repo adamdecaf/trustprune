@@ -68,3 +68,58 @@ func TestVerbosePlanTableNotesAndSubjectCap(t *testing.T) {
 		t.Errorf("capped subject should keep a mid-ellipsis and the suffix:\n%s", out)
 	}
 }
+
+func TestVerbosePlanTableAllKept(t *testing.T) {
+	a := mintAllowlistTestCA(t, "Kept A", 71)
+	b := mintAllowlistTestCA(t, "Kept B", 72)
+	t.Cleanup(func() {
+		SetDryRunOutput(nil)
+		SetDryRunVerbose(false)
+	})
+	var buf bytes.Buffer
+	SetDryRunOutput(&buf)
+	SetDryRunVerbose(true)
+	// Every certificate is kept, so there are no removal detail lines.
+	reportAllowlistDryRun("certifi", "/b", []*x509.Certificate{a, b}, nil, nil, nil, nil, nil, 0, nil, allowlist.Allowlist{})
+	out := buf.String()
+	if !strings.Contains(out, "ACTION  SUBJECT") || !strings.Contains(out, "REASON") {
+		t.Fatalf("verbose all-kept plan should use the ACTION SUBJECT SHA256 REASON table:\n%s", out)
+	}
+	if strings.Contains(out, "Kept:\n") {
+		t.Fatalf("verbose all-kept plan still uses the separate Kept table:\n%s", out)
+	}
+	keeps := 0
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "keep ") {
+			keeps++
+		}
+	}
+	if keeps != 2 {
+		t.Fatalf("keep rows = %d, want 2:\n%s", keeps, out)
+	}
+
+	// Without -v the default Kept table is unchanged.
+	buf.Reset()
+	SetDryRunVerbose(false)
+	reportAllowlistDryRun("certifi", "/b", []*x509.Certificate{a, b}, nil, nil, nil, nil, nil, 0, nil, allowlist.Allowlist{})
+	if !strings.Contains(buf.String(), "Kept:\nSUBJECT") {
+		t.Fatalf("default plan should keep the Kept table:\n%s", buf.String())
+	}
+}
+
+func TestVerbosePlanTableCollapsesNoteWhitespace(t *testing.T) {
+	c := mintAllowlistTestCA(t, "Spaced Path CA", 73)
+	details := []dryRunDetail{
+		dryRunCertLine("remove "+formatCertLine(c)+" from /etc/ssl/two  spaces\nand\ta newline.pem", c),
+	}
+	var buf bytes.Buffer
+	writeVerbosePlanTable(&buf, nil, []*x509.Certificate{c}, nil, details, allowlist.Allowlist{})
+	out := buf.String()
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("table should be a header and one row, got %d lines:\n%q", len(lines), out)
+	}
+	if !strings.HasPrefix(lines[1], "remove from /etc/ssl/two spaces and a newline.pem  ") {
+		t.Fatalf("ACTION note whitespace not collapsed:\n%q", out)
+	}
+}
