@@ -47,7 +47,7 @@ func TestGetFormatsSorted(t *testing.T) {
 		t.Fatalf("GetFormats not sorted: %v", got)
 	}
 	joined := "," + strings.Join(got, ",") + ","
-	for _, name := range []string{"json", "observatory", "openssl", "long", "table"} {
+	for _, name := range []string{"json", "observatory", "openssl", "long", "table", "tsv"} {
 		if !strings.Contains(joined, ","+name+",") {
 			t.Fatalf("GetFormats missing %s: %v", name, got)
 		}
@@ -66,12 +66,12 @@ func TestShowCertsOnCliUnknownFormat(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	const want = `unknown format "short" (formats: json, long, observatory, openssl, table)`
+	const want = `unknown format "short" (formats: json, long, observatory, openssl, table, tsv)`
 	if err.Error() != want {
 		t.Fatalf("err=%q", err.Error())
 	}
 	err = showCertsOnCli(certs[:1], &Config{Format: "nope"})
-	if err == nil || err.Error() != `unknown format "nope" (formats: json, long, observatory, openssl, table)` {
+	if err == nil || err.Error() != `unknown format "nope" (formats: json, long, observatory, openssl, table, tsv)` {
 		t.Fatalf("err=%v", err)
 	}
 	if !KnownFormat("TABLE") || !KnownFormat("Long") || !KnownFormat("Observatory") {

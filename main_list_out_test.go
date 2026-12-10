@@ -455,7 +455,7 @@ func TestListFormatDefaultAndUnknown(t *testing.T) {
 		t.Fatalf("lots.crt has %d certs", certCount)
 	}
 
-	const formats = "formats: json, long, observatory, openssl, table"
+	const formats = "formats: json, long, observatory, openssl, table, tsv"
 	for _, format := range []string{"short", "nope"} {
 		t.Run(format, func(t *testing.T) {
 			res := runCLI(t, bin, home, "list", "--file", lots, "--format", format)
