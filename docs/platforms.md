@@ -98,7 +98,7 @@ Both refuse while a process image named Acrobat, AcroRd32, or AdobeReader is run
 
 #### Trust settings
 
-`list` prints a read-only report and exits 0. When Acrobat is not installed it exits 1 instead (see below). It does not print certificates. `--count` and `--format` do not change that report.
+`list` prints a read-only report and exits 0. When none of the searched stores (registry key, preferences plist, address book) is found it exits 1 instead (see below). It does not print certificates. `--count` and `--format` do not change that report.
 
 The report names the AATL download (`cAdobeDownload` or `bLoadSettingsFromURL`), the EUTL download (`cEUTLDownload`), and Windows store trust (`iMSStoreTrusted`). `bLoadSettingsFromURL` of `0` is off and `1` is on. `iMSStoreTrusted` of `0x00` is none, `0x60` is signatures, and `0x62` is signatures and certified documents. A value that is absent is `not set`. trustprune does not apply Adobe's default when the value is missing.
 

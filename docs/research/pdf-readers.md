@@ -144,7 +144,7 @@ Ordered by user value and feasibility.
 
 3. **Adobe Acrobat/Reader: back up the address book and report trust settings**
    Scope: find `addressbook.acrodata` per OS and back it up and restore it as an opaque file, refusing while Acrobat is running. Read and report the AATL/EUTL download settings and `iMSStoreTrusted` (registry on Windows, plist on macOS). Spike whether entries can be listed read-only. Pruning stays a printed guide.
-   Acceptance: backup and restore round-trip on fixtures; on a Windows CI runner without Acrobat, `list --app acrobat` exits 1 with a store-not-found `ERROR:`; no writes to registry, plist or the address book except restore.
+   Acceptance: backup and restore round-trip on fixtures; on a Windows CI runner where none of the searched stores is found, `list --app acrobat` exits 1 with a store-not-found `ERROR:`; no writes to registry, plist or the address book except restore.
    Status: backup and restore of `addressbook.acrodata` are implemented ([#390](https://github.com/adamdecaf/trustprune/issues/390), [Platforms](../platforms.md#acrobat)). `list --app acrobat` reports AATL, EUTL, and Windows store trust settings from the registry on Windows and the plist on macOS, read only. Listing address book entries read-only was not attempted. The file is treated as opaque. Pruning is a printed guide.
 
 4. **Evince/Papers: document coverage through poppler**
