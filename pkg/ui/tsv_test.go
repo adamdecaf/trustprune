@@ -17,6 +17,7 @@ package ui
 import (
 	"bytes"
 	"crypto/x509"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -186,5 +187,85 @@ func TestTSVCountPrintsPlainNumber(t *testing.T) {
 	}
 	if string(got) != "3\n" {
 		t.Errorf("--count --format tsv = %q, want %q", got, "3\n")
+	}
+}
+
+func TestTSVPrinterKeepsTabInName(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	c := mustTestCertWithExpiry(t, "A\tB", now.Add(300*24*time.Hour))
+	rows := writeTSVForTest(t, tsvPrinter{tablePrinter{now: now}}, []*x509.Certificate{c})
+	if len(rows) != 2 {
+		t.Fatalf("want header and 1 row, got %d lines: %q", len(rows), rows)
+	}
+	if len(rows[1]) != 6 {
+		t.Fatalf("row has %d fields, a raw tab in the name would add one: %q", len(rows[1]), rows[1])
+	}
+	if rows[1][0] != `A\tB` {
+		t.Errorf("SUBJECT = %q, want %q", rows[1][0], `A\tB`)
+	}
+	// The default table still turns the tab into a space.
+	var table bytes.Buffer
+	if err := (tablePrinter{now: now}).write(&table, []*x509.Certificate{c}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(table.String(), "A B") {
+		t.Errorf("table output changed for a CN with a tab:\n%s", table.String())
+	}
+}
+
+func TestCleanTSVName(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"A\tB", "A\tB"},
+		{"A\nB\rC", "A\nB\rC"},
+		{"A  B", "A B"},
+		{"A\fB\vC", "A B C"},
+	} {
+		if got := cleanTSVName(tc.in); got != tc.want {
+			t.Errorf("cleanTSVName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// failAfterWriter accepts up to limit bytes, then fails with err.
+type failAfterWriter struct {
+	limit   int
+	written int
+	err     error
+}
+
+func (w *failAfterWriter) Write(p []byte) (int, error) {
+	if w.written+len(p) > w.limit {
+		n := w.limit - w.written
+		if n < 0 {
+			n = 0
+		}
+		w.written += n
+		return n, w.err
+	}
+	w.written += len(p)
+	return len(p), nil
+}
+
+func TestTSVPrinterReturnsWriterError(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	c := mustTestCertWithExpiry(t, "alpha", now.Add(300*24*time.Hour))
+	sentinel := errors.New("write failed")
+	for _, tc := range []struct {
+		name  string
+		limit int
+	}{
+		{"immediate", 0},
+		{"after partial write", 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &failAfterWriter{limit: tc.limit, err: sentinel}
+			err := (tsvPrinter{tablePrinter{now: now}}).write(w, []*x509.Certificate{c})
+			if !errors.Is(err, sentinel) {
+				t.Fatalf("write error = %v, want %v", err, sentinel)
+			}
+			if tc.limit > 0 && w.written == 0 {
+				t.Fatal("expected a partial write before the error")
+			}
+		})
 	}
 }

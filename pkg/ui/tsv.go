@@ -16,7 +16,9 @@ package ui
 
 import (
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -39,6 +41,7 @@ func (p tsvPrinter) write(w io.Writer, certs []*x509.Certificate) error {
 		now = time.Now()
 	}
 	p.fullValues = true
+	p.tsvNames = true
 	orderCertsAndPaths(certs, p.paths)
 
 	headers := []string{"SUBJECT", "ISSUER", "KEY", "DAYS", "SHA256-FINGERPRINT", "LABELS"}
@@ -89,4 +92,39 @@ func escapeTSVField(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// tsvName picks the same part of a PKIX name as certutil.StringifyPKIXName,
+// but cleans it with cleanTSVName so tabs, newlines, and carriage returns in
+// the name are kept and can be backslash-escaped. Other formats are unchanged.
+func tsvName(name pkix.Name) string {
+	out := ""
+	if len(name.OrganizationalUnit) > 0 {
+		out = strings.Join(name.Organization, " ") + ", " + name.OrganizationalUnit[0]
+	}
+	if out == "" {
+		out = strings.Join(name.Organization, " ")
+	}
+	for i := range name.Names {
+		if name.Names[i].Type.Equal(oidCommonName) {
+			if s, ok := name.Names[i].Value.(string); ok {
+				return cleanTSVName(s)
+			}
+		}
+	}
+	return cleanTSVName(out)
+}
+
+var (
+	oidCommonName   = []int{2, 5, 4, 3}
+	tsvSpaceRuns    = regexp.MustCompile(` {1,}`)
+	tsvOtherControl = strings.NewReplacer("\f", " ", "\v", " ")
+)
+
+// cleanTSVName is certutil's PKIX name cleaning without the step that turns
+// tabs, newlines, and carriage returns into spaces. Form feeds and vertical
+// tabs still become spaces, and runs of spaces still collapse to one space.
+func cleanTSVName(name string) string {
+	name = tsvOtherControl.Replace(name)
+	return tsvSpaceRuns.ReplaceAllString(name, " ")
 }
