@@ -179,6 +179,7 @@ func TestTSVCountPrintsPlainNumber(t *testing.T) {
 	if err := WriteCount(&Config{Format: "tsv", Outfile: out}, 3); err != nil {
 		t.Fatal(err)
 	}
+	// #nosec G304 -- output path under t.TempDir
 	got, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
