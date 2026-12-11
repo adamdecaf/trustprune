@@ -35,6 +35,7 @@ var (
 	printers      = map[string]printer{
 		"openssl":  opensslPrinter{},
 		"table":    tablePrinter{},
+		"tsv":      tsvPrinter{},
 		"long":     longPrinter{},
 		jsonFormat: jsonPrinter{},
 	}
@@ -174,6 +175,12 @@ func FormatTableName(s string, verbose bool) string {
 type tablePrinter struct {
 	verbose bool
 	path    string
+	// fullValues prints SUBJECT, ISSUER, and SHA256-FINGERPRINT in full,
+	// as in verbose output, without adding the verbose columns. tsv uses it.
+	fullValues bool
+	// tsvNames formats SUBJECT and ISSUER with tsvName, which keeps tabs,
+	// newlines, and carriage returns. tsv uses it.
+	tsvNames bool
 	// paths, when non-nil, is one source path per certificate.
 	// write reorders it so each path stays with its certificate.
 	// Nil uses path for every row. An empty path is printed as "-".
@@ -252,10 +259,17 @@ func orderCertsAndPaths(certs []*x509.Certificate, paths []string) {
 
 func (p tablePrinter) tableCells(cert *x509.Certificate, now time.Time, i int) []string {
 	fingerprint := certutil.GetHexSHA256Fingerprint(*cert)
-	subject := FormatTableName(certutil.StringifyPKIXName(cert.Subject), p.verbose)
+	fullNames := p.verbose || p.fullValues
+	subjectName := certutil.StringifyPKIXName(cert.Subject)
+	issuerName := certutil.StringifyPKIXName(cert.Issuer)
+	if p.tsvNames {
+		subjectName = tsvName(cert.Subject)
+		issuerName = tsvName(cert.Issuer)
+	}
+	subject := FormatTableName(subjectName, fullNames)
 	issuer := "="
 	if !bytes.Equal(cert.RawIssuer, cert.RawSubject) {
-		issuer = FormatTableName(certutil.StringifyPKIXName(cert.Issuer), p.verbose)
+		issuer = FormatTableName(issuerName, fullNames)
 	}
 	key := certutil.FormatKeyLabel(cert)
 	daysLeft := certutil.DaysUntilExpiry(cert, now)
@@ -263,6 +277,8 @@ func (p tablePrinter) tableCells(cert *x509.Certificate, now time.Time, i int) [
 	fp := fingerprint[:fingerprintPreviewLength]
 	if p.verbose {
 		days = fmt.Sprintf("%d", daysLeft)
+	}
+	if p.verbose || p.fullValues {
 		fp = fingerprint
 	}
 	label := formatListLabels(cert, now)

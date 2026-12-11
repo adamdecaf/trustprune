@@ -42,6 +42,13 @@ func showCertsOnCliWithPrinter(certs []*x509.Certificate, cfg *Config, p printer
 		}
 		p = tp
 	}
+	if tp, ok := p.(tsvPrinter); ok {
+		tp.verbose = cfg != nil && cfg.Verbose
+		if cfg != nil {
+			tp.path = cfg.SourcePath
+		}
+		p = tp
+	}
 	err := writeToConfiguredOutput(cfg, func(w io.Writer) error {
 		return p.write(w, certs)
 	})
