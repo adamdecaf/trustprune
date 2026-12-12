@@ -940,25 +940,43 @@ for (bi = 0; bi < copyButtons.length; bi++) {
   function systemTheme() {
     return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }
-  function currentTheme() {
+  // selectedMode is the saved choice: light, dark, or system. A missing
+  // saved value, and any value other than light or dark, means system.
+  function selectedMode() {
     var t = root.getAttribute("data-theme");
     if (t === "dark" || t === "light") {
       return t;
     }
-    return systemTheme();
+    return "system";
   }
+  // syncThemeToggle names the selected mode, for example
+  // "Appearance: system", so the label is not read as the next action.
   function syncThemeToggle() {
-    var dark = currentTheme() === "dark";
-    btn.setAttribute("aria-pressed", dark ? "true" : "false");
-    btn.textContent = dark ? "Dark" : "Light";
+    var mode = selectedMode();
+    btn.removeAttribute("aria-pressed");
+    btn.textContent = "Appearance: " + mode;
+    btn.setAttribute("aria-label", "Appearance: " + mode + " (click to change: system, light, dark)");
   }
+  // Each click moves to the next mode: system, light, dark, system.
+  // Choosing system clears the saved preference, so the page follows
+  // prefers-color-scheme again.
   btn.addEventListener("click", function () {
-    var next = currentTheme() === "dark" ? "light" : "dark";
-    root.setAttribute("data-theme", next);
+    var mode = selectedMode();
+    var next = mode === "system" ? "light" : mode === "light" ? "dark" : "system";
     try {
-      localStorage.setItem(themeKey, next);
+      if (next === "system") {
+        localStorage.removeItem(themeKey);
+      } else {
+        localStorage.setItem(themeKey, next);
+      }
     } catch (e) {}
-    document.cookie = themeKey + "=" + next + "; path=/; max-age=31536000; SameSite=Lax";
+    if (next === "system") {
+      root.removeAttribute("data-theme");
+      document.cookie = themeKey + "=; path=/; max-age=0; SameSite=Lax";
+    } else {
+      root.setAttribute("data-theme", next);
+      document.cookie = themeKey + "=" + next + "; path=/; max-age=31536000; SameSite=Lax";
+    }
     syncThemeToggle();
   });
   var media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -986,7 +1004,7 @@ for (bi = 0; bi < copyButtons.length; bi++) {
       <div class="actions">
         <button type="button" class="btn primary" id="download-allowlist">Download allowlist</button>
         <a class="btn" href="/done">Close</a>
-        <button type="button" class="btn" id="theme-toggle" aria-pressed="false" aria-label="Dark appearance (Light / Dark)">Light</button>
+        <button type="button" class="btn" id="theme-toggle" aria-label="Appearance: system (click to change: system, light, dark)">Appearance: system</button>
       </div>
     </div>
     <p class="note">Checked certificates are kept. Download allowlist saves a JSON allowlist in this browser. The page leaves the trust store unchanged.</p>
