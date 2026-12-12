@@ -108,6 +108,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 
 	store.SetDryRun(false)
 	store.SetDryRunVerbose(false)
+	store.SetVerbose(false)
 	store.SetForceRestore(false)
 	store.SetAllowlistCountOnly(false)
 	store.ResetAllowlistStats()
@@ -552,6 +553,7 @@ func listConfig(c *cli.Command) *ui.Config {
 
 func applyDryRun(c *cli.Command) {
 	store.SetDryRun(c.Bool("dry-run"))
+	store.SetVerbose(isVerbose(c))
 	// Allowlist is the only command that turns verbose dry-run details on
 	// or selects an allowlist --format. Clear both here so add, backup,
 	// and restore cannot inherit a previous in-process allowlist setting.

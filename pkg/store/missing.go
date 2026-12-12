@@ -18,6 +18,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 )
@@ -26,6 +27,30 @@ import (
 // returns. Callers that treat a browser that is not installed as "skip"
 // match it with errors.Is.
 var ErrStoreNotFound = errors.New("store not found")
+
+// verbose is set from -v. It adds setup hints to missing-store errors.
+var verbose atomic.Bool
+
+// SetVerbose turns on setup hints in missing-store errors (-v).
+func SetVerbose(v bool) { verbose.Store(v) }
+
+// storeNotFound is the one missing-store error:
+//
+//	<app>: store not found: no <thing> at <path>
+//
+// It wraps ErrStoreNotFound. An empty where leaves off " at <where>", for a
+// store that was searched for in several places. A hint, such as how to
+// create or restore the store, is added after a semicolon only with -v.
+func storeNotFound(app, thing, where, hint string) error {
+	msg := fmt.Sprintf("%s: %%w: no %s", app, thing)
+	if where != "" {
+		msg += " at " + where
+	}
+	if hint != "" && verbose.Load() {
+		msg += "; " + hint
+	}
+	return fmt.Errorf(msg, ErrStoreNotFound)
+}
 
 // missingStore is returned for an application whose trust store was not
 // found on this machine, such as a browser that is not installed. Every
@@ -57,7 +82,7 @@ func newMissingStore(app, name, looked string) missingStore {
 }
 
 func (s missingStore) err() error {
-	return fmt.Errorf("%s: %w: no %s", s.app, ErrStoreNotFound, s.looked)
+	return storeNotFound(s.app, s.looked, "", "")
 }
 
 func (s missingStore) Add([]*x509.Certificate) error { return s.err() }

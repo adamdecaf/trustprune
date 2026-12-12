@@ -111,3 +111,92 @@ func TestPlatformAndDetectCache(t *testing.T) {
 		t.Fatal("expected statuses")
 	}
 }
+
+// TestStoreNotFoundForm pins the one missing-store form: the app, the
+// store not found marker, and what is missing at which path. Setup hints are
+// only added with -v.
+func TestStoreNotFoundForm(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.pem")
+	javaHome := filepath.Join(dir, "jdk")
+
+	cases := []struct {
+		name string
+		run  func() error
+		base string
+		hint string
+	}{
+		{
+			name: "certifi list",
+			run:  func() error { _, err := (certifiStore{path: missing}).List(nil); return err },
+			base: "certifi: store not found: no CA bundle at " + missing,
+		},
+		{
+			name: "ssl list",
+			run:  func() error { _, err := (sslStore{path: missing}).List(nil); return err },
+			base: "ssl: store not found: no CA bundle at " + missing,
+			hint: "expected Darwin /etc/ssl/cert.pem",
+		},
+		{
+			name: "ssl backup",
+			run:  func() error { return (sslStore{path: missing}).Backup() },
+			base: "ssl: store not found: no CA bundle at " + missing,
+			hint: "nothing to back up",
+		},
+		{
+			name: "ssl remove",
+			run:  func() error { return (sslStore{path: missing}).Remove(allowlist.Allowlist{}) },
+			base: "ssl: store not found: no CA bundle at " + missing,
+			hint: "nothing to allowlist",
+		},
+		{
+			name: "openssl list",
+			run:  func() error { _, err := (opensslStore{path: missing}).List(nil); return err },
+			base: "openssl: store not found: no CA bundle at " + missing,
+		},
+		{
+			name: "openssl add",
+			run:  func() error { return (opensslStore{path: missing}).Add(nil) },
+			base: "openssl: store not found: no CA bundle at " + missing,
+		},
+		{
+			name: "openssl backup",
+			run:  func() error { return (opensslStore{path: missing}).Backup() },
+			base: "openssl: store not found: no CA bundle at " + missing,
+			hint: "nothing to back up",
+		},
+		{
+			name: "java",
+			run: func() error {
+				_, err := (&keytool{javahome: javaHome, relativeKeystorePaths: []string{"lib/security/cacerts"}}).getKeystorePath()
+				return err
+			},
+			base: "java: store not found: no cacerts at JAVA_HOME=" + javaHome,
+			hint: "looked for [lib/security/cacerts] under it",
+		},
+	}
+	for _, tc := range cases {
+		SetVerbose(false)
+		err := tc.run()
+		if err == nil {
+			t.Fatalf("%s: expected an error", tc.name)
+		}
+		if !errors.Is(err, ErrStoreNotFound) {
+			t.Errorf("%s: %v does not wrap ErrStoreNotFound", tc.name, err)
+		}
+		if got := err.Error(); got != tc.base {
+			t.Errorf("%s: got %q want %q", tc.name, got, tc.base)
+		}
+
+		SetVerbose(true)
+		err = tc.run()
+		want := tc.base
+		if tc.hint != "" {
+			want += "; " + tc.hint
+		}
+		if err == nil || err.Error() != want {
+			t.Errorf("%s -v: got %v want %q", tc.name, err, want)
+		}
+	}
+	SetVerbose(false)
+}
