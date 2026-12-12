@@ -153,21 +153,25 @@ type chain []*x509.Certificate
 
 // Grab the stored root certificate
 func (c chain) getRoot(dnsName string, sysRoots *x509.CertPool) *x509.Certificate {
+	root, _ := c.getRootErr(dnsName, sysRoots)
+	return root
+}
+
+// getRootErr is getRoot and also returns why the chain did not verify.
+func (c chain) getRootErr(dnsName string, sysRoots *x509.CertPool) (*x509.Certificate, error) {
 	leaf := c.getLeaf()
 	chains, err := leaf.Verify(x509.VerifyOptions{
 		DNSName:       dnsName,
 		Intermediates: c.asCertPool(),
 		Roots:         sysRoots,
 	})
-
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "WARNING: Unable to find chain for %s, err=%v\n", dnsName, err)
-		return nil
+		return nil, err
 	}
 
 	// return root from first chain
 	chain := chains[0]
-	return chain[len(chain)-1]
+	return chain[len(chain)-1], nil
 }
 
 func (c chain) asCertPool() *x509.CertPool {
@@ -278,8 +282,12 @@ func scanHTTPSHostSkips(authorities *CAs, u *url.URL, dnsName string, sysRoots *
 		}
 
 		// With a new chain, find it's root and cache that
-		root := chain.getRoot(dnsName, sysRoots)
+		root, err := chain.getRootErr(dnsName, sysRoots)
 		if root == nil {
+			// The server answered, but its chain does not end in a root of
+			// the scan's trust store. Skip it like any other host.
+			reportSkippedHost(u.Host, &dialFailure{class: failUntrusted, detail: "certificate chain does not verify: " + err.Error()})
+			skips.note(failUntrusted)
 			return false
 		}
 

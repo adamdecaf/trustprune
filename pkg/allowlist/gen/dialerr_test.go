@@ -179,6 +179,7 @@ func TestClassifyDialError(t *testing.T) {
 		want failClass
 	}{
 		{"dns", &net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", Name: "x", IsNotFound: true}}, failResolve},
+		{"dns timeout", &net.OpError{Op: "dial", Err: &net.DNSError{Err: "i/o timeout", Name: "x", IsTimeout: true}}, failUnreachable},
 		{"unknown authority", &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{Cert: cert}}, failUntrusted},
 		{"hostname", &tls.CertificateVerificationError{Err: x509.HostnameError{Certificate: cert, Host: "x"}}, failUntrusted},
 		{"expired", &tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Cert: cert, Reason: x509.Expired}}, failUntrusted},

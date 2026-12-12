@@ -134,3 +134,37 @@ func TestFindCAsWithSkipsKeepsPorts(t *testing.T) {
 		t.Fatalf("summary %q", got)
 	}
 }
+
+// A server that answers TLS but whose chain does not end in a root of the
+// scan's trust store is skipped with a skip line and counted, and adds no root.
+func TestScanHTTPSHostSkipsUnverifiedChain(t *testing.T) {
+	oldDebug, oldSkip := debug, skipVerify
+	debug, skipVerify = false, true
+	t.Cleanup(func() { debug, skipVerify = oldDebug, oldSkip })
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(srv.Close)
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var authorities CAs
+	skips := &SkippedHosts{}
+	var ok bool
+	out := captureStderr(t, func() {
+		ok = scanHTTPSHostSkips(&authorities, u, u.Hostname(), nil, nil, skips)
+	})
+	if ok || len(authorities.items) != 0 {
+		t.Fatalf("an unverified chain recorded a CA: ok=%v roots=%d", ok, len(authorities.items))
+	}
+	if want := "skip " + u.Host + ": certificate chain does not verify: "; !strings.HasPrefix(out, want) {
+		t.Fatalf("output %q, want prefix %q", out, want)
+	}
+	if strings.Contains(out, "WARNING") {
+		t.Fatalf("output %q", out)
+	}
+	if got := skips.String(); got != "skipped 1 host: certificate not trusted 1" {
+		t.Fatalf("summary %q", got)
+	}
+}
