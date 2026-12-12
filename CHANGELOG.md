@@ -16,7 +16,7 @@
 
 ### Changed
 
-- A missing okular or poppler NSS database now fails in the shared missing-store form, `<app>: store not found: no NSS database at <path>`, and the error wraps `store.ErrStoreNotFound`. The hint `run Firefox once or create one with certutil -N -d sql:<path>` is added only with `-v`. `list --app foxit` reports `foxit: store not found: no Foxit PDF Editor or Reader installation` when no Foxit install is found, instead of printing the Foxit pruning guide. When Foxit is installed, `list` still prints the guide.
+- A missing okular or poppler NSS database now fails in the shared missing-store form, `<app>: store not found: no NSS database at <path>`, and the error wraps `store.ErrStoreNotFound`. The hint `run Firefox once or create one with certutil -N -d sql:<path>` is added only with `-v`. `list --app foxit` and `connect --app foxit` report `foxit: store not found: no Foxit PDF Editor or Reader installation` when no Foxit install is found, instead of printing the Foxit pruning guide, and print the guide otherwise.
 
 - `list --ui web` has an Appearance button that cycles through system, light, and dark and names the selected mode, for example `Appearance: system`. Choosing system clears this port's saved choice in `localStorage` and saves `system` in the shared cookie, which every local port sees, so the page follows the system appearance again. A missing saved choice means system. The button used to switch only between light and dark, and once a choice was saved there was no way back to the system appearance.
 
