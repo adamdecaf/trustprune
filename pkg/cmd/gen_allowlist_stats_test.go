@@ -149,6 +149,10 @@ func TestGenerateAllowlistStats(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "unable to find any") {
 			t.Fatalf("err=%v", err)
 		}
+		// The final error counts skipped hosts by reason, with or without --stats.
+		if !strings.Contains(err.Error(), "(skipped 1 host: unreachable 1)") {
+			t.Fatalf("err=%v, want skipped host counts", err)
+		}
 		if buf.Len() != 0 {
 			t.Fatalf("stats written without --stats:\n%s", buf.String())
 		}

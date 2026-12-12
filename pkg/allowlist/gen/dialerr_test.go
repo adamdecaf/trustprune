@@ -62,8 +62,8 @@ func scanOne(t *testing.T, rawURL string, roots *x509.CertPool, stats *ScanStats
 }
 
 // A server that answers TLS with a certificate from a root outside the
-// trust store, like a private enterprise root, is skipped with a note that
-// names the issuer.
+// trust store, like a private enterprise root, is skipped with a skip line
+// that names the issuer.
 func TestScanHTTPSHost__untrustedIssuer(t *testing.T) {
 	old := debug
 	debug = false
@@ -79,10 +79,10 @@ func TestScanHTTPSHost__untrustedIssuer(t *testing.T) {
 	}
 	// The reason depends on the platform verifier: an unknown issuer, or a
 	// certificate it rejects another way. It always starts with "certificate".
-	if !strings.HasPrefix(out, "NOTE: skipping 127.0.0.1: certificate ") {
+	if !strings.HasPrefix(out, "skip 127.0.0.1: certificate ") {
 		t.Fatalf("output %q", out)
 	}
-	if strings.Contains(out, "Unable to get certificates") {
+	if strings.Contains(out, "Unable to get certificates") || strings.Contains(out, "NOTE:") {
 		t.Fatalf("output %q", out)
 	}
 	snap := stats.Snapshot()
@@ -120,7 +120,7 @@ func TestScanHTTPSHost__refused(t *testing.T) {
 	if ok {
 		t.Fatal("refused dial recorded a CA")
 	}
-	if out != "WARNING: Unable to get certificates for 127.0.0.1: connection refused\n" {
+	if out != "skip 127.0.0.1: connection refused\n" {
 		t.Fatalf("output %q", out)
 	}
 	if snap := stats.Snapshot(); snap.FailedByReason["unreachable"] != 1 {
@@ -128,21 +128,46 @@ func TestScanHTTPSHost__refused(t *testing.T) {
 	}
 }
 
-// A name that does not resolve prints nothing unless DEBUG is set and is
-// counted in the stats.
+// A name that does not resolve prints one skip line, like every other
+// skipped host, and is counted in the stats. DEBUG is not needed.
 func TestScanHTTPSHost__doesNotResolve(t *testing.T) {
 	old := debug
+	debug = false
 	t.Cleanup(func() { debug = old })
 
 	// .invalid never resolves (RFC 2606).
-	debug = false
 	stats := &ScanStats{}
 	ok, out := scanOne(t, "https://no-such-host.invalid", nil, stats)
-	if ok || out != "" {
+	if ok || out != "skip no-such-host.invalid: name does not resolve\n" {
 		t.Fatalf("ok=%v out=%q", ok, out)
 	}
 	if snap := stats.Snapshot(); snap.FailedByReason["does not resolve"] != 1 || len(snap.FailedHosts) != 1 {
 		t.Fatalf("%+v", snap)
+	}
+}
+
+// Every class of skipped host prints the same "skip <host>: <reason>" shape.
+func TestReportSkippedHostOneLineStyle(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail *dialFailure
+		want string
+	}{
+		{"does not resolve", &dialFailure{class: failResolve, detail: "name does not resolve"}, "skip a.example: name does not resolve\n"},
+		{"unreachable", &dialFailure{class: failUnreachable, detail: "connection timed out"}, "skip a.example: connection timed out\n"},
+		{"not trusted", &dialFailure{class: failUntrusted, detail: "certificate issuer X is not in the trust store"}, "skip a.example: certificate issuer X is not in the trust store\n"},
+		{"tls error", &dialFailure{class: failTLS, detail: "EOF"}, "skip a.example: EOF\n"},
+		{"no classified reason", nil, "skip a.example: no certificates returned\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := debug
+			debug = false
+			t.Cleanup(func() { debug = old })
+			got := captureStderr(t, func() { reportSkippedHost("a.example", tc.fail) })
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
