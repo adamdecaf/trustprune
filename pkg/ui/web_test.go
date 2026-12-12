@@ -394,7 +394,7 @@ func TestThemeToggle(t *testing.T) {
 		`localStorage.setItem(themeKey, next)`,
 		`localStorage.removeItem(themeKey)`,
 		`document.cookie = themeKey + "=" + next + "; path=/; max-age=31536000; SameSite=Lax"`,
-		`document.cookie = themeKey + "=; path=/; max-age=0; SameSite=Lax"`,
+		`document.cookie = themeKey + "=system; path=/; max-age=31536000; SameSite=Lax"`,
 		`root.removeAttribute("data-theme")`,
 		`matchMedia("(prefers-color-scheme: dark)")`,
 	} {

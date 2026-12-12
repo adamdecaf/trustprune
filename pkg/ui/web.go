@@ -80,7 +80,10 @@ const (
         t = c.slice("trustprune-theme=".length);
       }
     }
-    if (t !== "light" && t !== "dark") {
+    // "system" is an explicit choice shared by every port on the host.
+    // It must not fall back to a light or dark value that another port
+    // saved in its own localStorage.
+    if (t !== "light" && t !== "dark" && t !== "system") {
       t = localStorage.getItem("trustprune-theme");
     }
     if (t === "light" || t === "dark") {
@@ -958,8 +961,9 @@ for (bi = 0; bi < copyButtons.length; bi++) {
     btn.setAttribute("aria-label", "Appearance: " + mode + " (click to change: system, light, dark)");
   }
   // Each click moves to the next mode: system, light, dark, system.
-  // Choosing system clears the saved preference, so the page follows
-  // prefers-color-scheme again.
+  // Choosing system removes this port's saved preference and stores
+  // "system" in the shared cookie, so the page follows
+  // prefers-color-scheme again on every port.
   btn.addEventListener("click", function () {
     var mode = selectedMode();
     var next = mode === "system" ? "light" : mode === "light" ? "dark" : "system";
@@ -972,7 +976,10 @@ for (bi = 0; bi < copyButtons.length; bi++) {
     } catch (e) {}
     if (next === "system") {
       root.removeAttribute("data-theme");
-      document.cookie = themeKey + "=; path=/; max-age=0; SameSite=Lax";
+      // Keep an explicit system value in the cookie. Cookies are shared
+      // across ports, so deleting it would let another port fall back to
+      // the light or dark value it saved in its own localStorage.
+      document.cookie = themeKey + "=system; path=/; max-age=31536000; SameSite=Lax";
     } else {
       root.setAttribute("data-theme", next);
       document.cookie = themeKey + "=" + next + "; path=/; max-age=31536000; SameSite=Lax";
