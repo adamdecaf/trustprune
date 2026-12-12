@@ -807,11 +807,11 @@ func (k keytool) getKeystorePath() (string, error) {
 			}
 		}
 		if kpath == "" {
-			return "", fmt.Errorf("store/java: JAVA_HOME=%s has no cacerts under %v", k.javahome, k.relativeKeystorePaths)
+			return "", storeNotFound("java", "cacerts", "JAVA_HOME="+k.javahome, fmt.Sprintf("looked for %v under it", k.relativeKeystorePaths))
 		}
 	}
 	if kpath == "" {
-		return "", errors.New("store/java: never found java and/or keystore path")
+		return "", storeNotFound("java", "Java installation with a cacerts file", "", "set JAVA_HOME or pass --store <cacerts>")
 	}
 	return validateJavaKeystoreFile(kpath)
 }

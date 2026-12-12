@@ -98,7 +98,7 @@ func (s sslStore) List(_ *ListOptions) ([]*x509.Certificate, error) {
 		return nil, err
 	}
 	if !file.Exists(path) {
-		return nil, fmt.Errorf("ssl bundle not found at %s; expected Darwin /etc/ssl/cert.pem", path)
+		return nil, storeNotFound("ssl", "CA bundle", path, "expected Darwin /etc/ssl/cert.pem")
 	}
 	certs, err := certutil.FromFile(path)
 	if err != nil {
@@ -114,7 +114,7 @@ func (s sslStore) Add(certs []*x509.Certificate) error {
 		return err
 	}
 	if !file.Exists(path) {
-		return fmt.Errorf("ssl bundle not found at %s; create or restore it before adding certificates", path)
+		return storeNotFound("ssl", "CA bundle", path, "create or restore it before adding certificates")
 	}
 	existing, err := certutil.FromFileResult(path)
 	if err != nil {
@@ -139,7 +139,7 @@ func (s sslStore) Backup() error {
 		return err
 	}
 	if !file.Exists(path) {
-		return fmt.Errorf("ssl bundle not found at %s; nothing to back up", path)
+		return storeNotFound("ssl", "CA bundle", path, "nothing to back up")
 	}
 	if DryRun() {
 		reportDryRun("backup", "ssl", path,
@@ -189,7 +189,7 @@ func (s sslStore) Remove(al allowlist.Allowlist) error {
 		return err
 	}
 	if !file.Exists(path) {
-		return fmt.Errorf("ssl bundle not found at %s; nothing to allowlist", path)
+		return storeNotFound("ssl", "CA bundle", path, "nothing to allowlist")
 	}
 	parsed, err := certutil.FromFileResult(path)
 	if err != nil {

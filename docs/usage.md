@@ -44,7 +44,7 @@ trustprune apps
 trustprune apps --format json
 ```
 
-An app that is not found is reported as `not-found`. Running `list`, `backup`, `restore`, `add`, or `allowlist` with `--app` for that app exits 1 with an `ERROR:` that names the app and what was looked for, for example `ERROR: firefox: store not found: no Firefox profile with a cert9.db or cert8.db`. Nothing is written. Commands that sweep several browsers, such as `gen-allowlist --from browsers`, skip a browser that is not installed and print nothing about it.
+An app that is not found is reported as `not-found`. Running `list`, `backup`, `restore`, `add`, or `allowlist` with `--app` for that app exits 1 with an `ERROR:` that names the app and what was looked for, for example `ERROR: firefox: store not found: no Firefox profile with a cert9.db or cert8.db`. Nothing is written. Every missing app store uses that one form, `<app>: store not found: no <thing> at <path>` when one path was expected (`certifi: store not found: no CA bundle at /path/cacert.pem`, `java: store not found: no cacerts at JAVA_HOME=/path`, `openssl: store not found: no CA bundle at /path/ca.pem`). Add `-v` to append a setup hint after a semicolon when the store has one, such as `nothing to back up` or `create or restore it before adding certificates`. Commands that sweep several browsers, such as `gen-allowlist --from browsers`, skip a browser that is not installed and print nothing about it.
 
 | Flag | Meaning |
 |------|---------|

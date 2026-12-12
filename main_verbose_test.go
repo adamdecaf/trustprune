@@ -229,3 +229,34 @@ func chainTableSHA256(t *testing.T, out string) string {
 	}
 	return sha
 }
+
+// TestMissingStoreHintOnlyWithVerbose checks that a missing store error
+// has the same short form every time and that setup hints appear only with
+// -v, written before or after the command.
+func TestMissingStoreHintOnlyWithVerbose(t *testing.T) {
+	bin := cliBinary(t)
+	home := t.TempDir()
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	base := "ERROR: openssl: store not found: no CA bundle at " + missing
+
+	plain := runCLI(t, bin, home, "backup", "--app", "openssl", "--bundle", missing)
+	if plain.code != 1 || plain.stdout != "" {
+		t.Fatalf("code=%d stdout=%q stderr=%q", plain.code, plain.stdout, plain.stderr)
+	}
+	if got := strings.TrimSpace(plain.stderr); got != base {
+		t.Fatalf("stderr=%q want %q", got, base)
+	}
+
+	for _, args := range [][]string{
+		{"backup", "--app", "openssl", "--bundle", missing, "-v"},
+		{"-v", "backup", "--app", "openssl", "--bundle", missing},
+	} {
+		res := runCLI(t, bin, home, args...)
+		if res.code != 1 {
+			t.Fatalf("%v: code=%d stderr=%q", args, res.code, res.stderr)
+		}
+		if got, want := strings.TrimSpace(res.stderr), base+"; --bundle must name an existing PEM CA bundle file"; got != want {
+			t.Fatalf("%v: stderr=%q want %q", args, got, want)
+		}
+	}
+}

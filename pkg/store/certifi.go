@@ -16,7 +16,6 @@ package store
 
 import (
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -95,7 +94,7 @@ func CertifiStoreAt(path string) Store {
 func (s certifiStore) certPath() (string, error) {
 	if s.path != "" {
 		if !file.Exists(s.path) {
-			return "", fmt.Errorf("certifi store path %s not found", s.path)
+			return "", storeNotFound("certifi", "CA bundle", s.path, "")
 		}
 		return resolveCertifiCertPath(s.path), nil
 	}
@@ -131,7 +130,7 @@ func (s certifiStore) List(_ *ListOptions) ([]*x509.Certificate, error) {
 		return nil, err
 	}
 	if !file.Exists(path) {
-		return nil, fmt.Errorf("certifi bundle not found at %s", path)
+		return nil, storeNotFound("certifi", "CA bundle", path, "")
 	}
 	certs, err := certutil.FromFile(path)
 	if err != nil {
@@ -146,7 +145,7 @@ func (s certifiStore) Add(certs []*x509.Certificate) error {
 		return err
 	}
 	if !file.Exists(path) {
-		return fmt.Errorf("certifi bundle not found at %s; create or restore it before adding certificates", path)
+		return storeNotFound("certifi", "CA bundle", path, "create or restore it before adding certificates")
 	}
 	existing, err := certutil.FromFileResult(path)
 	if err != nil {
@@ -171,7 +170,7 @@ func (s certifiStore) Backup() error {
 		return err
 	}
 	if !file.Exists(path) {
-		return fmt.Errorf("certifi bundle not found at %s; nothing to back up", path)
+		return storeNotFound("certifi", "CA bundle", path, "nothing to back up")
 	}
 	if DryRun() {
 		reportDryRun("backup", "certifi", path,
@@ -222,7 +221,7 @@ func (s certifiStore) Remove(al allowlist.Allowlist) error {
 		return err
 	}
 	if !file.Exists(path) {
-		return fmt.Errorf("certifi bundle not found at %s; nothing to allowlist", path)
+		return storeNotFound("certifi", "CA bundle", path, "nothing to allowlist")
 	}
 	parsed, err := certutil.FromFileResult(path)
 	if err != nil {
@@ -472,7 +471,7 @@ func (s certifiStore) findCertPath() (string, error) {
 			return pattern, nil
 		}
 	}
-	return "", errors.New("unable to find certifi cacert.pem; install the Python certifi package or pass --app certifi --store <path>")
+	return "", storeNotFound("certifi", "cacert.pem", "", "install the Python certifi package or pass --app certifi --store <path>")
 }
 
 // lookupCertifiWhere asks the active Python interpreters for certifi.where(),

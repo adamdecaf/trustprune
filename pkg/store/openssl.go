@@ -20,6 +20,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,8 +107,11 @@ func OpenSSLBundleAt(path string) (Store, error) {
 		return nil, errors.New("openssl --bundle path is empty")
 	}
 	st, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, storeNotFound("openssl", "CA bundle", path, "--bundle must name an existing PEM CA bundle file")
+	}
 	if err != nil {
-		return nil, fmt.Errorf("openssl bundle %s not found: %w", path, err)
+		return nil, fmt.Errorf("openssl bundle %s: %w", path, err)
 	}
 	if st.IsDir() {
 		return nil, fmt.Errorf("openssl --bundle %s is a directory; pass a PEM CA bundle file (hashed cert directories stay on --app openssl without --bundle)", path)
@@ -147,7 +151,7 @@ func (s opensslStore) Add(certs []*x509.Certificate) error {
 		return err
 	}
 	if !file.Exists(path) {
-		return fmt.Errorf("openssl store not found at %s", path)
+		return storeNotFound("openssl", "CA bundle", path, "")
 	}
 	st, err := os.Stat(path)
 	if err != nil {
@@ -219,7 +223,7 @@ func (s opensslStore) Backup() error {
 		return err
 	}
 	if !file.Exists(path) {
-		return fmt.Errorf("openssl store not found at %s; nothing to back up", path)
+		return storeNotFound("openssl", "CA bundle", path, "nothing to back up")
 	}
 	st, err := os.Stat(path)
 	if err != nil {
@@ -333,7 +337,7 @@ func (s opensslStore) List(_ *ListOptions) ([]*x509.Certificate, error) {
 		return nil, err
 	}
 	if !file.Exists(path) {
-		return nil, fmt.Errorf("openssl store not found at %s", path)
+		return nil, storeNotFound("openssl", "CA bundle", path, "")
 	}
 	st, err := os.Stat(path)
 	if err != nil {
@@ -355,7 +359,7 @@ func (s opensslStore) Remove(al allowlist.Allowlist) error {
 		return err
 	}
 	if !file.Exists(path) {
-		return fmt.Errorf("openssl store not found at %s; nothing to allowlist", path)
+		return storeNotFound("openssl", "CA bundle", path, "nothing to allowlist")
 	}
 	st, err := os.Stat(path)
 	if err != nil {
@@ -1243,7 +1247,7 @@ func (s opensslStore) findCertPath() (string, error) {
 		if file.Exists(s.path) {
 			return s.path, nil
 		}
-		return "", fmt.Errorf("openssl store path %s not found", s.path)
+		return "", storeNotFound("openssl", "CA bundle", s.path, "")
 	}
 
 	for _, raw := range []string{os.Getenv("SSL_CERT_FILE"), os.Getenv("CURL_CA_BUNDLE")} {
@@ -1274,7 +1278,7 @@ func (s opensslStore) findCertPath() (string, error) {
 	if p := gitHTTPSSLCAInfo(); p != "" && !skipOpenSSLDefault(p) && file.Exists(p) {
 		return p, nil
 	}
-	return "", errors.New("unable to find openssl cert directory")
+	return "", storeNotFound("openssl", "CA bundle", "", "no SSL_CERT_FILE, CURL_CA_BUNDLE, or known system bundle was found")
 }
 
 func skipOpenSSLDefault(path string) bool {
