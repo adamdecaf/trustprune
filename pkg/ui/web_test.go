@@ -376,16 +376,15 @@ func TestThemeToggle(t *testing.T) {
 
 	for _, want := range []string{
 		`id="theme-toggle"`,
-		`aria-pressed="false"`,
-		`aria-label="Dark appearance (Light / Dark)"`,
-		`>Light</button>`,
+		`aria-label="Appearance: system (click to change: system, light, dark)"`,
+		`>Appearance: system</button>`,
 	} {
 		if !strings.Contains(list, want) {
 			t.Fatalf("list missing %q", want)
 		}
 	}
-	if strings.Count(list, `aria-label="Dark appearance (Light / Dark)"`) != 1 {
-		t.Fatal("the toggle accessible name must stay Dark appearance (Light / Dark)")
+	if strings.Count(list, `aria-label="Appearance: system (click to change: system, light, dark)"`) != 1 {
+		t.Fatal("the toggle accessible name must name the selected mode")
 	}
 	if strings.Contains(footer, "Use light appearance") || strings.Contains(footer, "Use dark appearance") {
 		t.Fatal("the toggle accessible name must not change with the pressed state")
@@ -393,8 +392,10 @@ func TestThemeToggle(t *testing.T) {
 	for _, want := range []string{
 		`getElementById("theme-toggle")`,
 		`localStorage.setItem(themeKey, next)`,
+		`localStorage.removeItem(themeKey)`,
 		`document.cookie = themeKey + "=" + next + "; path=/; max-age=31536000; SameSite=Lax"`,
-		`setAttribute("aria-pressed"`,
+		`document.cookie = themeKey + "=system; path=/; max-age=31536000; SameSite=Lax"`,
+		`root.removeAttribute("data-theme")`,
 		`matchMedia("(prefers-color-scheme: dark)")`,
 	} {
 		if !strings.Contains(footer, want) {
@@ -882,8 +883,7 @@ func TestWebPageControlsAndStatus(t *testing.T) {
 		`href="/done"`,
 		">Close</a>",
 		`id="theme-toggle"`,
-		`aria-label="Dark appearance (Light / Dark)"`,
-		`aria-pressed="false"`,
+		`aria-label="Appearance: system (click to change: system, light, dark)"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("page missing %q", want)
