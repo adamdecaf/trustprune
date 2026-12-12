@@ -219,7 +219,7 @@ func TestOkularNoCert9FailsBeforeCertutil(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "nssdb")
 	writeOkularRC(t, home, fmt.Sprintf("[Signatures]\nUseDefaultCertDB=false\nDBCertificatePath=%s\n", missing))
 	s := OkularStore()
-	want := fmt.Sprintf("okular: no NSS database found (looked in %s); run Firefox once or create one with certutil -N -d sql:%s", missing, missing)
+	want := fmt.Sprintf("okular: store not found: no NSS database at %s", missing)
 	ops := []struct {
 		name string
 		run  func() error

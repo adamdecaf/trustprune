@@ -222,3 +222,29 @@ func TestStoreNotFoundKeepsPercentInPath(t *testing.T) {
 		t.Fatalf("certifi: got %v", err)
 	}
 }
+
+// TestMissingNSSDatabaseForm pins the okular and poppler missing NSS
+// database error to the shared store not found form, with the setup hint
+// only under -v, and checks that it wraps ErrStoreNotFound.
+func TestMissingNSSDatabaseForm(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nssdb")
+	for _, app := range []string{"okular", "poppler"} {
+		base := app + ": store not found: no NSS database at " + dir
+
+		SetVerbose(false)
+		err := requireNSSCert9(app, dir)
+		if err == nil || err.Error() != base {
+			t.Errorf("%s: got %v want %q", app, err, base)
+		}
+		if !errors.Is(err, ErrStoreNotFound) {
+			t.Errorf("%s: %v does not wrap ErrStoreNotFound", app, err)
+		}
+
+		SetVerbose(true)
+		want := base + "; run Firefox once or create one with certutil -N -d sql:" + dir
+		if err := requireNSSCert9(app, dir); err == nil || err.Error() != want {
+			t.Errorf("%s -v: got %v want %q", app, err, want)
+		}
+		SetVerbose(false)
+	}
+}
