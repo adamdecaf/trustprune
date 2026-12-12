@@ -79,7 +79,7 @@ func TestScanHTTPSHost__untrustedIssuer(t *testing.T) {
 	}
 	// The reason depends on the platform verifier: an unknown issuer, or a
 	// certificate it rejects another way. It always starts with "certificate".
-	if !strings.HasPrefix(out, "skip 127.0.0.1: certificate ") {
+	if !strings.HasPrefix(out, "skip "+strings.TrimPrefix(srv.URL, "https://")+": certificate ") {
 		t.Fatalf("output %q", out)
 	}
 	if strings.Contains(out, "Unable to get certificates") || strings.Contains(out, "NOTE:") {
@@ -120,7 +120,7 @@ func TestScanHTTPSHost__refused(t *testing.T) {
 	if ok {
 		t.Fatal("refused dial recorded a CA")
 	}
-	if out != "skip 127.0.0.1: connection refused\n" {
+	if out != "skip "+addr+": connection refused\n" {
 		t.Fatalf("output %q", out)
 	}
 	if snap := stats.Snapshot(); snap.FailedByReason["unreachable"] != 1 {

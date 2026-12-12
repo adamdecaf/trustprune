@@ -92,8 +92,45 @@ func TestFindCAsWithSkipsCountsReasons(t *testing.T) {
 		t.Fatalf("want one line per skipped host, got %q", out)
 	}
 	for _, line := range lines {
-		if !strings.HasPrefix(line, "skip 127.0.0.1: ") {
+		if !strings.HasPrefix(line, "skip 127.0.0.1:") {
 			t.Errorf("line %q is not a skip line", line)
 		}
+	}
+}
+
+// Two refused ports on one host print two different lines, so each skipped
+// endpoint can be told apart.
+func TestFindCAsWithSkipsKeepsPorts(t *testing.T) {
+	var urls []*url.URL
+	var addrs []string
+	for i := 0; i < 2; i++ {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := ln.Addr().String()
+		_ = ln.Close()
+		u, err := url.Parse("https://" + addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		urls = append(urls, u)
+		addrs = append(addrs, addr)
+	}
+	var skips *SkippedHosts
+	var err error
+	out := captureStderr(t, func() {
+		_, skips, err = FindCAsWithSkips(urls, nil, nil)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range addrs {
+		if want := "skip " + addr + ": connection refused\n"; !strings.Contains(out, want) {
+			t.Errorf("missing %q in %q", want, out)
+		}
+	}
+	if got := skips.String(); got != "skipped 2 hosts: unreachable 2" {
+		t.Fatalf("summary %q", got)
 	}
 }

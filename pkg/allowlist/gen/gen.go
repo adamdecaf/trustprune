@@ -266,7 +266,9 @@ func scanHTTPSHostSkips(authorities *CAs, u *url.URL, dnsName string, sysRoots *
 		if len(chain) == 0 {
 			// didn't find chain, but that's not a huge deal as
 			// the remote endpoint could be unreachable
-			reportSkippedHost(dnsName, fail)
+			// Name the endpoint as given, so two ports on one host print
+			// two different lines.
+			reportSkippedHost(u.Host, fail)
 			if fail == nil {
 				skips.note(failTLS)
 			} else {
@@ -302,7 +304,7 @@ func getChain(u *url.URL, roots *x509.CertPool, stats *ScanStats) chain {
 }
 
 // reportSkippedHost prints one "skip <host>: <reason>" line on stderr for a
-// host that was left out, whatever the reason: a name that does not resolve,
+// host, or host:port, that was left out, whatever the reason: a name that does not resolve,
 // an unreachable server, a certificate that does not verify, or another TLS
 // error.
 func reportSkippedHost(host string, fail *dialFailure) {
