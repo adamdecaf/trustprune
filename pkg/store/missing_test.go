@@ -200,3 +200,25 @@ func TestStoreNotFoundForm(t *testing.T) {
 	}
 	SetVerbose(false)
 }
+
+// TestStoreNotFoundKeepsPercentInPath checks that a path containing a
+// percent sign is reported as written and is not read as a format verb.
+func TestStoreNotFoundKeepsPercentInPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "%s%d.pem")
+	SetVerbose(true)
+	defer SetVerbose(false)
+
+	err := storeNotFound("certifi", "CA bundle", path, "hint %q")
+	want := "certifi: store not found: no CA bundle at " + path + "; hint %q"
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v want %q", err, want)
+	}
+	if !errors.Is(err, ErrStoreNotFound) {
+		t.Fatalf("%v does not wrap ErrStoreNotFound", err)
+	}
+
+	_, err = (certifiStore{path: path}).List(nil)
+	if err == nil || err.Error() != "certifi: store not found: no CA bundle at "+path {
+		t.Fatalf("certifi: got %v", err)
+	}
+}

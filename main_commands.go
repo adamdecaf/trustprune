@@ -694,7 +694,6 @@ func createBefore(ctx context.Context, c *cli.Command) (context.Context, error) 
 }
 
 func createAction(_ context.Context, c *cli.Command) error {
-	store.SetVerbose(isVerbose(c))
 	opts := cmd.CreateOptions{
 		AllowlistPath: flagString(c, "file"),
 		SHA256:        flagString(c, "sha256"),
@@ -1108,7 +1107,6 @@ func isAndroidListApp(app string) bool {
 }
 
 func listAction(_ context.Context, c *cli.Command) error {
-	store.SetVerbose(isVerbose(c))
 	app := flagString(c, "app")
 	file := flagString(c, "file")
 	bundle := flagString(c, "bundle")

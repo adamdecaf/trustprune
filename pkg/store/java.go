@@ -811,7 +811,7 @@ func (k keytool) getKeystorePath() (string, error) {
 		}
 	}
 	if kpath == "" {
-		return "", errors.New("store/java: never found java and/or keystore path")
+		return "", storeNotFound("java", "Java installation with a cacerts file", "", "set JAVA_HOME or pass --store <cacerts>")
 	}
 	return validateJavaKeystoreFile(kpath)
 }

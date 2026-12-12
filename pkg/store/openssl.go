@@ -1247,7 +1247,7 @@ func (s opensslStore) findCertPath() (string, error) {
 		if file.Exists(s.path) {
 			return s.path, nil
 		}
-		return "", fmt.Errorf("openssl store path %s not found", s.path)
+		return "", storeNotFound("openssl", "CA bundle", s.path, "")
 	}
 
 	for _, raw := range []string{os.Getenv("SSL_CERT_FILE"), os.Getenv("CURL_CA_BUNDLE")} {
@@ -1278,7 +1278,7 @@ func (s opensslStore) findCertPath() (string, error) {
 	if p := gitHTTPSSLCAInfo(); p != "" && !skipOpenSSLDefault(p) && file.Exists(p) {
 		return p, nil
 	}
-	return "", errors.New("unable to find openssl cert directory")
+	return "", storeNotFound("openssl", "CA bundle", "", "no SSL_CERT_FILE, CURL_CA_BUNDLE, or known system bundle was found")
 }
 
 func skipOpenSSLDefault(path string) bool {

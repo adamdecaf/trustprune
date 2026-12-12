@@ -42,14 +42,17 @@ func SetVerbose(v bool) { verbose.Store(v) }
 // store that was searched for in several places. A hint, such as how to
 // create or restore the store, is added after a semicolon only with -v.
 func storeNotFound(app, thing, where, hint string) error {
-	msg := fmt.Sprintf("%s: %%w: no %s", app, thing)
+	// Paths and hints are passed as arguments to a fixed format string, so a
+	// path that contains a percent sign is reported as written.
+	wherePart := ""
 	if where != "" {
-		msg += " at " + where
+		wherePart = " at " + where
 	}
+	hintPart := ""
 	if hint != "" && verbose.Load() {
-		msg += "; " + hint
+		hintPart = "; " + hint
 	}
-	return fmt.Errorf(msg, ErrStoreNotFound)
+	return fmt.Errorf("%s: %w: no %s%s%s", app, ErrStoreNotFound, thing, wherePart, hintPart)
 }
 
 // missingStore is returned for an application whose trust store was not

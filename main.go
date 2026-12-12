@@ -257,6 +257,9 @@ func withTrace(st *runState, fn cli.ActionFunc) cli.ActionFunc {
 		if st.traceErr != nil {
 			return st.traceErr
 		}
+		// Every command sets -v here, so missing-store errors add their
+		// setup hint with -v whichever command opened the store.
+		store.SetVerbose(isVerbose(c))
 		return fn(ctx, c)
 	}
 }
@@ -553,7 +556,6 @@ func listConfig(c *cli.Command) *ui.Config {
 
 func applyDryRun(c *cli.Command) {
 	store.SetDryRun(c.Bool("dry-run"))
-	store.SetVerbose(isVerbose(c))
 	// Allowlist is the only command that turns verbose dry-run details on
 	// or selects an allowlist --format. Clear both here so add, backup,
 	// and restore cannot inherit a previous in-process allowlist setting.

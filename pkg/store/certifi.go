@@ -16,7 +16,6 @@ package store
 
 import (
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -472,7 +471,7 @@ func (s certifiStore) findCertPath() (string, error) {
 			return pattern, nil
 		}
 	}
-	return "", errors.New("unable to find certifi cacert.pem; install the Python certifi package or pass --app certifi --store <path>")
+	return "", storeNotFound("certifi", "cacert.pem", "", "install the Python certifi package or pass --app certifi --store <path>")
 }
 
 // lookupCertifiWhere asks the active Python interpreters for certifi.where(),
