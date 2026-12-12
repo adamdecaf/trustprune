@@ -16,6 +16,8 @@
 
 ### Changed
 
+- `gen-allowlist` prints one `skip <host>: <reason>` line on stderr for every host it cannot read, instead of a `NOTE:` for an untrusted certificate and a `WARNING: Unable to get certificates` for other failures. A name that does not resolve now prints that line too, without `DEBUG=1`, so a typo or a stale history host is visible. After the scan a `skipped N hosts: does not resolve 2, unreachable 1, ...` line gives the counts by reason, and the "unable to find any CAs" error ends with the same counts. A skipped host still adds no root, and `--stats` keeps its `failed by reason:` line.
+
 - List LABELS and allowlist JSON `reason` (and verbose remove reasons) use space-free tokens (`p256-ca`, `rsa2048-ca`) and the same comma separator with no spaces, so the table and JSON match and are easy to split.
 
 - `allowlist` lists, in the `allowlisted but blocked (...)` summary, only the sources that blocked at least one allowlisted certificate, each with a count (for example `(ccadb=30, rsa2048-ca=4)`). With `--format json`, `blocked_counts` has the same counts in both the dry-run plan and the real-run summary. In the dry-run JSON plan, a removed or blocked certificate has a `policies` array (`p256-ca`, `rsa2048-ca`) beside `blocklists` when an enabled key policy applies to it, instead of the policy appearing only in `reason`. `blocked_sources` is unchanged.
