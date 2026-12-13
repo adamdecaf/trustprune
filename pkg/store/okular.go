@@ -517,19 +517,30 @@ func kconfigValue(v string) string {
 	return v
 }
 
+// missingNSSDatabase reports that the NSS database okular or poppler uses
+// is not there, in the shared store not found form. The setup hint is
+// added only with -v.
+func missingNSSDatabase(app, dir string) error {
+	hint := "run Firefox once or create one with certutil -N -d sql:" + dir
+	if dir == "" {
+		hint = ""
+	}
+	return storeNotFound(app, "NSS database", dir, hint)
+}
+
 func requireNSSCert9(app, dir string) error {
 	if dir == "" {
-		return fmt.Errorf("%s: no NSS database found (looked in %s); run Firefox once or create one with certutil -N -d sql:%s", app, dir, dir)
+		return missingNSSDatabase(app, dir)
 	}
 	fi, err := os.Stat(filepath.Join(dir, "cert9.db")) // #nosec G703 -- dir is the resolved NSS store directory
 	if err != nil {
 		if os.IsNotExist(err) {
-			return fmt.Errorf("%s: no NSS database found (looked in %s); run Firefox once or create one with certutil -N -d sql:%s", app, dir, dir)
+			return missingNSSDatabase(app, dir)
 		}
 		return fmt.Errorf("%s: checking NSS database in %s: %w", app, dir, err)
 	}
 	if !fi.Mode().IsRegular() || fi.Size() == 0 {
-		return fmt.Errorf("%s: no NSS database found (looked in %s); run Firefox once or create one with certutil -N -d sql:%s", app, dir, dir)
+		return missingNSSDatabase(app, dir)
 	}
 	return nil
 }

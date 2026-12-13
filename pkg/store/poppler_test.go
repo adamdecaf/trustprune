@@ -328,7 +328,7 @@ func TestPopplerNoCert9FailsBeforeCertutil(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := PopplerStoreAt(withDB).List(nil)
-	if err == nil || strings.Contains(err.Error(), "no NSS database found") {
+	if err == nil || strings.Contains(err.Error(), "NSS database") {
 		t.Fatalf("cert9.db present: got %v, want certutil's own error", err)
 	}
 	if _, statErr := os.Stat(marker); statErr != nil {
@@ -338,7 +338,7 @@ func TestPopplerNoCert9FailsBeforeCertutil(t *testing.T) {
 
 func assertPopplerMissingDB(t *testing.T, s Store, dir, marker string) {
 	t.Helper()
-	want := fmt.Sprintf("poppler: no NSS database found (looked in %s); run Firefox once or create one with certutil -N -d sql:%s", dir, dir)
+	want := fmt.Sprintf("poppler: store not found: no NSS database at %s", dir)
 	ops := []struct {
 		name string
 		run  func() error
@@ -387,7 +387,7 @@ func TestPopplerRequireCert9_PermissionError(t *testing.T) {
 		t.Skip("process can stat a mode-000 directory")
 	}
 	err := popplerStore{nssStore: nssStore{foundCertdbLocation: dir}}.requireCert9()
-	if err == nil || strings.Contains(err.Error(), "no NSS database found") || !strings.Contains(err.Error(), "checking NSS database") {
+	if err == nil || strings.Contains(err.Error(), "no NSS database") || !strings.Contains(err.Error(), "checking NSS database") {
 		t.Fatalf("got %v, want a wrapped filesystem error", err)
 	}
 }
