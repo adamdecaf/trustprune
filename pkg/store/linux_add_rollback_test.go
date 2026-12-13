@@ -3,7 +3,12 @@
 package store
 
 import (
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
 	"fmt"
+
+	"github.com/adamdecaf/trustprune/pkg/file"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -208,4 +213,122 @@ func TestLockAddDirHelperProcess(t *testing.T) {
 		return
 	}
 	fmt.Println("acquired")
+}
+
+func TestAddedFilesRollbackReportsUnreadableOverwrite(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read mode 000 files")
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "old.crt")
+	if err := os.WriteFile(p, []byte("before\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	undo := &addedFiles{}
+	if err := undo.record(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("added\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	undo.recordWritten(p, []byte("added\n"))
+	if err := os.Chmod(p, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
+	left := undo.rollback()
+	if len(left) != 1 || left[0] != p {
+		t.Errorf("leftovers = %v, want [%s]", left, p)
+	}
+	err := undo.fail(errors.New("refresh failed"))
+	if err == nil || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "refresh failed; could not undo") || !strings.Contains(err.Error(), p) {
+		t.Errorf("fail() = %v, want one line naming the refresh error and %s", err, p)
+	}
+}
+
+func TestWriteCertAtomic(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "a.crt")
+	if err := writeCertAtomic(p, []byte("one\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCertAtomic(p, []byte("two\n")); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(p)
+	st, _ := os.Stat(p)
+	if string(got) != "two\n" || st.Mode().Perm() != 0o644 {
+		t.Errorf("content %q mode %o, want two and 644", got, st.Mode().Perm())
+	}
+
+	// A failed write leaves the target untouched and no temp file behind.
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if os.Geteuid() != 0 {
+		if err := writeCertAtomic(p, []byte("three\n")); err == nil {
+			t.Error("write into a read-only directory should fail")
+		}
+	}
+	_ = os.Chmod(dir, 0o700)
+	got, _ = os.ReadFile(p)
+	if string(got) != "two\n" {
+		t.Errorf("failed write changed the target to %q", got)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Errorf("temp files left behind: %d entries", len(entries))
+	}
+}
+
+// TestInteractiveAddWaitsForAddLock checks that an interactive add takes the
+// same add-directory lock as an unattended one.
+func TestInteractiveAddWaitsForAddLock(t *testing.T) {
+	s := linuxTestStore(t)
+	file.SetPrivilegeMode(false, false, "add")
+	t.Cleanup(func() { file.SetPrivilegeMode(false, false, "") })
+	if file.Unattended() {
+		t.Fatal("expected interactive mode")
+	}
+	cert := testCertForAdd(t)
+	unlock, err := lockAddDir(s.ca.add)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := addLockWait
+	addLockWait = 150 * time.Millisecond
+	t.Cleanup(func() { addLockWait = old })
+	err = s.Add([]*x509.Certificate{cert})
+	if err == nil || !strings.Contains(err.Error(), "cannot lock") {
+		t.Fatalf("interactive add while locked: err=%v, want a lock error", err)
+	}
+	entries, _ := os.ReadDir(s.ca.add)
+	if len(entries) != 0 {
+		t.Errorf("add wrote while another run held the lock: %d entries", len(entries))
+	}
+	unlock()
+	if err := s.Add([]*x509.Certificate{cert}); err != nil {
+		t.Fatalf("interactive add after release: %v", err)
+	}
+}
+
+func testCertForAdd(t *testing.T) *x509.Certificate {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "example.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(data)
+	if block == nil {
+		t.Fatal("no PEM block in example.crt")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
 }

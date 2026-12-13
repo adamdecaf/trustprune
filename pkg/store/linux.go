@@ -150,9 +150,10 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 		}
 	}
 
-	// Unattended adds serialize on an advisory lock on the add directory, so two
-	// overlapping runs cannot undo each other's files (issue #631).
-	if len(certs) > 0 && file.Unattended() {
+	// Every add that writes serializes on an advisory lock on the add
+	// directory, interactive or not, so an overlapping run cannot undo or
+	// replace another's files (issue #631).
+	if len(certs) > 0 {
 		unlock, err := lockAddDir(s.ca.add)
 		if err != nil {
 			return err
@@ -171,19 +172,24 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 				return undo.fail(err)
 			}
 		}
+		body, err := certutil.EncodePEMEntries([]certutil.PEMEntry{{Cert: certs[i]}})
+		if err != nil {
+			if file.Unattended() {
+				return undo.fail(err)
+			}
+			return err
+		}
 		if file.Unattended() {
 			// Remember the bytes this run writes, rather than re-reading the
 			// file, so a created file stays eligible for rollback even if it
 			// cannot be read back.
-			body, err := certutil.EncodePEMEntries([]certutil.PEMEntry{{Cert: certs[i]}})
-			if err != nil {
-				return undo.fail(err)
-			}
 			undo.recordWritten(path, body)
 		}
-		err := certutil.ToFile(path, certs[i:i+1])
-		if err != nil {
-			return undo.fail(err)
+		if err := writeCertAtomic(path, body); err != nil {
+			if file.Unattended() {
+				return undo.fail(err)
+			}
+			return err
 		}
 	}
 
@@ -201,7 +207,7 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 // could not be undone.
 func (a *addedFiles) fail(err error) error {
 	if left := a.rollback(); len(left) > 0 {
-		return errors.Join(err, fmt.Errorf("could not undo the added certificate files, left in place: %s", strings.Join(left, ", ")))
+		return fmt.Errorf("%v; could not undo the added certificate files, left in place: %s", err, strings.Join(left, ", "))
 	}
 	return err
 }
@@ -260,32 +266,51 @@ func (a *addedFiles) recordWritten(path string, body []byte) {
 	}
 }
 
-// unchanged reports whether path still holds what this run wrote. Under the
-// add lock no other trustprune run can replace it, but a file changed by
-// something else is left alone. A file that cannot be read is treated as
-// changed only when it exists.
-func (f addedFile) unchanged() bool {
+const (
+	addSame = iota
+	addReplaced
+	addUnreadable
+)
+
+// state reports whether path still holds what this run wrote. Under the add
+// lock no other trustprune run can replace it, but a file changed by
+// something else is left alone. A created file that cannot be read is still
+// undone, but an overwritten one that cannot be read back cannot be compared,
+// so it is reported as left in place.
+func (f addedFile) state() int {
 	if !f.wroteIt {
-		return false
+		return addReplaced
 	}
 	data, err := os.ReadFile(f.path) //nolint:gosec // G304: path is the store's own add directory plus a fingerprint
-	if err != nil {
-		// Unreadable: still undo it when this run created it, since the lock
-		// rules out another trustprune run having replaced it.
-		return !f.existed && !os.IsNotExist(err)
+	switch {
+	case os.IsNotExist(err):
+		return addReplaced
+	case err != nil:
+		if !f.existed {
+			// Unreadable: still undo it when this run created it, since the
+			// lock rules out another trustprune run having replaced it.
+			return addSame
+		}
+		return addUnreadable
+	case bytes.Equal(data, f.written):
+		return addSame
 	}
-	return bytes.Equal(data, f.written)
+	return addReplaced
 }
 
 // rollback undoes this run's writes and returns the paths it could not undo.
 func (a *addedFiles) rollback() []string {
 	var left []string
 	for _, f := range a.prior {
-		if !f.unchanged() {
+		switch f.state() {
+		case addReplaced:
+			continue
+		case addUnreadable:
+			left = append(left, f.path)
 			continue
 		}
 		if f.existed {
-			if err := os.WriteFile(f.path, f.data, f.mode); err != nil { //nolint:gosec // G306: restore the file's previous mode
+			if err := writeFileAtomic(f.path, f.data, f.mode); err != nil {
 				left = append(left, f.path)
 			}
 			continue
@@ -297,7 +322,52 @@ func (a *addedFiles) rollback() []string {
 	return left
 }
 
-// addLockWait bounds how long an unattended add waits for another one.
+// addTempPrefix starts the names of temporary files used while adding. The
+// leading dot and the lack of a certificate extension keep a leftover out of
+// update-ca-certificates and update-ca-trust.
+const addTempPrefix = ".trustprune-add-"
+
+// writeCertAtomic writes body to path through a temporary file in the same
+// directory, so a failed write never leaves a partial file at path.
+func writeCertAtomic(path string, body []byte) error {
+	perms := os.FileMode(file.TempFilePermissions)
+	if st, err := os.Stat(path); err == nil {
+		perms = st.Mode().Perm()
+	}
+	return writeFileAtomic(path, body, perms)
+}
+
+// writeFileAtomic writes body to a temporary file next to path, syncs it,
+// sets mode, and renames it over path. The temporary file is removed if any
+// step fails.
+func writeFileAtomic(path string, body []byte, mode os.FileMode) (err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), addTempPrefix+"*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer func() {
+		if err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(name)
+		}
+	}()
+	if _, err = tmp.Write(body); err != nil {
+		return err
+	}
+	if err = tmp.Sync(); err != nil {
+		return err
+	}
+	if err = tmp.Chmod(mode); err != nil { //nolint:gosec // G302: certificate files keep the mode ToFile gave them
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+// addLockWait bounds how long an add waits for another one.
 var addLockWait = 30 * time.Second
 
 // lockAddDir takes an exclusive advisory lock on the add directory itself and
@@ -308,7 +378,7 @@ var addLockWait = 30 * time.Second
 func lockAddDir(dir string) (func(), error) {
 	f, err := os.Open(dir) //nolint:gosec // G304: the store's own add directory
 	if err != nil {
-		return nil, fmt.Errorf("cannot lock %s for an unattended add: %v", dir, err) //nolint:errorlint // %v on purpose: keep the error text one line and not an *os.PathError chain
+		return nil, fmt.Errorf("cannot lock %s for an add: %v", dir, err) //nolint:errorlint // %v on purpose: keep the error text one line and not an *os.PathError chain
 	}
 	deadline := time.Now().Add(addLockWait)
 	for {
@@ -321,7 +391,7 @@ func lockAddDir(dir string) (func(), error) {
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
 			_ = f.Close()
-			return nil, fmt.Errorf("cannot lock %s for an unattended add: %v", dir, err) //nolint:errorlint // %v on purpose: keep the error text one line and not an *os.PathError chain
+			return nil, fmt.Errorf("cannot lock %s for an add: %v", dir, err) //nolint:errorlint // %v on purpose: keep the error text one line and not an *os.PathError chain
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
