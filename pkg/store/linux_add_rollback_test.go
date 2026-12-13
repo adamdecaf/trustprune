@@ -17,9 +17,11 @@ func TestAddedFilesRollback(t *testing.T) {
 	}
 
 	undo := &addedFiles{}
-	undo.record(created)
-	undo.record(overwritten)
-	undo.record(overwritten) // recorded once, keeping the original contents
+	for _, p := range []string{created, overwritten, overwritten} { // recorded once, keeping the original contents
+		if err := undo.record(p); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, p := range []string{created, overwritten} {
 		if err := os.WriteFile(p, []byte("added\n"), 0o644); err != nil {
 			t.Fatal(err)

@@ -205,7 +205,7 @@ func (a *addedFiles) record(path string) error {
 		}
 	}
 	f := addedFile{path: path}
-	st, err := os.Lstat(path)
+	st, err := os.Lstat(path) //nolint:gosec // G703: path is the store add directory plus a fingerprint
 	switch {
 	case os.IsNotExist(err):
 		// Confirmed absent: rollback may remove a file this call creates.
