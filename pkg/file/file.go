@@ -301,11 +301,19 @@ func PrivilegeFailure(target string, ranSudo bool, err error, detail string) err
 }
 
 // SudoRefused reports whether sudo itself refused to run, rather than the
-// command it was asked to run failing.
+// command it was asked to run failing. Only a line that sudo wrote counts: it
+// starts with "sudo: " and contains one of the refusal texts. Output of the
+// refreshed command, or a message such as "no new privileges", does not count.
 func SudoRefused(detail string) bool {
-	for _, m := range []string{"a password is required", "a terminal is required", "no tty present", "no new privileges"} {
-		if strings.Contains(detail, m) {
-			return true
+	for _, line := range strings.Split(detail, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "sudo: ") {
+			continue
+		}
+		for _, m := range []string{"a password is required", "a terminal is required", "no tty present"} {
+			if strings.Contains(line, m) {
+				return true
+			}
 		}
 	}
 	return false

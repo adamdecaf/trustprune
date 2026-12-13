@@ -373,3 +373,33 @@ func TestSudoRefusedMarkers(t *testing.T) {
 		t.Errorf("password refusal lost its wording: %q", got)
 	}
 }
+
+func TestSudoRefusedOnlySudoLines(t *testing.T) {
+	cases := []struct {
+		detail string
+		want   bool
+	}{
+		{"sudo: a password is required", true},
+		{"some output\n  sudo: a terminal is required to read the password\n", true},
+		{"sudo: no tty present and no askpass program specified", true},
+		{"sudo: no new privileges", false},
+		{"sudo: update-ca-certificates: command not found", false},
+		{"error: a password is required", false},
+		{"refresh said a password is required", false},
+	}
+	for _, c := range cases {
+		if got := SudoRefused(c.detail); got != c.want {
+			t.Errorf("SudoRefused(%q) = %v, want %v", c.detail, got, c.want)
+		}
+	}
+	withPrivilegeMode(t, true, false)
+	cause := errors.New("exit status 1")
+	for _, d := range []string{"sudo: no new privileges", "the refresh printed: a password is required"} {
+		if got := PrivilegeFailure("add: /etc/ssl", true, cause, d); strings.Contains(got.Error(), "could not run without a password") {
+			t.Errorf("%q got password wording: %q", d, got)
+		}
+	}
+	if got := PrivilegeFailure("add: /etc/ssl", true, cause, "sudo: a password is required"); !strings.Contains(got.Error(), "could not run without a password") {
+		t.Errorf("real refusal lost password wording: %q", got)
+	}
+}

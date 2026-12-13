@@ -163,6 +163,9 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 			}
 		}
 		err := certutil.ToFile(path, certs[i:i+1])
+		if file.Unattended() {
+			undo.recordWritten(path)
+		}
 		if err != nil {
 			if rerr := undo.rollback(); rerr != nil {
 				return errors.Join(err, fmt.Errorf("could not undo the added certificate files: %w", rerr))
@@ -196,6 +199,10 @@ type addedFile struct {
 	existed bool
 	data    []byte
 	mode    os.FileMode
+	// written is the content this run wrote, and wroteIt is set once the
+	// write was attempted. Rollback only touches a file that still holds it.
+	written []byte
+	wroteIt bool
 }
 
 func (a *addedFiles) record(path string) error {
@@ -224,9 +231,36 @@ func (a *addedFiles) record(path string) error {
 	return nil
 }
 
+// recordWritten remembers what is on disk after this run wrote path.
+func (a *addedFiles) recordWritten(path string) {
+	for i := range a.prior {
+		if a.prior[i].path == path {
+			if data, err := os.ReadFile(path); err == nil { //nolint:gosec // G304: path is the store's own add directory plus a fingerprint
+				a.prior[i].written, a.prior[i].wroteIt = data, true
+			}
+			return
+		}
+	}
+}
+
+// unchanged reports whether path still holds what this run wrote. If this run
+// never wrote it, or another run replaced it since, rollback leaves it alone.
+func (f addedFile) unchanged() bool {
+	if !f.wroteIt {
+		return false
+	}
+	data, err := os.ReadFile(f.path) //nolint:gosec // G304: path is the store's own add directory plus a fingerprint
+	return err == nil && bytes.Equal(data, f.written)
+}
+
 func (a *addedFiles) rollback() error {
 	var errs []error
 	for _, f := range a.prior {
+		// Another add of the same certificate may have written the file after
+		// this run did. Only undo what this run left behind.
+		if !f.unchanged() {
+			continue
+		}
 		if f.existed {
 			if err := os.WriteFile(f.path, f.data, f.mode); err != nil { //nolint:gosec // G306: restore the file's previous mode
 				errs = append(errs, err)
@@ -621,7 +655,7 @@ func (s linuxStore) rebundleCerts() error {
 			// sudo is used only when the process is not root and escalation
 			// is allowed. Otherwise the refresh ran directly.
 			ranSudo := os.Getuid() != 0 && !file.NoEscalate()
-			detail := out.String() + " " + errOut.String()
+			detail := out.String() + "\n" + errOut.String()
 			return fmt.Errorf("error updating trust status: %w", file.PrivilegeFailure(file.PrivilegeTarget(s.ca.dir), ranSudo, err, detail))
 		}
 		return fmt.Errorf("error updating trust status: err=%w, out=%s", err, out.String())

@@ -26,6 +26,7 @@ func TestAddedFilesRollback(t *testing.T) {
 		if err := os.WriteFile(p, []byte("added\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		undo.recordWritten(p)
 	}
 	if err := undo.rollback(); err != nil {
 		t.Fatal(err)
@@ -86,10 +87,67 @@ func TestAddedFilesRecordRejectsNonRegularAndAcceptsAbsent(t *testing.T) {
 	if err := os.WriteFile(missing, []byte("new\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	undo.recordWritten(missing)
 	if err := undo.rollback(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
 		t.Errorf("file created by the add should be removed, err=%v", err)
+	}
+}
+
+// TestAddedFilesRollbackLeavesLaterWriter checks that rollback does not undo a
+// file that another add replaced after this run wrote it.
+func TestAddedFilesRollbackLeavesLaterWriter(t *testing.T) {
+	dir := t.TempDir()
+	created := filepath.Join(dir, "new.crt")
+	overwritten := filepath.Join(dir, "old.crt")
+	if err := os.WriteFile(overwritten, []byte("before\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	undo := &addedFiles{}
+	for _, p := range []string{created, overwritten} {
+		if err := undo.record(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("this run\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		undo.recordWritten(p)
+		// A second add installs its own content afterwards.
+		if err := os.WriteFile(p, []byte("second run\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := undo.rollback(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{created, overwritten} {
+		got, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		if string(got) != "second run\n" {
+			t.Errorf("%s = %q, want the later writer's content", p, got)
+		}
+	}
+
+	// When nothing changed the file since this run, rollback still undoes it.
+	if err := os.Remove(created); err != nil {
+		t.Fatal(err)
+	}
+	undo = &addedFiles{}
+	if err := undo.record(created); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(created, []byte("this run\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	undo.recordWritten(created)
+	if err := undo.rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(created); !os.IsNotExist(err) {
+		t.Errorf("unchanged created file should be removed, err=%v", err)
 	}
 }
