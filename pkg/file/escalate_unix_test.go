@@ -403,3 +403,21 @@ func TestSudoRefusedOnlySudoLines(t *testing.T) {
 		t.Errorf("real refusal lost password wording: %q", got)
 	}
 }
+
+func TestPrivilegeFailureChecksOriginalLines(t *testing.T) {
+	withPrivilegeMode(t, true, false)
+	cause := errors.New("exit status 1")
+	// A sudo warning line, then refresh output that contains the phrase.
+	detail := "sudo: unable to resolve host box\nrefresh: a password is required\n"
+	got := PrivilegeFailure("add: /etc/ssl", true, cause, detail)
+	if strings.Contains(got.Error(), "could not run without a password") {
+		t.Errorf("phrase on a non-sudo line got password wording: %q", got)
+	}
+	if strings.Contains(got.Error(), "\n") {
+		t.Errorf("display should be one line: %q", got)
+	}
+	got = PrivilegeFailure("add: /etc/ssl", true, cause, "sudo: a password is required\n")
+	if !strings.Contains(got.Error(), "could not run without a password") {
+		t.Errorf("real refusal lost password wording: %q", got)
+	}
+}

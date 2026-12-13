@@ -26,6 +26,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -148,6 +150,16 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 		}
 	}
 
+	// Unattended adds serialize on a lock in the add directory, so two
+	// overlapping runs cannot undo each other's files (issue #631).
+	if len(certs) > 0 && file.Unattended() {
+		unlock, err := lockAddDir(s.ca.add)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+
 	// install each certificate
 	undo := &addedFiles{}
 	for i := range certs {
@@ -156,21 +168,22 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 
 		if file.Unattended() {
 			if err := undo.record(path); err != nil {
-				if rerr := undo.rollback(); rerr != nil {
-					return errors.Join(err, fmt.Errorf("could not undo the added certificate files: %w", rerr))
-				}
-				return err
+				return undo.fail(err)
 			}
+		}
+		if file.Unattended() {
+			// Remember the bytes this run writes, rather than re-reading the
+			// file, so a created file stays eligible for rollback even if it
+			// cannot be read back.
+			body, err := certutil.EncodePEMEntries([]certutil.PEMEntry{{Cert: certs[i]}})
+			if err != nil {
+				return undo.fail(err)
+			}
+			undo.recordWritten(path, body)
 		}
 		err := certutil.ToFile(path, certs[i:i+1])
-		if file.Unattended() {
-			undo.recordWritten(path)
-		}
 		if err != nil {
-			if rerr := undo.rollback(); rerr != nil {
-				return errors.Join(err, fmt.Errorf("could not undo the added certificate files: %w", rerr))
-			}
-			return err
+			return undo.fail(err)
 		}
 	}
 
@@ -178,13 +191,19 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 		if err := s.rebundleCerts(); err != nil {
 			// An unattended add that fails must not leave a certificate that a
 			// later refresh would trust (issue #631).
-			if rerr := undo.rollback(); rerr != nil {
-				return errors.Join(err, fmt.Errorf("could not undo the added certificate files: %w", rerr))
-			}
-			return err
+			return undo.fail(err)
 		}
 	}
 	return nil
+}
+
+// fail rolls back this run's writes and returns err, adding the paths that
+// could not be undone.
+func (a *addedFiles) fail(err error) error {
+	if left := a.rollback(); len(left) > 0 {
+		return errors.Join(err, fmt.Errorf("could not undo the added certificate files, left in place: %s", strings.Join(left, ", ")))
+	}
+	return err
 }
 
 // addedFiles remembers the state of certificate files before an unattended
@@ -231,47 +250,83 @@ func (a *addedFiles) record(path string) error {
 	return nil
 }
 
-// recordWritten remembers what is on disk after this run wrote path.
-func (a *addedFiles) recordWritten(path string) {
+// recordWritten remembers the bytes this run writes to path.
+func (a *addedFiles) recordWritten(path string, body []byte) {
 	for i := range a.prior {
 		if a.prior[i].path == path {
-			if data, err := os.ReadFile(path); err == nil { //nolint:gosec // G304: path is the store's own add directory plus a fingerprint
-				a.prior[i].written, a.prior[i].wroteIt = data, true
-			}
+			a.prior[i].written, a.prior[i].wroteIt = body, true
 			return
 		}
 	}
 }
 
-// unchanged reports whether path still holds what this run wrote. If this run
-// never wrote it, or another run replaced it since, rollback leaves it alone.
+// unchanged reports whether path still holds what this run wrote. Under the
+// add lock no other trustprune run can replace it, but a file changed by
+// something else is left alone. A file that cannot be read is treated as
+// changed only when it exists.
 func (f addedFile) unchanged() bool {
 	if !f.wroteIt {
 		return false
 	}
 	data, err := os.ReadFile(f.path) //nolint:gosec // G304: path is the store's own add directory plus a fingerprint
-	return err == nil && bytes.Equal(data, f.written)
+	if err != nil {
+		// Unreadable: still undo it when this run created it, since the lock
+		// rules out another trustprune run having replaced it.
+		return !f.existed && !os.IsNotExist(err)
+	}
+	return bytes.Equal(data, f.written)
 }
 
-func (a *addedFiles) rollback() error {
-	var errs []error
+// rollback undoes this run's writes and returns the paths it could not undo.
+func (a *addedFiles) rollback() []string {
+	var left []string
 	for _, f := range a.prior {
-		// Another add of the same certificate may have written the file after
-		// this run did. Only undo what this run left behind.
 		if !f.unchanged() {
 			continue
 		}
 		if f.existed {
 			if err := os.WriteFile(f.path, f.data, f.mode); err != nil { //nolint:gosec // G306: restore the file's previous mode
-				errs = append(errs, err)
+				left = append(left, f.path)
 			}
 			continue
 		}
 		if err := os.Remove(f.path); err != nil && !os.IsNotExist(err) {
-			errs = append(errs, err)
+			left = append(left, f.path)
 		}
 	}
-	return errors.Join(errs...)
+	return left
+}
+
+// addLockName is the lock file for unattended adds, inside the add directory.
+const addLockName = ".trustprune.lock"
+
+// addLockWait bounds how long an unattended add waits for another one.
+var addLockWait = 30 * time.Second
+
+// lockAddDir takes an exclusive advisory lock on addLockName in dir and
+// returns the function that releases it. It waits up to addLockWait, then
+// fails with a one-line error. The lock is released when the process exits.
+func lockAddDir(dir string) (func(), error) {
+	path := filepath.Join(dir, addLockName)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // G304: fixed name in the store's add directory
+	if err != nil {
+		return nil, fmt.Errorf("cannot lock %s for an unattended add: %v", path, err)
+	}
+	deadline := time.Now().Add(addLockWait)
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() {
+				_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+				_ = f.Close()
+			}, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
+			_ = f.Close()
+			return nil, fmt.Errorf("cannot lock %s for an unattended add: %v", path, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // Backup takes a snapshot of the current CA directory into
