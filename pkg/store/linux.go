@@ -155,7 +155,12 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 		path := filepath.Join(s.ca.add, fmt.Sprintf("%s.crt", fp))
 
 		if file.Unattended() {
-			undo.record(path)
+			if err := undo.record(path); err != nil {
+				if rerr := undo.rollback(); rerr != nil {
+					return errors.Join(err, fmt.Errorf("could not undo the added certificate files: %w", rerr))
+				}
+				return err
+			}
 		}
 		err := certutil.ToFile(path, certs[i:i+1])
 		if err != nil {
@@ -193,19 +198,30 @@ type addedFile struct {
 	mode    os.FileMode
 }
 
-func (a *addedFiles) record(path string) {
+func (a *addedFiles) record(path string) error {
 	for _, p := range a.prior {
 		if p.path == path {
-			return
+			return nil
 		}
 	}
 	f := addedFile{path: path}
-	if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() { //nolint:gosec // G703: path is the store add directory plus a fingerprint
-		if data, err := os.ReadFile(path); err == nil { //nolint:gosec // G304: path is the store's own add directory plus a fingerprint
-			f.existed, f.data, f.mode = true, data, st.Mode().Perm()
+	st, err := os.Lstat(path)
+	switch {
+	case os.IsNotExist(err):
+		// Confirmed absent: rollback may remove a file this call creates.
+	case err != nil:
+		return fmt.Errorf("inspect %s before adding: %w", path, err)
+	case !st.Mode().IsRegular():
+		return fmt.Errorf("%s exists and is not a regular file; not adding over it", path)
+	default:
+		data, err := os.ReadFile(path) //nolint:gosec // G304: path is the store's own add directory plus a fingerprint
+		if err != nil {
+			return fmt.Errorf("read existing %s before adding: %w", path, err)
 		}
+		f.existed, f.data, f.mode = true, data, st.Mode().Perm()
 	}
 	a.prior = append(a.prior, f)
+	return nil
 }
 
 func (a *addedFiles) rollback() error {

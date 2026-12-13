@@ -39,3 +39,55 @@ func TestAddedFilesRollback(t *testing.T) {
 		t.Errorf("overwritten file = %q, want the previous contents", got)
 	}
 }
+
+func TestAddedFilesRecordUnreadableExistingFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read a mode 000 file")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "locked.crt")
+	if err := os.WriteFile(path, []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+
+	undo := &addedFiles{}
+	if err := undo.record(path); err == nil {
+		t.Fatal("record should fail when an existing file cannot be read")
+	}
+	// Nothing was recorded, so rollback must not delete the existing file.
+	if err := undo.rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("existing file was removed: %v", err)
+	}
+}
+
+func TestAddedFilesRecordRejectsNonRegularAndAcceptsAbsent(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "adir.crt")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&addedFiles{}).record(sub); err == nil {
+		t.Error("record should reject a directory")
+	}
+	undo := &addedFiles{}
+	missing := filepath.Join(dir, "missing.crt")
+	if err := undo.record(missing); err != nil {
+		t.Fatalf("absent file: %v", err)
+	}
+	if err := os.WriteFile(missing, []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := undo.rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+		t.Errorf("file created by the add should be removed, err=%v", err)
+	}
+}

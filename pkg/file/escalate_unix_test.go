@@ -311,3 +311,37 @@ func TestElevatedCommandNonInteractiveFakeSudo(t *testing.T) {
 		t.Fatalf("sudo took %s, want under 2s", elapsed)
 	}
 }
+
+func TestPrivilegeFailureWordingAndWrap(t *testing.T) {
+	cause := errors.New("exit status 1")
+	withPrivilegeMode(t, true, false)
+	got := PrivilegeFailure("add: /etc/ssl", true, cause, "sudo: a password is required")
+	if !strings.Contains(got.Error(), "could not run without a password") {
+		t.Errorf("confirmed refusal: %q", got)
+	}
+	got = PrivilegeFailure("add: /etc/ssl", true, cause, "update failed\nsecond line")
+	if strings.Contains(got.Error(), "password") || !strings.Contains(got.Error(), "update failed second line") {
+		t.Errorf("command failure after sudo: %q", got)
+	}
+	if !errors.Is(got, cause) {
+		t.Errorf("original error not wrapped: %q", got)
+	}
+	withPrivilegeMode(t, true, true)
+	if os.Getuid() != 0 {
+		got = PrivilegeFailure("add: /etc/ssl", false, cause, "")
+		if !strings.Contains(got.Error(), "--no-escalate is set") {
+			t.Errorf("no-escalate: %q", got)
+		}
+	}
+}
+
+func TestPrivilegeCopyErrorNoEscalateWins(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root does not escalate")
+	}
+	withPrivilegeMode(t, true, true)
+	got := privilegeCopyError("/etc/ssl/cert.pem", errors.New("exit status 1"), "cp: permission denied")
+	if !strings.Contains(got.Error(), "--no-escalate is set, so sudo was not tried") || strings.Contains(got.Error(), "password") {
+		t.Errorf("combined modes: %q", got)
+	}
+}

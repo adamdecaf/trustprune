@@ -87,12 +87,16 @@ func execSudoCopy(src, dst string) error {
 // needed root and could not get it.
 func privilegeCopyError(dst string, err error, stderr string) error {
 	why := "sudo could not run without a password"
-	if noEscalate && !nonInteractive {
+	switch {
+	case noEscalate && os.Getuid() != 0:
+		// --no-escalate wins over --non-interactive: cp ran directly.
 		why = "--no-escalate is set, so sudo was not tried"
+	case !SudoRefused(stderr):
+		why = "the copy failed"
 	}
-	msg := fmt.Sprintf("%s: need root to write this file; %s (%v)", privilegeTarget(dst), why, err)
+	msg := fmt.Sprintf("%s: need root to write this file; %s", privilegeTarget(dst), why)
 	if detail := strings.TrimSpace(stderr); detail != "" {
 		msg += ": " + strings.Join(strings.Fields(detail), " ")
 	}
-	return errors.New(msg)
+	return fmt.Errorf("%s: %w", msg, err)
 }

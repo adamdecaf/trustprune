@@ -1113,7 +1113,7 @@ func (k keytool) runKeytool(kpath string, args []string, useSudo bool) ([]byte, 
 		rootMayStillRun := useSudo && !usedRootTimeout && timedOut
 		werr := wrapKeytoolError(err, stdout.String(), stderr.String(), timedOut, rootMayStillRun)
 		if useSudo && !timedOut && file.Unattended() && sudoRefused(stderr.String()) {
-			werr = fmt.Errorf("%w; %w", werr, file.PrivilegeFailure(file.PrivilegeTarget(kpath), true, err, ""))
+			werr = fmt.Errorf("%s; %w", strings.Join(strings.Fields(werr.Error()), " "), file.PrivilegeFailure(file.PrivilegeTarget(kpath), true, err, ""))
 		}
 		return stdout.Bytes(), werr
 	}
