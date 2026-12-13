@@ -98,5 +98,5 @@ func privilegeCopyError(dst string, err error, stderr string) error {
 	if detail := strings.TrimSpace(stderr); detail != "" {
 		msg += ": " + strings.Join(strings.Fields(detail), " ")
 	}
-	return fmt.Errorf("%s: %w", msg, err)
+	return fmt.Errorf("%s: %v", msg, err)
 }

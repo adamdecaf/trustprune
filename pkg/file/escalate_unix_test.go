@@ -312,7 +312,7 @@ func TestElevatedCommandNonInteractiveFakeSudo(t *testing.T) {
 	}
 }
 
-func TestPrivilegeFailureWordingAndWrap(t *testing.T) {
+func TestPrivilegeFailureWordingAndCauseText(t *testing.T) {
 	cause := errors.New("exit status 1")
 	withPrivilegeMode(t, true, false)
 	got := PrivilegeFailure("add: /etc/ssl", true, cause, "sudo: a password is required")
@@ -323,8 +323,12 @@ func TestPrivilegeFailureWordingAndWrap(t *testing.T) {
 	if strings.Contains(got.Error(), "password") || !strings.Contains(got.Error(), "update failed second line") {
 		t.Errorf("command failure after sudo: %q", got)
 	}
-	if !errors.Is(got, cause) {
-		t.Errorf("original error not wrapped: %q", got)
+	// The cause is kept as text only, so the CLI still exits 1 with ERROR:.
+	if errors.Is(got, cause) {
+		t.Errorf("cause should not be unwrappable: %q", got)
+	}
+	if !strings.Contains(got.Error(), "exit status 1") {
+		t.Errorf("cause text missing: %q", got)
 	}
 	withPrivilegeMode(t, true, true)
 	if os.Getuid() != 0 {
@@ -343,5 +347,29 @@ func TestPrivilegeCopyErrorNoEscalateWins(t *testing.T) {
 	got := privilegeCopyError("/etc/ssl/cert.pem", errors.New("exit status 1"), "cp: permission denied")
 	if !strings.Contains(got.Error(), "--no-escalate is set, so sudo was not tried") || strings.Contains(got.Error(), "password") {
 		t.Errorf("combined modes: %q", got)
+	}
+}
+
+func TestSudoRefusedMarkers(t *testing.T) {
+	for _, d := range []string{"sudo: a password is required", "sudo: a terminal is required to read the password", "sudo: no tty present and no askpass program specified"} {
+		if !SudoRefused(d) {
+			t.Errorf("SudoRefused(%q) = false, want true", d)
+		}
+	}
+	for _, d := range []string{"sudo: update-ca-certificates: command not found", "sudo: /usr/sbin/x: command not found", "update-ca-certificates failed"} {
+		if SudoRefused(d) {
+			t.Errorf("SudoRefused(%q) = true, want false", d)
+		}
+	}
+
+	cause := errors.New("exit status 127")
+	withPrivilegeMode(t, true, false)
+	got := PrivilegeFailure("add: /etc/ssl", true, cause, "sudo: update-ca-certificates: command not found")
+	if strings.Contains(got.Error(), "password") {
+		t.Errorf("command not found got password wording: %q", got)
+	}
+	got = PrivilegeFailure("add: /etc/ssl", true, cause, "sudo: a password is required")
+	if !strings.Contains(got.Error(), "could not run without a password") {
+		t.Errorf("password refusal lost its wording: %q", got)
 	}
 }

@@ -281,7 +281,9 @@ func Unattended() bool { return nonInteractive || noEscalate }
 // under --no-escalate. detail is the step's own output, collapsed to one line.
 // The password explanation is used only when sudo's own refusal appears in
 // detail; a command that ran under sudo and failed gets neutral wording. The
-// original error is wrapped, so its exit status stays available.
+// original error is included as text, not wrapped: a wrapped *exec.ExitError
+// satisfies cli.ExitCoder, which would change the CLI's exit code and drop the
+// ERROR: prefix.
 func PrivilegeFailure(target string, ranSudo bool, err error, detail string) error {
 	d := strings.Join(strings.Fields(detail), " ")
 	suffix := ""
@@ -290,18 +292,18 @@ func PrivilegeFailure(target string, ranSudo bool, err error, detail string) err
 	}
 	switch {
 	case !ranSudo && noEscalate && os.Getuid() != 0:
-		return fmt.Errorf("%s: the privileged step failed and --no-escalate is set, so sudo was not tried: %w%s", target, err, suffix)
+		return fmt.Errorf("%s: the privileged step failed and --no-escalate is set, so sudo was not tried: %v%s", target, err, suffix)
 	case ranSudo && SudoRefused(d):
-		return fmt.Errorf("%s: need root; sudo could not run without a password: %w%s", target, err, suffix)
+		return fmt.Errorf("%s: need root; sudo could not run without a password: %v%s", target, err, suffix)
 	default:
-		return fmt.Errorf("%s: the privileged step failed: %w%s", target, err, suffix)
+		return fmt.Errorf("%s: the privileged step failed: %v%s", target, err, suffix)
 	}
 }
 
 // SudoRefused reports whether sudo itself refused to run, rather than the
 // command it was asked to run failing.
 func SudoRefused(detail string) bool {
-	for _, m := range []string{"a password is required", "a terminal is required", "no tty present", "no new privileges", "sudo: "} {
+	for _, m := range []string{"a password is required", "a terminal is required", "no tty present", "no new privileges"} {
 		if strings.Contains(detail, m) {
 			return true
 		}

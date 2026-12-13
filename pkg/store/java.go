@@ -1123,12 +1123,7 @@ func (k keytool) runKeytool(kpath string, args []string, useSudo bool) ([]byte, 
 // sudoRefused reports whether sudo itself refused to run, rather than keytool
 // failing. sudo writes these messages before it starts the command.
 func sudoRefused(stderr string) bool {
-	for _, m := range []string{"a password is required", "a terminal is required", "no new privileges", "sudo: "} {
-		if strings.Contains(stderr, m) {
-			return true
-		}
-	}
-	return false
+	return file.SudoRefused(stderr)
 }
 
 func wrapKeytoolError(err error, stdout, stderr string, timedOut, rootMayStillRun bool) error {

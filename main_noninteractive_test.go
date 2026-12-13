@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/adamdecaf/trustprune/pkg/file"
 )
 
 // TestNonInteractiveFailsFast puts a fake sudo first on PATH. It blocks for
@@ -111,5 +115,30 @@ func TestNonInteractiveFailsFast(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestPrivilegeFailureKeepsCLIErrorContract checks that an unattended failure
+// whose cause is a command exit keeps exit 1 and the ERROR: prefix, even when
+// the command exits with a status other than 1.
+func TestPrivilegeFailureKeepsCLIErrorContract(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	cause := exec.Command("sh", "-c", "exit 3").Run()
+	if cause == nil {
+		t.Fatal("expected the command to fail")
+	}
+	file.SetPrivilegeMode(true, false, "add")
+	t.Cleanup(func() { file.SetPrivilegeMode(false, false, "") })
+	err := file.PrivilegeFailure("add: /etc/ssl/certs", true, cause, "refresh failed")
+
+	var stderr bytes.Buffer
+	code := finishRun(&bytes.Buffer{}, &stderr, fmt.Errorf("error updating trust status: %w", err))
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if !strings.HasPrefix(stderr.String(), "ERROR: ") {
+		t.Errorf("stderr = %q, want an ERROR: prefix", stderr.String())
 	}
 }
