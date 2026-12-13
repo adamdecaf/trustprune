@@ -200,7 +200,7 @@ func (a *addedFiles) record(path string) {
 		}
 	}
 	f := addedFile{path: path}
-	if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() {
+	if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() { //nolint:gosec // G703: path is the store add directory plus a fingerprint
 		if data, err := os.ReadFile(path); err == nil { //nolint:gosec // G304: path is the store's own add directory plus a fingerprint
 			f.existed, f.data, f.mode = true, data, st.Mode().Perm()
 		}

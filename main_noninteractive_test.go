@@ -91,7 +91,7 @@ func TestNonInteractiveFailsFast(t *testing.T) {
 				if !strings.Contains(string(out), "ERROR:") {
 					t.Errorf("output has no ERROR line:\n%s", out)
 				}
-				calls, _ := os.ReadFile(sudoLog)
+				calls, _ := os.ReadFile(sudoLog) //nolint:gosec // G304: path is inside the test temp dir
 				switch mode.name {
 				case "no-escalate":
 					if len(calls) != 0 {
