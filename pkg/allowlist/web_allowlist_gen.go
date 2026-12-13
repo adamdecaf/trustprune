@@ -67,6 +67,10 @@ func main() {
 	listDateFlag := flag.String("list-date", "", "source list date or date window for the YAML header")
 	checkpointFlag := flag.String("checkpoint", "", "checkpoint file (default: <out>.checkpoint; set to - to disable)")
 	resumeFlag := flag.Bool("resume", false, "continue from the checkpoint, skipping hosts already recorded")
+	rateFlag := flag.Float64("rate", 0, "max new hosts started per second (0 means unlimited; -workers still caps concurrency)")
+	minSitesFlag := flag.Int("min-sites", 0, "fail before scanning when the list has fewer than this many names (0 disables)")
+	regenTargetFlag := flag.String("regen-target", "", "make target named in the YAML header (default web-allowlist)")
+	regenOutFlag := flag.String("regen-out", "", "repository path named in the YAML header (default docs/downloads/allowlists/web.yaml)")
 	checkpointEveryFlag := flag.Int("checkpoint-every", 1000, "flush the checkpoint every this many newly completed hosts")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -102,6 +106,12 @@ func main() {
 	}
 	if len(hosts) == 0 {
 		log.Fatalf("no hosts in %s", listPath)
+	}
+	if *minSitesFlag > 0 && len(hosts) < *minSitesFlag {
+		log.Fatalf("%s has %d names to scan (list has %d); -min-sites needs at least %d. Use a full list and a large enough -n", listPath, len(hosts), listTotal, *minSitesFlag)
+	}
+	if *rateFlag < 0 {
+		log.Fatal("-rate must not be negative")
 	}
 
 	pool, known, certdataHash, err := webscan.LoadMozillaRootsFileSnapshot(certdataPath)
@@ -146,8 +156,8 @@ func main() {
 	}
 
 	todo := webscan.Remaining(hosts, webscan.DoneSet(existing))
-	log.Printf("loaded %d mozilla trusted-server roots from %s; scanning %d hosts (%d already in checkpoint, %d remaining) with %d workers, timeout %s, threshold %d",
-		len(known), certdataPath, len(hosts), len(existing), len(todo), *workersFlag, *timeoutFlag, threshold)
+	log.Printf("loaded %d mozilla trusted-server roots from %s; scanning %d hosts (%d already in checkpoint, %d remaining) with %d workers, rate %s, timeout %s, threshold %d",
+		len(known), certdataPath, len(hosts), len(existing), len(todo), *workersFlag, rateLabel(*rateFlag), *timeoutFlag, threshold)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -209,7 +219,7 @@ func main() {
 	var newResults []webscan.HostResult
 	var scanErr error
 	if len(todo) > 0 {
-		newResults, scanErr = webscan.RunScan(ctx, todo, *workersFlag, scan, persist, *checkpointEveryFlag)
+		newResults, scanErr = webscan.RunScanPaced(ctx, todo, *workersFlag, webscan.NewPacer(*rateFlag), scan, persist, *checkpointEveryFlag)
 	}
 	allResults := append(append([]webscan.HostResult(nil), existing...), newResults...)
 	if scanErr != nil {
@@ -231,18 +241,21 @@ func main() {
 	roots := omitBlockedRootCounts(counts.Above(threshold), known)
 	observed := omitBlockedRootCounts(counts.All(), known)
 	rep := webscan.Report{
-		ListName:       strings.TrimSpace(*listNameFlag),
-		ListID:         strings.TrimSpace(*listIDFlag),
-		ListURL:        strings.TrimSpace(*listURLFlag),
-		ListDate:       strings.TrimSpace(*listDateFlag),
-		CertdataSource: certdataPath,
-		N:              len(hosts),
-		ListTotal:      listTotal,
-		Success:        success,
-		Distrusted:     distrusted,
-		Threshold:      threshold,
-		Roots:          roots,
-		Observed:       observed,
+		ListName:         strings.TrimSpace(*listNameFlag),
+		ListID:           strings.TrimSpace(*listIDFlag),
+		ListURL:          strings.TrimSpace(*listURLFlag),
+		ListDate:         strings.TrimSpace(*listDateFlag),
+		CertdataSource:   certdataPath,
+		N:                len(hosts),
+		ListTotal:        listTotal,
+		Success:          success,
+		Handshakes:       success + verifyFail + distrusted,
+		Distrusted:       distrusted,
+		Threshold:        threshold,
+		RegenerateTarget: strings.TrimSpace(*regenTargetFlag),
+		RegenerateOut:    strings.TrimSpace(*regenOutFlag),
+		Roots:            roots,
+		Observed:         observed,
 	}
 	body, err := rep.EncodeYAML()
 	if err != nil {
@@ -266,6 +279,13 @@ func main() {
 		}
 		log.Printf("  %6d  %s  %s", rc.Sites, rc.SHA256, rc.Subject)
 	}
+}
+
+func rateLabel(r float64) string {
+	if r <= 0 {
+		return "unlimited"
+	}
+	return fmt.Sprintf("%g/s", r)
 }
 
 func loadHosts(path string, limit int) (hosts []string, total int, err error) {

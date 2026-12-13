@@ -237,10 +237,16 @@ type Report struct {
 	N              int
 	ListTotal      int // names in the source list; 0 means unknown
 	Success        int
+	Handshakes     int // TLS handshakes that completed; 0 omits the header line
 	Distrusted     int // leaves issued after a root ServerDistrustAfter cutoff
 	Threshold      int
-	Roots          []RootCount // fingerprints that meet the threshold
-	Observed       []RootCount // all observed roots, for header comments
+	// RegenerateTarget and RegenerateOut name the make target and the
+	// repository path shown in the "Regenerate:" header lines. They default
+	// to make web-allowlist and docs/downloads/allowlists/web.yaml.
+	RegenerateTarget string
+	RegenerateOut    string
+	Roots            []RootCount // fingerprints that meet the threshold
+	Observed         []RootCount // all observed roots, for header comments
 }
 
 // YAML renders a mozilla-included.yaml-style allowlist with provenance
@@ -261,9 +267,11 @@ func (r Report) YAML() []byte {
 	if r.ListDate != "" {
 		fmt.Fprintf(&b, "# List date: %s\n", r.ListDate)
 	}
-	fmt.Fprintf(&b, `# Sites scanned: %d
-# Successful verifications: %d
-`, r.N, r.Success)
+	fmt.Fprintf(&b, "# Sites scanned: %d\n", r.N)
+	if r.Handshakes > 0 {
+		fmt.Fprintf(&b, "# TLS handshakes completed: %d\n", r.Handshakes)
+	}
+	fmt.Fprintf(&b, "# Successful verifications: %d\n", r.Success)
 	if r.N > 0 {
 		fmt.Fprintf(&b, "# Success rate: %.1f%%\n", 100*float64(r.Success)/float64(r.N))
 	}
@@ -280,9 +288,16 @@ func (r Report) YAML() []byte {
 		b.WriteString("s")
 	}
 	b.WriteString("\n")
-	b.WriteString(`# Regenerate: make web-allowlist
-#   or: CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list <tranco.csv> -certdata testdata/certdata.txt.gz -out docs/downloads/allowlists/web.yaml
-# Fingerprints are SHA-256 of the certificate DER.
+	target, out := r.RegenerateTarget, r.RegenerateOut
+	if target == "" {
+		target = "web-allowlist"
+	}
+	if out == "" {
+		out = "docs/downloads/allowlists/web.yaml"
+	}
+	fmt.Fprintf(&b, "# Regenerate: make %s\n", target)
+	fmt.Fprintf(&b, "#   or: CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list <tranco.csv> -certdata testdata/certdata.txt.gz -out %s\n", out)
+	b.WriteString(`# Fingerprints are SHA-256 of the certificate DER.
 # Applying this allowlist still honors trustprune's built-in denylist and the Chromium, Mozilla, OneCRL, Apple, CCADB, and Microsoft disabled blocklists.
 # Roots on a built-in denylist or blocklist are omitted.
 # This file has no Jekyll front matter so the docs site can serve it unchanged.
@@ -326,7 +341,8 @@ func (r Report) coverageComment() string {
 	case r.ListTotal > r.N && r.N > 0:
 		return fmt.Sprintf("# This is a sample of %d names from a source list of %d, not a complete scan of that list.\n", r.N, r.ListTotal)
 	case r.N >= 1000000 && (r.ListTotal == 0 || r.ListTotal == r.N):
-		return fmt.Sprintf("# This is a complete scan of the source list (%d names).\n", r.N)
+		return fmt.Sprintf("# This is a complete scan of the source list (%d names).\n"+
+			"# It covers popular names only, not every CA in use. Take a backup before applying it.\n", r.N)
 	case r.ListTotal == r.N && r.N > 0:
 		return fmt.Sprintf("# This is a complete scan of the source list (%d names), not a top-1-million list.\n", r.N)
 	default:

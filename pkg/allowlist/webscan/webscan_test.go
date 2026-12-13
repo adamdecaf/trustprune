@@ -348,7 +348,7 @@ func TestCoverageComment(t *testing.T) {
 		{5, 100000, "This is a sample of 5 names from a source list of 100000, not a complete scan of that list."},
 		{1000, 1000, "This is a complete scan of the source list (1000 names), not a top-1-million list."},
 		{1000000, 1000000, "This is a complete scan of the source list (1000000 names)."},
-		{1000000, 0, "This is a complete scan of the source list (1000000 names)."},
+		{1000000, 0, "It covers popular names only, not every CA in use. Take a backup before applying it."},
 		{50000, 0, "This is a large sample of the source list, not a full top-1-million scan."},
 	}
 	for _, tc := range cases {
@@ -499,4 +499,37 @@ func mintIssuedWindow(t *testing.T, cn string, serial int64, notBefore, notAfter
 		t.Fatal(err)
 	}
 	return cert
+}
+
+func TestYAMLHandshakesAndRegenerate(t *testing.T) {
+	t.Parallel()
+	rep := Report{
+		ListName: "Tranco", ListID: "TESTID", N: 1000000, ListTotal: 1000000,
+		Success: 700000, Handshakes: 800000, Threshold: 1,
+		RegenerateTarget: "top1m-allowlist",
+		RegenerateOut:    "docs/downloads/allowlists/top1m.yaml",
+		Roots:            []RootCount{{SHA256: "aa", Sites: 1}},
+	}
+	out := string(rep.YAML())
+	for _, want := range []string{
+		"# Sites scanned: 1000000\n",
+		"# TLS handshakes completed: 800000\n",
+		"# Successful verifications: 700000\n",
+		"# Regenerate: make top1m-allowlist\n",
+		"-out docs/downloads/allowlists/top1m.yaml\n",
+		"popular names only",
+		"Roots on a built-in denylist or blocklist are omitted.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	// The default header is unchanged for existing baselines.
+	def := string((Report{N: 10, Success: 3, Threshold: 1}).YAML())
+	if strings.Contains(def, "handshakes completed") {
+		t.Errorf("Handshakes=0 should omit the line:\n%s", def)
+	}
+	if !strings.Contains(def, "# Regenerate: make web-allowlist\n") || !strings.Contains(def, "docs/downloads/allowlists/web.yaml") {
+		t.Errorf("default regenerate lines missing:\n%s", def)
+	}
 }

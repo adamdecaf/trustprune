@@ -18,7 +18,51 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 )
+
+// Pacer blocks until the next host may start, or returns ctx.Err() when ctx is
+// cancelled first.
+type Pacer func(ctx context.Context) error
+
+// NewPacer returns a Pacer that releases at most perSecond starts per second,
+// evenly spaced, with no burst. perSecond <= 0 returns nil, which means
+// unlimited.
+func NewPacer(perSecond float64) Pacer {
+	if perSecond <= 0 {
+		return nil
+	}
+	interval := time.Duration(float64(time.Second) / perSecond)
+	if interval <= 0 {
+		return nil
+	}
+	var (
+		mu   sync.Mutex
+		next time.Time
+	)
+	return func(ctx context.Context) error {
+		mu.Lock()
+		now := time.Now()
+		at := next
+		if at.Before(now) {
+			at = now
+		}
+		next = at.Add(interval)
+		mu.Unlock()
+		wait := time.Until(at)
+		if wait <= 0 {
+			return ctx.Err()
+		}
+		t := time.NewTimer(wait)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+			return nil
+		}
+	}
+}
 
 // RunScan scans hosts with up to workers concurrent calls to scan. It stops
 // assigning new hosts when ctx is cancelled or persist fails, waits for
@@ -28,6 +72,14 @@ import (
 // The returned slice is in completion order. If the context is cancelled,
 // results collected so far are still returned along with ctx.Err().
 func RunScan(ctx context.Context, hosts []string, workers int, scan func(string) HostResult, persist func([]HostResult) error, every int) ([]HostResult, error) {
+	return RunScanPaced(ctx, hosts, workers, nil, scan, persist, every)
+}
+
+// RunScanPaced is RunScan with a Pacer that gates each host before it is
+// handed to a worker. A nil pace means unlimited. Pacing applies to starts,
+// so at most workers handshakes are in flight and at most the paced rate
+// begin per second.
+func RunScanPaced(ctx context.Context, hosts []string, workers int, pace Pacer, scan func(string) HostResult, persist func([]HostResult) error, every int) ([]HostResult, error) {
 	if workers < 1 {
 		return nil, fmt.Errorf("workers must be at least 1")
 	}
@@ -96,6 +148,15 @@ func RunScan(ctx context.Context, hosts []string, workers int, scan func(string)
 	var assignErr error
 loop:
 	for _, host := range hosts {
+		if pace != nil {
+			if err := pace(assignCtx); err != nil {
+				assignErr = ctx.Err()
+				if assignErr == nil {
+					assignErr = err
+				}
+				break loop
+			}
+		}
 		select {
 		case <-assignCtx.Done():
 			assignErr = ctx.Err()
