@@ -76,8 +76,8 @@ func restoreStore(s restoreTarget, where string) error {
 	return err
 }
 
-// printRestoreSuccess prints the dry-run notice, or the success phrase plus
-// the live store path (GetInfo().Path). When that path is empty it falls
+// printRestoreSuccess prints the dry-run notice, or nothing on success.
+// With -v it prints the success phrase plus the live store path (GetInfo().Path). When that path is empty it falls
 // back to the backup source, then the latest backup path.
 func printRestoreSuccess(s restoreTarget, where string) {
 	if store.DryRun() {
@@ -95,6 +95,11 @@ func printRestoreSuccess(s restoreTarget, where string) {
 		if latest, err := s.GetLatestBackup(); err == nil {
 			path = strings.TrimSpace(latest)
 		}
+	}
+	// By default restore prints nothing on success. The sentence is kept
+	// behind -v.
+	if !store.Verbose() {
+		return
 	}
 	if path == "" {
 		fmt.Println(restoreSuccessPrefix)

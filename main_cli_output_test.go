@@ -106,7 +106,7 @@ func TestCLIOutputPolish(t *testing.T) {
 			t.Fatalf("backup code=%d stdout=%s stderr=%s", res.code, res.stdout, res.stderr)
 		}
 		latest := soleCertifiBackup(t, home)
-		if strings.TrimSpace(res.stdout) != "Backup completed successfully: "+latest {
+		if strings.TrimSpace(res.stdout) != latest {
 			t.Fatalf("backup stdout %q", res.stdout)
 		}
 
@@ -121,7 +121,7 @@ func TestCLIOutputPolish(t *testing.T) {
 		if info == nil || info.Path == "" {
 			t.Fatalf("info %#v", info)
 		}
-		if strings.TrimSpace(res.stdout) != "Restore completed successfully: "+info.Path {
+		if res.stdout != "" {
 			t.Fatalf("restore stdout %q", res.stdout)
 		}
 
@@ -361,7 +361,7 @@ func TestCLIAllowlistCountAndSummary(t *testing.T) {
 	assertSameBytes(t, bundle, before)
 
 	real := runCLI(t, bin, home, "allowlist", "-app", "certifi", "-store", bundle, "-file", alPath)
-	want := "Allowlist completed successfully\n" + store.AllowlistSummaryLine(removedN, keptN, 2, blocked, sources) + "\n"
+	want := store.AllowlistSummaryLine(removedN, keptN, 2, blocked, sources) + "\n"
 	if real.code != 0 || real.stdout != want {
 		t.Fatalf("real code=%d stdout:\n%s\nwant:\n%s\nstderr=%s", real.code, real.stdout, want, real.stderr)
 	}
@@ -565,4 +565,70 @@ func verbosePlanReason(out, action, subject string) (reason string, ok bool) {
 		return "", true
 	}
 	return "", false
+}
+
+// TestSuccessSentencesOnlyWithVerbose checks that on success backup prints
+// only the backup path, restore prints nothing, and allowlist prints only
+// its summary, while -v keeps the "completed successfully" sentences.
+func TestSuccessSentencesOnlyWithVerbose(t *testing.T) {
+	bin := cliBinary(t)
+	home := t.TempDir()
+	bundle := filepath.Join(t.TempDir(), "cacert.pem")
+	src, err := os.ReadFile(filepath.Join("testdata", "lots.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundle, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res := runCLI(t, bin, home, "backup", "--app", "certifi", "--store", bundle)
+	latest := soleCertifiBackup(t, home)
+	if res.code != 0 || res.stdout != latest+"\n" {
+		t.Fatalf("backup code=%d stdout=%q want %q", res.code, res.stdout, latest+"\n")
+	}
+	res = runCLI(t, bin, home, "-v", "backup", "--app", "certifi", "--store", bundle)
+	if res.code != 0 || !strings.HasPrefix(res.stdout, "Backup completed successfully: ") {
+		t.Fatalf("backup -v code=%d stdout=%q", res.code, res.stdout)
+	}
+
+	if err := os.WriteFile(bundle, []byte("MUTATED\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = runCLI(t, bin, home, "restore", "--app", "certifi", "--store", bundle)
+	if res.code != 0 || res.stdout != "" {
+		t.Fatalf("restore code=%d stdout=%q want empty", res.code, res.stdout)
+	}
+	if err := os.WriteFile(bundle, []byte("MUTATED\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = runCLI(t, bin, home, "restore", "--app", "certifi", "--store", bundle, "-v")
+	if res.code != 0 || !strings.HasPrefix(res.stdout, "Restore completed successfully") {
+		t.Fatalf("restore -v code=%d stdout=%q", res.code, res.stdout)
+	}
+
+	certs, err := certutil.FromFile(bundle)
+	if err != nil || len(certs) == 0 {
+		t.Fatalf("read bundle: %v", err)
+	}
+	alPath := filepath.Join(t.TempDir(), "allowlist.yaml")
+	var fps []string
+	for _, c := range certs {
+		fps = append(fps, certutil.GetHexSHA256Fingerprint(*c))
+	}
+	al := allowlist.Allowlist{Fingerprints: fps}
+	if err := al.ToFile(alPath); err != nil {
+		t.Fatal(err)
+	}
+	res = runCLI(t, bin, home, "allowlist", "--app", "certifi", "--store", bundle, "--file", alPath)
+	if res.code != 0 || strings.Contains(res.stdout, "Allowlist completed successfully") || !strings.Contains(res.stdout, " kept") {
+		t.Fatalf("allowlist code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
+	}
+	if err := os.WriteFile(bundle, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = runCLI(t, bin, home, "allowlist", "--app", "certifi", "--store", bundle, "--file", alPath, "-v")
+	if res.code != 0 || !strings.HasPrefix(res.stdout, "Allowlist completed successfully\n") {
+		t.Fatalf("allowlist -v code=%d stdout=%q", res.code, res.stdout)
+	}
 }
