@@ -149,20 +149,79 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 	}
 
 	// install each certificate
+	undo := &addedFiles{}
 	for i := range certs {
 		fp := certutil.GetHexSHA256Fingerprint(*certs[i])
 		path := filepath.Join(s.ca.add, fmt.Sprintf("%s.crt", fp))
 
+		if file.Unattended() {
+			undo.record(path)
+		}
 		err := certutil.ToFile(path, certs[i:i+1])
 		if err != nil {
+			if rerr := undo.rollback(); rerr != nil {
+				return errors.Join(err, fmt.Errorf("could not undo the added certificate files: %w", rerr))
+			}
 			return err
 		}
 	}
 
 	if len(certs) > 0 {
-		return s.rebundleCerts()
+		if err := s.rebundleCerts(); err != nil {
+			// An unattended add that fails must not leave a certificate that a
+			// later refresh would trust (issue #631).
+			if rerr := undo.rollback(); rerr != nil {
+				return errors.Join(err, fmt.Errorf("could not undo the added certificate files: %w", rerr))
+			}
+			return err
+		}
 	}
 	return nil
+}
+
+// addedFiles remembers the state of certificate files before an unattended
+// add, so a failed refresh can remove files this call created and restore
+// files it overwrote.
+type addedFiles struct {
+	prior []addedFile
+}
+
+type addedFile struct {
+	path    string
+	existed bool
+	data    []byte
+	mode    os.FileMode
+}
+
+func (a *addedFiles) record(path string) {
+	for _, p := range a.prior {
+		if p.path == path {
+			return
+		}
+	}
+	f := addedFile{path: path}
+	if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() {
+		if data, err := os.ReadFile(path); err == nil { //nolint:gosec // G304: path is the store's own add directory plus a fingerprint
+			f.existed, f.data, f.mode = true, data, st.Mode().Perm()
+		}
+	}
+	a.prior = append(a.prior, f)
+}
+
+func (a *addedFiles) rollback() error {
+	var errs []error
+	for _, f := range a.prior {
+		if f.existed {
+			if err := os.WriteFile(f.path, f.data, f.mode); err != nil { //nolint:gosec // G306: restore the file's previous mode
+				errs = append(errs, err)
+			}
+			continue
+		}
+		if err := os.Remove(f.path); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Backup takes a snapshot of the current CA directory into
@@ -530,8 +589,10 @@ func (s linuxStore) rebundleCerts() error {
 		return fmt.Errorf("error updating trust status: %w", err)
 	}
 	cmd.Stdout = &out
+	var errOut bytes.Buffer
 	if file.NonInteractive() {
 		cmd.Stdin = nil
+		cmd.Stderr = &errOut
 	}
 
 	if debug {
@@ -540,8 +601,12 @@ func (s linuxStore) rebundleCerts() error {
 
 	err = cmd.Run()
 	if err != nil {
-		if file.NonInteractive() || file.NoEscalate() {
-			return fmt.Errorf("error updating trust status: %s: need root to run %s; it could not run without a password prompt: %w", file.PrivilegeTarget(s.ca.dir), s.ca.refresh, err)
+		if file.Unattended() {
+			// sudo is used only when the process is not root and escalation
+			// is allowed. Otherwise the refresh ran directly.
+			ranSudo := os.Getuid() != 0 && !file.NoEscalate()
+			detail := out.String() + " " + errOut.String()
+			return fmt.Errorf("error updating trust status: %w", file.PrivilegeFailure(file.PrivilegeTarget(s.ca.dir), ranSudo, err, detail))
 		}
 		return fmt.Errorf("error updating trust status: err=%w, out=%s", err, out.String())
 	}

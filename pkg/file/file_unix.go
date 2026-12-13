@@ -86,7 +86,11 @@ func execSudoCopy(src, dst string) error {
 // privilegeCopyError is the one-line failure for an unattended copy that
 // needed root and could not get it.
 func privilegeCopyError(dst string, err error, stderr string) error {
-	msg := fmt.Sprintf("%s: need root to write this file; sudo could not run without a password (%v)", privilegeTarget(dst), err)
+	why := "sudo could not run without a password"
+	if noEscalate && !nonInteractive {
+		why = "--no-escalate is set, so sudo was not tried"
+	}
+	msg := fmt.Sprintf("%s: need root to write this file; %s (%v)", privilegeTarget(dst), why, err)
 	if detail := strings.TrimSpace(stderr); detail != "" {
 		msg += ": " + strings.Join(strings.Fields(detail), " ")
 	}

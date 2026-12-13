@@ -15,6 +15,7 @@
 package file
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -271,3 +272,26 @@ func SudoCommand(args ...string) (*exec.Cmd, error) {
 // one-line errors of unattended runs. fallback is used when no store path
 // was recorded.
 func PrivilegeTarget(fallback string) string { return privilegeTarget(fallback) }
+
+// Unattended reports whether this run is non-interactive or refuses
+// escalation (--non-interactive, TRUSTPRUNE_NONINTERACTIVE, --no-escalate).
+func Unattended() bool { return nonInteractive || noEscalate }
+
+// PrivilegeFailure explains, in one line, why a privileged step failed in an
+// unattended run. ranSudo is false when the step ran directly: as root, or
+// under --no-escalate. detail is the step's own output, collapsed to one line.
+func PrivilegeFailure(target string, ranSudo bool, err error, detail string) error {
+	var msg string
+	switch {
+	case !ranSudo && noEscalate && os.Getuid() != 0:
+		msg = fmt.Sprintf("%s: the privileged step failed and --no-escalate is set, so sudo was not tried: %v", target, err)
+	case !ranSudo:
+		msg = fmt.Sprintf("%s: the privileged step failed: %v", target, err)
+	default:
+		msg = fmt.Sprintf("%s: need root; sudo could not run without a password: %v", target, err)
+	}
+	if d := strings.Join(strings.Fields(detail), " "); d != "" {
+		msg += ": " + d
+	}
+	return errors.New(msg)
+}

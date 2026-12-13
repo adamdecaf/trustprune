@@ -1111,9 +1111,24 @@ func (k keytool) runKeytool(kpath string, args []string, useSudo bool) ([]byte, 
 			}
 		}
 		rootMayStillRun := useSudo && !usedRootTimeout && timedOut
-		return stdout.Bytes(), wrapKeytoolError(err, stdout.String(), stderr.String(), timedOut, rootMayStillRun)
+		werr := wrapKeytoolError(err, stdout.String(), stderr.String(), timedOut, rootMayStillRun)
+		if useSudo && !timedOut && file.Unattended() && sudoRefused(stderr.String()) {
+			werr = fmt.Errorf("%w; %w", werr, file.PrivilegeFailure(file.PrivilegeTarget(kpath), true, err, ""))
+		}
+		return stdout.Bytes(), werr
 	}
 	return stdout.Bytes(), nil
+}
+
+// sudoRefused reports whether sudo itself refused to run, rather than keytool
+// failing. sudo writes these messages before it starts the command.
+func sudoRefused(stderr string) bool {
+	for _, m := range []string{"a password is required", "a terminal is required", "no new privileges", "sudo: "} {
+		if strings.Contains(stderr, m) {
+			return true
+		}
+	}
+	return false
 }
 
 func wrapKeytoolError(err error, stdout, stderr string, timedOut, rootMayStillRun bool) error {

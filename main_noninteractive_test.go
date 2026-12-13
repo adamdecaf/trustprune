@@ -25,7 +25,8 @@ func TestNonInteractiveFailsFast(t *testing.T) {
 	}
 	bin := cliBinary(t)
 	fakeDir := t.TempDir()
-	script := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"-n\" ]; then echo 'sudo: a password is required' >&2; exit 1; fi\ndone\nsleep 30\n"
+	// The fake sudo records each invocation and its arguments.
+	script := "#!/bin/sh\necho \"$*\" >> \"$SUDO_LOG\"\nfor a in \"$@\"; do\n  if [ \"$a\" = \"-n\" ]; then echo 'sudo: a password is required' >&2; exit 1; fi\ndone\nsleep 30\n"
 	if err := os.WriteFile(filepath.Join(fakeDir, "sudo"), []byte(script), 0o755); err != nil { //nolint:gosec // G306: the fake sudo must be executable
 		t.Fatal(err)
 	}
@@ -65,6 +66,7 @@ func TestNonInteractiveFailsFast(t *testing.T) {
 		for _, command := range commands {
 			t.Run(mode.name+"/"+command[0], func(t *testing.T) {
 				home := t.TempDir()
+				sudoLog := filepath.Join(t.TempDir(), "sudo.log")
 				args := append(append([]string{}, mode.args...), command...)
 				cmd := exec.Command(bin, args...)
 				cmd.Stdin = nil
@@ -72,6 +74,7 @@ func TestNonInteractiveFailsFast(t *testing.T) {
 					"HOME="+home,
 					"PATH="+fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 					"TRUSTPRUNE_NONINTERACTIVE="+mode.env,
+					"SUDO_LOG="+sudoLog,
 				)
 				start := time.Now()
 				out, err := cmd.CombinedOutput()
@@ -87,6 +90,24 @@ func TestNonInteractiveFailsFast(t *testing.T) {
 				}
 				if !strings.Contains(string(out), "ERROR:") {
 					t.Errorf("output has no ERROR line:\n%s", out)
+				}
+				calls, _ := os.ReadFile(sudoLog)
+				switch mode.name {
+				case "no-escalate":
+					if len(calls) != 0 {
+						t.Errorf("--no-escalate ran sudo: %q", calls)
+					}
+				default:
+					// Where the store is not writable the command fails before
+					// sudo. When sudo did run, it must have been given -n.
+					for _, line := range strings.Split(strings.TrimSpace(string(calls)), "\n") {
+						if line != "" && !strings.HasPrefix(line, "-n ") {
+							t.Errorf("sudo ran without -n: %q", line)
+						}
+					}
+				}
+				if len(calls) != 0 {
+					t.Logf("sudo calls:\n%s", calls)
 				}
 			})
 		}
