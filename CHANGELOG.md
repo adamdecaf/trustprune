@@ -4,6 +4,8 @@
 
 ### Added
 
+- `--non-interactive` (or `TRUSTPRUNE_NONINTERACTIVE=1`) makes privilege escalation use `sudo -n` and never read from a terminal, so unattended `allowlist`, `restore`, and `add` runs fail fast with exit 1 and a one-line `ERROR:` instead of waiting at a password prompt. `--no-escalate` never runs `sudo` or `su`. Closes #631.
+
 - `list --format tsv` writes the list table as tab-separated values on stdout: a header and one row per certificate, with single tabs between columns and no padding. It has the same columns as the default table, but SUBJECT, ISSUER, and SHA256-FINGERPRINT are printed in full. `-v` adds the verbose columns and always keeps the PATH column. In a field, a backslash is written as `\\`, a tab as `\t`, a newline as `\n`, and a carriage return as `\r`. `--count --format tsv` prints the plain count, and `list --help` and the unknown-format error list `tsv`.
 
 - `list`, `chain`, and `connect` label a CA certificate that uses an ECDSA P-256 key as `p256-ca`. The label is based on the certificate's key type, not a name or a fixed inventory. A leaf (site) certificate with a P-256 key is not labeled. `list --format json` includes `labels` when any apply. `chain` and `connect` also show the label in their chain tables and JSON, including on a verified chain. Chrome plans to stop trusting these CA keys at 00:00 UTC on 15 March 2027. See [Keeping HTTPS Connections Safe in Chrome](https://blog.google/security/keeping-https-connections-safe-in-chrome/).

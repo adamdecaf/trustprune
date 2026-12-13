@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -193,3 +194,80 @@ func SudoCopyFile(src, dst string) error {
 	// Drop down to platform specific file copy (with elevated permissions)
 	return execCopy(src, dst)
 }
+
+// Privilege settings for unattended runs (issue #631). They are set once per
+// run from the global flags and the environment.
+var (
+	nonInteractive bool
+	noEscalate     bool
+	privilegeCmd   string
+	privilegePath  string
+)
+
+// NonInteractiveEnv turns on non-interactive mode when it is 1, true or yes.
+const NonInteractiveEnv = "TRUSTPRUNE_NONINTERACTIVE"
+
+// SetPrivilegeMode records --non-interactive (or the environment variable) and
+// --no-escalate for this run. command is the subcommand name used in errors.
+func SetPrivilegeMode(nonInteractiveFlag, noEscalateFlag bool, command string) {
+	nonInteractive = nonInteractiveFlag || envTrue(os.Getenv(NonInteractiveEnv))
+	noEscalate = noEscalateFlag
+	privilegeCmd = command
+	privilegePath = ""
+}
+
+// SetPrivilegePath records the store path named in privilege errors.
+func SetPrivilegePath(path string) { privilegePath = path }
+
+func envTrue(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
+// NonInteractive reports whether privilege escalation must not prompt.
+func NonInteractive() bool { return nonInteractive }
+
+// NoEscalate reports whether privilege escalation is disabled.
+func NoEscalate() bool { return noEscalate }
+
+// privilegeTarget names the command and the store path for an error.
+func privilegeTarget(fallback string) string {
+	cmd := privilegeCmd
+	if cmd == "" {
+		cmd = "trustprune"
+	}
+	path := privilegePath
+	if path == "" {
+		path = fallback
+	}
+	return fmt.Sprintf("%s: %s", cmd, path)
+}
+
+// SudoCommand returns a command that runs args as root through sudo, for the
+// callers that invoke sudo directly (macOS keychain, Darwin ssl restore).
+// In non-interactive mode sudo gets -n so it fails instead of prompting, and
+// its stdin is not a terminal. With --no-escalate args run directly, without
+// sudo. Default behavior is unchanged.
+func SudoCommand(args ...string) (*exec.Cmd, error) {
+	if len(args) == 0 {
+		return nil, fmt.Errorf("SudoCommand: empty argv")
+	}
+	if noEscalate {
+		// Run directly; see ElevatedCommand.
+		return exec.Command(args[0], args[1:]...), nil
+	}
+	if nonInteractive {
+		cmd := exec.Command("sudo", append([]string{"-n"}, args...)...)
+		cmd.Stdin = nil
+		return cmd, nil
+	}
+	return exec.Command("sudo", args...), nil
+}
+
+// PrivilegeTarget names the running command and the store path, for the
+// one-line errors of unattended runs. fallback is used when no store path
+// was recorded.
+func PrivilegeTarget(fallback string) string { return privilegeTarget(fallback) }

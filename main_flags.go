@@ -224,6 +224,25 @@ func flagVerbose() *cli.BoolFlag {
 	}
 }
 
+// flagNonInteractive and flagNoEscalate are global (persistent) flags for
+// unattended runs (issue #631). Both are accepted before or after the
+// subcommand.
+func flagNonInteractive() *cli.BoolFlag {
+	return &cli.BoolFlag{
+		Name:        "non-interactive",
+		Usage:       "never prompt for a password: run sudo with -n and fail if root is needed but unavailable (also TRUSTPRUNE_NONINTERACTIVE=1)",
+		HideDefault: true,
+	}
+}
+
+func flagNoEscalate() *cli.BoolFlag {
+	return &cli.BoolFlag{
+		Name:        "no-escalate",
+		Usage:       "never run sudo or su; fail if a change needs root and the process is not root",
+		HideDefault: true,
+	}
+}
+
 // isVerbose reports whether -v or --verbose was set on c or an ancestor.
 // urfave/cli v3 looks up both the flag name and its aliases, so either
 // form sets the same value.

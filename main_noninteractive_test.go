@@ -1,0 +1,91 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestNonInteractiveFailsFast puts a fake sudo first on PATH. It blocks for
+// 30 seconds unless it gets -n, like sudo waiting for a password. With no TTY
+// on stdin, allowlist, restore and add must exit 1 within 2 seconds in
+// non-interactive mode and with --no-escalate. Where the store is not
+// writable the command fails before sudo, which is also a fast exit 1.
+func TestNonInteractiveFailsFast(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no sudo on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("running as root: nothing escalates")
+	}
+	bin := cliBinary(t)
+	fakeDir := t.TempDir()
+	script := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"-n\" ]; then echo 'sudo: a password is required' >&2; exit 1; fi\ndone\nsleep 30\n"
+	if err := os.WriteFile(filepath.Join(fakeDir, "sudo"), []byte(script), 0o755); err != nil { //nolint:gosec // G306: the fake sudo must be executable
+		t.Fatal(err)
+	}
+	cert := filepath.Join(t.TempDir(), "allowlist.yaml")
+	if err := os.WriteFile(cert, []byte("fingerprints:\n  - \"0000000000000000000000000000000000000000000000000000000000000000\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// add needs a certificate, not an allowlist. Use a copy of a system root.
+	pemCert := filepath.Join(t.TempDir(), "cert.pem")
+	roots, _ := filepath.Glob("/etc/ssl/certs/*.pem")
+	if len(roots) == 0 {
+		t.Skip("no PEM root under /etc/ssl/certs to add")
+	}
+	data, err := os.ReadFile(roots[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pemCert, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	modes := []struct {
+		name string
+		args []string
+		env  string
+	}{
+		{"flag", []string{"--non-interactive"}, ""},
+		{"env", nil, "1"},
+		{"no-escalate", []string{"--no-escalate"}, ""},
+	}
+	commands := [][]string{
+		{"allowlist", "--file", cert},
+		{"restore"},
+		{"add", "--file", pemCert},
+	}
+	for _, mode := range modes {
+		for _, command := range commands {
+			t.Run(mode.name+"/"+command[0], func(t *testing.T) {
+				home := t.TempDir()
+				args := append(append([]string{}, mode.args...), command...)
+				cmd := exec.Command(bin, args...)
+				cmd.Stdin = nil
+				cmd.Env = append(os.Environ(),
+					"HOME="+home,
+					"PATH="+fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+					"TRUSTPRUNE_NONINTERACTIVE="+mode.env,
+				)
+				start := time.Now()
+				out, err := cmd.CombinedOutput()
+				elapsed := time.Since(start)
+				if elapsed > 2*time.Second {
+					t.Fatalf("took %s, want under 2s; output:\n%s", elapsed, out)
+				}
+				ee, ok := err.(*exec.ExitError)
+				if !ok || ee.ExitCode() != 1 {
+					t.Fatalf("err=%v, want exit 1; output:\n%s", err, out)
+				}
+				if !strings.Contains(string(out), "ERROR:") {
+					t.Errorf("output has no ERROR line:\n%s", out)
+				}
+			})
+		}
+	}
+}

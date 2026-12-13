@@ -524,11 +524,15 @@ func (s linuxStore) Restore(where string) error {
 func (s linuxStore) rebundleCerts() error {
 	var out bytes.Buffer
 
+	file.SetPrivilegePath(s.ca.dir)
 	cmd, err := file.ElevatedCommand(s.ca.refresh)
 	if err != nil {
 		return fmt.Errorf("error updating trust status: %w", err)
 	}
 	cmd.Stdout = &out
+	if file.NonInteractive() {
+		cmd.Stdin = nil
+	}
 
 	if debug {
 		fmt.Println("store/linux: updated CA certificates")
@@ -536,6 +540,9 @@ func (s linuxStore) rebundleCerts() error {
 
 	err = cmd.Run()
 	if err != nil {
+		if file.NonInteractive() || file.NoEscalate() {
+			return fmt.Errorf("error updating trust status: %s: need root to run %s; it could not run without a password prompt: %w", file.PrivilegeTarget(s.ca.dir), s.ca.refresh, err)
+		}
 		return fmt.Errorf("error updating trust status: err=%w, out=%s", err, out.String())
 	}
 	return nil

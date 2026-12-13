@@ -500,7 +500,11 @@ fi
 	if os.Getuid() == 0 {
 		cmd = exec.Command("sh", "-c", script, "ssl-install", src, dst)
 	} else {
-		cmd = exec.Command("sudo", "sh", "-c", script, "ssl-install", src, dst)
+		var serr error
+		cmd, serr = file.SudoCommand("sh", "-c", script, "ssl-install", src, dst)
+		if serr != nil {
+			return serr
+		}
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {

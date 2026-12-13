@@ -485,7 +485,10 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 			}
 
 			// mark the certificate as 'Never Trust' in the system keychain
-			cmd := exec.Command("sudo", "/usr/bin/security", "add-trusted-cert", "-d", "-r", "deny", "-p", "ssl", "-k", systemKeychain, tmp.Name())
+			cmd, serr := file.SudoCommand("/usr/bin/security", "add-trusted-cert", "-d", "-r", "deny", "-p", "ssl", "-k", systemKeychain, tmp.Name())
+			if serr != nil {
+				return serr
+			}
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				if debug {
@@ -506,13 +509,19 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 // deletes it from the System keychain, which we use as an override.
 func defaultCertTrustPolicy(certPath string, cert *x509.Certificate) error {
 	// -r unspecified removes 'Always Trust' or 'Never Trust' from entry
-	cmd := exec.Command("sudo", "security", "add-trusted-cert", "-d", "-r", "unspecified", "-k", systemKeychain, certPath)
+	cmd, serr := file.SudoCommand("security", "add-trusted-cert", "-d", "-r", "unspecified", "-k", systemKeychain, certPath)
+	if serr != nil {
+		return serr
+	}
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("remove: error removing 'Never Trust' from cert %s, err=%w", cert.Subject, err)
 	}
 
 	fp := certutil.GetHexSHA1Fingerprint(*cert)
-	cmd = exec.Command("sudo", "security", "delete-certificate", "-Z", fp, systemKeychain)
+	cmd, serr = file.SudoCommand("security", "delete-certificate", "-Z", fp, systemKeychain)
+	if serr != nil {
+		return serr
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if strings.Contains(string(out), "Unable to delete certificate matching") {
 			return nil // cert didn't exist

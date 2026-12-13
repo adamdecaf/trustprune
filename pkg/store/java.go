@@ -955,7 +955,7 @@ func (k keytool) deleteCertificate(kpath, alias string) error {
 		"-keystore", kpath,
 		"-noprompt",
 	}
-	useSudo := runtime.GOOS != "windows" && os.Getuid() != 0
+	useSudo := runtime.GOOS != "windows" && os.Getuid() != 0 && !file.NoEscalate()
 	_, err := k.runKeytool(kpath, args, useSudo)
 	return err
 }

@@ -48,10 +48,24 @@ func ElevatedCommand(args ...string) (*exec.Cmd, error) {
 		argv := absArgv(args)
 		return elevateCommand(argv[0], argv[1:]...), nil
 	}
+	if noEscalate {
+		// Run directly: it works when the process can already write, and
+		// otherwise fails at once with a permission error instead of prompting.
+		argv := absArgv(args)
+		return elevateCommand(argv[0], argv[1:]...), nil
+	}
 	if sudo, err := elevateLookPath("sudo"); err == nil {
 		// Keep bare names so sudo can apply secure_path; leave absolute
 		// paths unchanged. Never pre-resolve from the caller's PATH.
+		if nonInteractive {
+			// -n never prompts: without cached credentials sudo fails at once.
+			return elevateCommand(sudo, append([]string{"-n"}, args...)...), nil
+		}
 		return elevateCommand(sudo, args...), nil
+	}
+	if nonInteractive {
+		// su always asks for a password on a terminal.
+		return nil, fmt.Errorf("%s: need root to run %s; sudo is not on PATH and su would prompt, which --non-interactive forbids", privilegeTarget(args[0]), args[0])
 	}
 	if su, err := elevateLookPath("su"); err == nil {
 		// Place -c after the login name so FreeBSD/Darwin pass it to the

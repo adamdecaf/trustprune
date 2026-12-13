@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func withElevateHooks(t *testing.T, getuid func() int, lookPath func(string) (string, error)) {
@@ -186,5 +187,127 @@ func TestPosixJoin(t *testing.T) {
 	want := `'/bin/echo' 'a'"'"'b' 'c'`
 	if got != want {
 		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+func withPrivilegeMode(t *testing.T, nonInt, noEsc bool) {
+	t.Helper()
+	oldN, oldE, oldC, oldP := nonInteractive, noEscalate, privilegeCmd, privilegePath
+	t.Cleanup(func() {
+		nonInteractive, noEscalate, privilegeCmd, privilegePath = oldN, oldE, oldC, oldP
+	})
+	nonInteractive, noEscalate = nonInt, noEsc
+	privilegeCmd, privilegePath = "allowlist", "/etc/ssl/certs/ca-certificates.crt"
+}
+
+func lookSudoOrSu(name string) (string, error) {
+	switch name {
+	case "sudo":
+		return "/usr/bin/sudo", nil
+	case "su":
+		return "/usr/bin/su", nil
+	}
+	return "", errors.New("not found")
+}
+
+func TestElevatedCommandNonInteractiveUsesSudoDashN(t *testing.T) {
+	withElevateHooks(t, func() int { return 1000 }, lookSudoOrSu)
+	withPrivilegeMode(t, true, false)
+	cmd, err := ElevatedCommand("/usr/sbin/update-ca-certificates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cmd.Args, " "); got != "/usr/bin/sudo -n /usr/sbin/update-ca-certificates" {
+		t.Fatalf("args = %q", got)
+	}
+}
+
+func TestElevatedCommandNonInteractiveRefusesSu(t *testing.T) {
+	withElevateHooks(t, func() int { return 1000 }, func(name string) (string, error) {
+		if name == "su" {
+			return "/usr/bin/su", nil
+		}
+		return "", errors.New("not found")
+	})
+	withPrivilegeMode(t, true, false)
+	_, err := ElevatedCommand("/usr/sbin/update-ca-certificates")
+	if err == nil || !strings.Contains(err.Error(), "allowlist: /etc/ssl/certs/ca-certificates.crt") {
+		t.Fatalf("err = %v, want an error naming the command and path", err)
+	}
+}
+
+func TestElevatedCommandNoEscalateRunsDirect(t *testing.T) {
+	withElevateHooks(t, func() int { return 1000 }, lookSudoOrSu)
+	withPrivilegeMode(t, false, true)
+	cmd, err := ElevatedCommand("/usr/sbin/update-ca-certificates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cmd.Args, " "); got != "/usr/sbin/update-ca-certificates" {
+		t.Fatalf("args = %q", got)
+	}
+}
+
+func TestElevatedCommandRootUnchangedByModes(t *testing.T) {
+	withElevateHooks(t, func() int { return 0 }, lookSudoOrSu)
+	withPrivilegeMode(t, true, true)
+	cmd, err := ElevatedCommand("/usr/sbin/update-ca-certificates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cmd.Args, " "); got != "/usr/sbin/update-ca-certificates" {
+		t.Fatalf("args = %q", got)
+	}
+}
+
+func TestSetPrivilegeModeEnv(t *testing.T) {
+	withPrivilegeMode(t, false, false)
+	for _, v := range []string{"1", "true", "YES"} {
+		t.Setenv(NonInteractiveEnv, v)
+		SetPrivilegeMode(false, false, "restore")
+		if !NonInteractive() {
+			t.Errorf("%s=%q should enable non-interactive mode", NonInteractiveEnv, v)
+		}
+	}
+	for _, v := range []string{"", "0", "false"} {
+		t.Setenv(NonInteractiveEnv, v)
+		SetPrivilegeMode(false, false, "restore")
+		if NonInteractive() {
+			t.Errorf("%s=%q should not enable non-interactive mode", NonInteractiveEnv, v)
+		}
+	}
+	SetPrivilegeMode(true, true, "add")
+	if !NonInteractive() || !NoEscalate() {
+		t.Fatal("flags should enable both modes")
+	}
+}
+
+// TestElevatedCommandNonInteractiveFakeSudo runs a fake sudo that blocks for
+// 30 seconds unless it is given -n, the way sudo waits for a password. In
+// non-interactive mode the command must fail at once.
+func TestElevatedCommandNonInteractiveFakeSudo(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"-n\" ]; then echo 'sudo: a password is required' >&2; exit 1; fi\ndone\nsleep 30\n"
+	fake := filepath.Join(dir, "sudo")
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil { //nolint:gosec // G306: the fake sudo must be executable
+		t.Fatal(err)
+	}
+	withElevateHooks(t, func() int { return 1000 }, func(name string) (string, error) {
+		if name == "sudo" {
+			return fake, nil
+		}
+		return "", errors.New("not found")
+	})
+	withPrivilegeMode(t, true, false)
+	cmd, err := ElevatedCommand("/usr/sbin/update-ca-certificates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := cmd.Run(); err == nil {
+		t.Fatal("fake sudo without cached credentials should fail")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("sudo took %s, want under 2s", elapsed)
 	}
 }
