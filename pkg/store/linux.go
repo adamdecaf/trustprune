@@ -685,6 +685,20 @@ func (s linuxStore) Restore(where string) error {
 		return nil
 	}
 
+	// On Fedora/RHEL and Arch the add directory is inside the tree this
+	// restore swaps, so take the same lock adds take, to serialize restore
+	// with add (issue #631).
+	if s.ca.add != "" {
+		if err := os.MkdirAll(s.ca.add, linuxPublicDirPerms); err != nil { //nolint:gosec // G301: system CA add dir is world-traversable by design
+			return fmt.Errorf("create certificate add directory %s: %w", s.ca.add, err)
+		}
+		unlock, err := lockAddDir(s.ca.add)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+
 	// Mirror into a sibling temp dir, then swap into place. A failed copy
 	// must leave the live CA directory untouched.
 	tmp := s.ca.dir + ".restore-tmp"

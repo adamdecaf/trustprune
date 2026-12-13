@@ -162,6 +162,7 @@ func TestAddedFilesRollbackLeavesLaterWriter(t *testing.T) {
 }
 
 func TestLockAddDirExcludesSecondLocker(t *testing.T) {
+	t.Setenv(file.NonInteractiveEnv, "")
 	dir := t.TempDir()
 	unlock, err := lockAddDir(dir)
 	if err != nil {
@@ -288,6 +289,7 @@ func TestWriteCertAtomic(t *testing.T) {
 // TestInteractiveAddWaitsForAddLock checks that an interactive add takes the
 // same add-directory lock as an unattended one.
 func TestInteractiveAddWaitsForAddLock(t *testing.T) {
+	t.Setenv(file.NonInteractiveEnv, "")
 	s := linuxTestStore(t)
 	file.SetPrivilegeMode(false, false, "add")
 	t.Cleanup(func() { file.SetPrivilegeMode(false, false, "") })
@@ -331,4 +333,29 @@ func testCertForAdd(t *testing.T) *x509.Certificate {
 		t.Fatal(err)
 	}
 	return cert
+}
+
+// TestRestoreWaitsForAddLock checks that a Linux restore takes the same
+// add-directory lock as add.
+func TestRestoreWaitsForAddLock(t *testing.T) {
+	t.Setenv(file.NonInteractiveEnv, "")
+	s := linuxTestStore(t)
+	if err := s.Backup(); err != nil {
+		t.Skipf("backup unavailable: %v", err)
+	}
+	unlock, err := lockAddDir(s.ca.add)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := addLockWait
+	addLockWait = 150 * time.Millisecond
+	t.Cleanup(func() { addLockWait = old })
+	err = s.Restore("")
+	if err == nil || !strings.Contains(err.Error(), "cannot lock") {
+		t.Fatalf("restore while add lock held: err=%v, want a lock error", err)
+	}
+	unlock()
+	if err := s.Restore(""); err != nil {
+		t.Fatalf("restore after release: %v", err)
+	}
 }
