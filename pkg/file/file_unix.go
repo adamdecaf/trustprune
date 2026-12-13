@@ -98,5 +98,5 @@ func privilegeCopyError(dst string, err error, stderr string) error {
 	if detail := strings.TrimSpace(stderr); detail != "" {
 		msg += ": " + strings.Join(strings.Fields(detail), " ")
 	}
-	return fmt.Errorf("%s: %s", msg, err)
+	return fmt.Errorf("%s: %v", msg, err) //nolint:errorlint // %v on purpose: a wrapped *exec.ExitError satisfies cli.ExitCoder
 }
