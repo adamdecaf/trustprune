@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -122,6 +123,9 @@ func TestWebAllowlistGenRefusesBeforeScanning(t *testing.T) {
 
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "web_allowlist_gen")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", bin, "web_allowlist_gen.go")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
