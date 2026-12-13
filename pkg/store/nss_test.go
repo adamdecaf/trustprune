@@ -280,15 +280,20 @@ func TestNSSRestore_Cert9PrintsRestartHint(t *testing.T) {
 
 	s := NssStore("firefox-test", "0", nssdbDir).(nssStore)
 	nssStampSource(t, backup, nssdbDir)
-	old := os.Stdout
+	oldOut, oldErr := os.Stdout, os.Stderr
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.Stdout = w
+	er, ew, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout, os.Stderr = w, ew
 	err = s.Restore(backup)
 	_ = w.Close()
-	os.Stdout = old
+	_ = ew.Close()
+	os.Stdout, os.Stderr = oldOut, oldErr
 	if err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
@@ -296,8 +301,16 @@ func TestNSSRestore_Cert9PrintsRestartHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(out, []byte("Restart Firefox-test")) {
-		t.Fatalf("expected restart hint after cert9 restore, got %q", out)
+	errOut, err := io.ReadAll(er)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Restore is silent on stdout by default; the restart hint goes to stderr.
+	if len(out) != 0 {
+		t.Fatalf("restore should print nothing on stdout, got %q", out)
+	}
+	if !bytes.Contains(errOut, []byte("Restart Firefox-test")) {
+		t.Fatalf("expected restart hint on stderr after cert9 restore, got %q", errOut)
 	}
 }
 

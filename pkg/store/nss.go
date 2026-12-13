@@ -19,6 +19,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -131,11 +132,16 @@ func containsCertdb(where string) bool {
 
 // notifyRestart prints a one-shot restart hint for the app using this store.
 func (s nssStore) notifyRestart() {
+	s.notifyRestartTo(os.Stdout)
+}
+
+// notifyRestartTo prints the one-shot restart hint to w.
+func (s nssStore) notifyRestartTo(w io.Writer) {
 	if AllowlistCountOnly() {
 		return
 	}
 	s.notify.Do(func() {
-		fmt.Printf("Restart %s to refresh certificate trust\n", titleASCII(s.nssType))
+		fmt.Fprintf(w, "Restart %s to refresh certificate trust\n", titleASCII(s.nssType))
 	})
 }
 
@@ -728,7 +734,8 @@ func (s nssStore) Restore(where string) error {
 	}
 	// File-level restore can leave a running app on the previous inode even
 	// for shared DB (cert9.db), so always hint a restart after a successful swap.
-	s.notifyRestart()
+	// Restore prints nothing on stdout by default, so the hint goes to stderr.
+	s.notifyRestartTo(os.Stderr)
 	return nil
 }
 
