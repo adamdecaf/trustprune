@@ -214,8 +214,21 @@ func TestFoxitStoreRefusesWithoutWriting(t *testing.T) {
 	}
 
 	certs, err := s.List(nil)
-	if !errors.Is(err, ErrFoxitGuideOnly) || certs != nil {
-		t.Fatalf("list certs=%v err=%v", certs, err)
+	if certs != nil {
+		t.Fatalf("list certs=%v", certs)
+	}
+	if !detectFoxit().Found {
+		// Not installed: list reports the missing store, not the guide.
+		want := "foxit: store not found: no Foxit PDF Editor or Reader installation"
+		if !errors.Is(err, ErrStoreNotFound) || err.Error() != want {
+			t.Fatalf("list without Foxit: %v, want %q wrapping ErrStoreNotFound", err, want)
+		}
+	} else if !errors.Is(err, ErrFoxitGuideOnly) {
+		t.Fatalf("list err=%v", err)
+	}
+	guide := err
+	if !detectFoxit().Found {
+		guide = ErrFoxitGuideOnly
 	}
 	for _, phrase := range []string{
 		"guide only",
@@ -231,7 +244,7 @@ func TestFoxitStoreRefusesWithoutWriting(t *testing.T) {
 		"HKCU\\Software\\Policies\\Foxit\\PDFEditor",
 		"value names are unverified",
 	} {
-		if !strings.Contains(err.Error(), phrase) {
+		if !strings.Contains(guide.Error(), phrase) {
 			t.Errorf("guide missing %q", phrase)
 		}
 	}

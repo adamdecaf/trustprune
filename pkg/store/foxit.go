@@ -212,7 +212,16 @@ func (foxitStore) GetInfo() *Info {
 }
 
 func (foxitStore) List(*ListOptions) ([]*x509.Certificate, error) {
-	return nil, ErrFoxitGuideOnly
+	return nil, foxitListError()
+}
+
+// foxitListError is the guide when Foxit is installed. When no Foxit
+// install is found, list reports the missing store like any other app.
+func foxitListError() error {
+	if !detectFoxit().Found {
+		return storeNotFound("foxit", "Foxit PDF Editor or Reader installation", "", "")
+	}
+	return ErrFoxitGuideOnly
 }
 
 func (foxitStore) Add([]*x509.Certificate) error {

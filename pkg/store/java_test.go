@@ -203,7 +203,7 @@ func TestGetKeystorePath_JavaHomeMissingCacerts(t *testing.T) {
 		relativeKeystorePaths: []string{"lib/security/cacerts"},
 	}
 	_, err := k.getKeystorePath()
-	if err == nil || !strings.Contains(err.Error(), "has no cacerts") {
+	if err == nil || !strings.Contains(err.Error(), "no cacerts at") {
 		t.Fatalf("expected missing cacerts error, got %v", err)
 	}
 }

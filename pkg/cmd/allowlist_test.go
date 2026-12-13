@@ -164,7 +164,7 @@ func TestAllowlist_NoBackupRefusesBeforeWrite(t *testing.T) {
 					if !errors.Is(err, store.ErrChromeRootStoreReadOnly) {
 						t.Fatalf("got %v, want ErrChromeRootStoreReadOnly", err)
 					}
-				} else if app == "java" && (strings.Contains(err.Error(), "never found java") || strings.Contains(err.Error(), "has no cacerts")) {
+				} else if app == "java" && (strings.Contains(err.Error(), "never found java") || strings.Contains(err.Error(), "no cacerts at")) {
 					// No JDK keystore on this machine: still refused, nothing written.
 					t.Logf("java refused without a keystore: %v", err)
 				} else {

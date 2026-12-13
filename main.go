@@ -108,6 +108,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 
 	store.SetDryRun(false)
 	store.SetDryRunVerbose(false)
+	store.SetVerbose(false)
 	store.SetForceRestore(false)
 	store.SetAllowlistCountOnly(false)
 	store.ResetAllowlistStats()
@@ -256,6 +257,9 @@ func withTrace(st *runState, fn cli.ActionFunc) cli.ActionFunc {
 		if st.traceErr != nil {
 			return st.traceErr
 		}
+		// Every command sets -v here, so missing-store errors add their
+		// setup hint with -v whichever command opened the store.
+		store.SetVerbose(isVerbose(c))
 		return fn(ctx, c)
 	}
 }

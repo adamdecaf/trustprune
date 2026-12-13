@@ -154,7 +154,7 @@ func TestJavaStorePathListUsesOverride(t *testing.T) {
 	if err == nil {
 		return
 	}
-	if strings.Contains(err.Error(), "never found java") || strings.Contains(err.Error(), "has no cacerts") {
+	if strings.Contains(err.Error(), "never found java") || strings.Contains(err.Error(), "no cacerts at") {
 		t.Fatalf("discovery ran instead of the -store path: %v", err)
 	}
 }

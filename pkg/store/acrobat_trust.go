@@ -29,7 +29,7 @@ const acrobatNotFoundLooked = "Acrobat or Reader registry key, preferences plist
 // key, no plist, and no address book is found. It wraps ErrStoreNotFound and
 // names the app and what was looked for, like every other missing store.
 func errAcrobatNotInstalled() error {
-	return fmt.Errorf("acrobat: %w: no %s", ErrStoreNotFound, acrobatNotFoundLooked)
+	return storeNotFound("acrobat", acrobatNotFoundLooked, "", "")
 }
 
 const acrobatTrustReportHeader = "acrobat trust settings (read only):"
