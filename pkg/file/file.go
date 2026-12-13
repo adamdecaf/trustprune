@@ -257,14 +257,14 @@ func SudoCommand(args ...string) (*exec.Cmd, error) {
 	}
 	if noEscalate {
 		// Run directly; see ElevatedCommand.
-		return exec.Command(args[0], args[1:]...), nil
+		return exec.Command(args[0], args[1:]...), nil //nolint:gosec // G204: same fixed argv the callers passed to sudo before
 	}
 	if nonInteractive {
-		cmd := exec.Command("sudo", append([]string{"-n"}, args...)...)
+		cmd := exec.Command("sudo", append([]string{"-n"}, args...)...) //nolint:gosec // G204: argv comes from internal callers, as before
 		cmd.Stdin = nil
 		return cmd, nil
 	}
-	return exec.Command("sudo", args...), nil
+	return exec.Command("sudo", args...), nil //nolint:gosec // G204: argv comes from internal callers, as before
 }
 
 // PrivilegeTarget names the running command and the store path, for the

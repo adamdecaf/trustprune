@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,7 +79,9 @@ func TestNonInteractiveFailsFast(t *testing.T) {
 				if elapsed > 2*time.Second {
 					t.Fatalf("took %s, want under 2s; output:\n%s", elapsed, out)
 				}
-				ee, ok := err.(*exec.ExitError)
+				var ee *exec.ExitError
+				ok := errors.As(err, &ee)
+
 				if !ok || ee.ExitCode() != 1 {
 					t.Fatalf("err=%v, want exit 1; output:\n%s", err, out)
 				}
