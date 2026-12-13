@@ -84,6 +84,12 @@ func printRestoreSuccess(s restoreTarget, where string) {
 		fmt.Println("dry-run: no changes made")
 		return
 	}
+	// By default restore prints nothing on success, so the path lookup,
+	// which can start version subprocesses, is skipped. The sentence is
+	// kept behind -v.
+	if !store.Verbose() {
+		return
+	}
 	path := ""
 	if info := s.GetInfo(); info != nil {
 		path = strings.TrimSpace(info.Path)
@@ -95,11 +101,6 @@ func printRestoreSuccess(s restoreTarget, where string) {
 		if latest, err := s.GetLatestBackup(); err == nil {
 			path = strings.TrimSpace(latest)
 		}
-	}
-	// By default restore prints nothing on success. The sentence is kept
-	// behind -v.
-	if !store.Verbose() {
-		return
 	}
 	if path == "" {
 		fmt.Println(restoreSuccessPrefix)
