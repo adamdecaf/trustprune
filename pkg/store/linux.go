@@ -207,7 +207,7 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 // could not be undone.
 func (a *addedFiles) fail(err error) error {
 	if left := a.rollback(); len(left) > 0 {
-		return fmt.Errorf("%v; could not undo the added certificate files, left in place: %s", err, strings.Join(left, ", "))
+		return fmt.Errorf("%v; could not undo the added certificate files, left in place: %s", err, strings.Join(left, ", ")) //nolint:errorlint // %v on purpose: a wrapped *exec.ExitError satisfies cli.ExitCoder
 	}
 	return err
 }
@@ -331,7 +331,7 @@ const addTempPrefix = ".trustprune-add-"
 // directory, so a failed write never leaves a partial file at path.
 func writeCertAtomic(path string, body []byte) error {
 	perms := os.FileMode(file.TempFilePermissions)
-	if st, err := os.Stat(path); err == nil {
+	if st, err := os.Stat(path); err == nil { //nolint:gosec // G703: path is the store add directory plus a fingerprint
 		perms = st.Mode().Perm()
 	}
 	return writeFileAtomic(path, body, perms)
@@ -349,7 +349,7 @@ func writeFileAtomic(path string, body []byte, mode os.FileMode) (err error) {
 	defer func() {
 		if err != nil {
 			_ = tmp.Close()
-			_ = os.Remove(name)
+			_ = os.Remove(name) //nolint:gosec // G703: temp file created in the store add directory
 		}
 	}()
 	if _, err = tmp.Write(body); err != nil {
@@ -364,7 +364,7 @@ func writeFileAtomic(path string, body []byte, mode os.FileMode) (err error) {
 	if err = tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, path)
+	return os.Rename(name, path) //nolint:gosec // G703: both paths are in the store add directory
 }
 
 // addLockWait bounds how long an add waits for another one.
