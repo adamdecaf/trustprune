@@ -83,7 +83,7 @@ To disable a system CA, open **Settings > Security > Encryption & credentials > 
 
 ## Foxit
 
-`--app foxit` detects Foxit PDF Editor and Foxit PDF Reader on Windows and macOS. When one is installed, `trustprune apps` reports `guide only`. `list`, `add`, `allowlist`, `backup`, `restore`, and `connect` print where Foxit trust comes from and exit 1. They do not read or write a Foxit trust list, and `--dry-run` does not plan a change. When no Foxit install is found, `list --app foxit` and `connect --app foxit` exit 1 with `ERROR: foxit: store not found: no Foxit PDF Editor or Reader installation` instead of the guide, and print the guide otherwise.
+`--app foxit` detects Foxit PDF Editor and Foxit PDF Reader on Windows and macOS. When one is installed, `trustprune apps` reports `guide only`. `list`, `add`, `allowlist`, `backup`, `restore`, and `connect` print where Foxit trust comes from and exit 1. They do not read or write a Foxit trust list, and `--dry-run` does not plan a change. When no Foxit install is found, `list --app foxit` exits 1 with `ERROR: foxit: store not found: no Foxit PDF Editor or Reader installation` and `connect --app foxit` exits 1 with `ERROR: problem getting certs for "foxit": foxit: store not found: no Foxit PDF Editor or Reader installation`, instead of the guide, and both print the guide otherwise.
 
 Trust comes from the local Trusted Certificates list (**Protect > Sign & Certify > Trusted Certificates**), from Foxit Approved Trust List (FATL) downloads into that list, from European Union Trusted Lists (EUTL) downloads on Mac, and on Windows from the Windows certificate store when Windows Integration is on.
 
