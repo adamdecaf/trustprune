@@ -15,6 +15,7 @@
 package file
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -292,11 +293,11 @@ func PrivilegeFailure(target string, ranSudo bool, err error, detail string) err
 	}
 	switch {
 	case !ranSudo && noEscalate && os.Getuid() != 0:
-		return fmt.Errorf("%s: the privileged step failed and --no-escalate is set, so sudo was not tried: %v%s", target, err, suffix)
+		return errors.New(fmt.Sprintf("%s: the privileged step failed and --no-escalate is set, so sudo was not tried: %v%s", target, err, suffix))
 	case ranSudo && SudoRefused(d):
-		return fmt.Errorf("%s: need root; sudo could not run without a password: %v%s", target, err, suffix)
+		return errors.New(fmt.Sprintf("%s: need root; sudo could not run without a password: %v%s", target, err, suffix))
 	default:
-		return fmt.Errorf("%s: the privileged step failed: %v%s", target, err, suffix)
+		return errors.New(fmt.Sprintf("%s: the privileged step failed: %v%s", target, err, suffix))
 	}
 }
 
