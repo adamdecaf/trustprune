@@ -169,7 +169,7 @@ func TestLockAddDirExcludesSecondLocker(t *testing.T) {
 	// A second locker in this process is independent only across processes for
 	// flock, so hold the lock from a child process instead.
 	cmd := exec.Command(os.Args[0], "-test.run=TestLockAddDirHelperProcess")
-	cmd.Env = append(os.Environ(), "TRUSTPRUNE_LOCK_HELPER="+filepath.Join(dir, addLockName))
+	cmd.Env = append(os.Environ(), "TRUSTPRUNE_LOCK_HELPER="+dir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("helper: %v\n%s", err, out)
@@ -185,12 +185,12 @@ func TestLockAddDirExcludesSecondLocker(t *testing.T) {
 		t.Fatalf("lock after release: %v", err)
 	}
 	unlock2()
-	st, err := os.Stat(filepath.Join(dir, addLockName))
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != 0o600 {
-		t.Errorf("lock file mode = %o, want 600", st.Mode().Perm())
+	if len(entries) != 0 {
+		t.Errorf("locking should not create files in the add directory, found %d", len(entries))
 	}
 }
 
@@ -202,7 +202,7 @@ func TestLockAddDirHelperProcess(t *testing.T) {
 		t.Skip("helper process only")
 	}
 	addLockWait = 150 * time.Millisecond
-	_, err := lockAddDir(filepath.Dir(path))
+	_, err := lockAddDir(path)
 	if err != nil {
 		fmt.Println("blocked")
 		return

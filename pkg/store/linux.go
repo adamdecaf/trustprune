@@ -150,7 +150,7 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 		}
 	}
 
-	// Unattended adds serialize on a lock in the add directory, so two
+	// Unattended adds serialize on an advisory lock on the add directory, so two
 	// overlapping runs cannot undo each other's files (issue #631).
 	if len(certs) > 0 && file.Unattended() {
 		unlock, err := lockAddDir(s.ca.add)
@@ -297,20 +297,18 @@ func (a *addedFiles) rollback() []string {
 	return left
 }
 
-// addLockName is the lock file for unattended adds, inside the add directory.
-const addLockName = ".trustprune.lock"
-
 // addLockWait bounds how long an unattended add waits for another one.
 var addLockWait = 30 * time.Second
 
-// lockAddDir takes an exclusive advisory lock on addLockName in dir and
-// returns the function that releases it. It waits up to addLockWait, then
-// fails with a one-line error. The lock is released when the process exits.
+// lockAddDir takes an exclusive advisory lock on the add directory itself and
+// returns the function that releases it. Locking the directory needs no lock
+// file, so nothing new appears in the store for list, backup or refresh to
+// pick up. It waits up to addLockWait, then fails with a one-line error. The
+// lock is released when the process exits.
 func lockAddDir(dir string) (func(), error) {
-	path := filepath.Join(dir, addLockName)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // G304: fixed name in the store's add directory
+	f, err := os.Open(dir) //nolint:gosec // G304: the store's own add directory
 	if err != nil {
-		return nil, fmt.Errorf("cannot lock %s for an unattended add: %v", path, err)
+		return nil, fmt.Errorf("cannot lock %s for an unattended add: %v", dir, err)
 	}
 	deadline := time.Now().Add(addLockWait)
 	for {
@@ -323,7 +321,7 @@ func lockAddDir(dir string) (func(), error) {
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
 			_ = f.Close()
-			return nil, fmt.Errorf("cannot lock %s for an unattended add: %v", path, err)
+			return nil, fmt.Errorf("cannot lock %s for an unattended add: %v", dir, err)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
