@@ -55,6 +55,10 @@ type dialFailure struct {
 func classifyDialError(err error) dialFailure {
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
+		// A lookup that timed out says nothing about whether the name exists.
+		if dnsErr.IsTimeout {
+			return dialFailure{class: failUnreachable, detail: "name lookup timed out"}
+		}
 		return dialFailure{class: failResolve, detail: "name does not resolve"}
 	}
 

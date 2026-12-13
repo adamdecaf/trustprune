@@ -153,21 +153,25 @@ type chain []*x509.Certificate
 
 // Grab the stored root certificate
 func (c chain) getRoot(dnsName string, sysRoots *x509.CertPool) *x509.Certificate {
+	root, _ := c.getRootErr(dnsName, sysRoots)
+	return root
+}
+
+// getRootErr is getRoot and also returns why the chain did not verify.
+func (c chain) getRootErr(dnsName string, sysRoots *x509.CertPool) (*x509.Certificate, error) {
 	leaf := c.getLeaf()
 	chains, err := leaf.Verify(x509.VerifyOptions{
 		DNSName:       dnsName,
 		Intermediates: c.asCertPool(),
 		Roots:         sysRoots,
 	})
-
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "WARNING: Unable to find chain for %s, err=%v\n", dnsName, err)
-		return nil
+		return nil, err
 	}
 
 	// return root from first chain
 	chain := chains[0]
-	return chain[len(chain)-1]
+	return chain[len(chain)-1], nil
 }
 
 func (c chain) asCertPool() *x509.CertPool {
@@ -202,6 +206,15 @@ func FindCAs(urls []*url.URL, sysRoots *x509.CertPool) ([]*CA, error) {
 // that name, and DNS and handshake timings. A nil stats keeps dialing
 // and output the same as FindCAs.
 func FindCAsWithStats(urls []*url.URL, sysRoots *x509.CertPool, stats *ScanStats) ([]*CA, error) {
+	cas, _, err := FindCAsWithSkips(urls, sysRoots, stats)
+	return cas, err
+}
+
+// FindCAsWithSkips is FindCAsWithStats and also returns how many hosts were
+// skipped, by reason. Each skipped host also prints one "skip <host>: <reason>"
+// line on stderr. A skipped host never adds a root.
+func FindCAsWithSkips(urls []*url.URL, sysRoots *x509.CertPool, stats *ScanStats) ([]*CA, *SkippedHosts, error) {
+	skips := &SkippedHosts{}
 	// setup worker pool
 	workers := newgate(maxWorkers)
 
@@ -230,7 +243,7 @@ func FindCAsWithStats(urls []*url.URL, sysRoots *x509.CertPool, stats *ScanStats
 			defer workers.done()
 			// The progress line used to sit after the early returns, so a
 			// failed dial or a chain with no root did not print it.
-			if scanHTTPSHost(&authorities, u, dnsName, sysRoots, stats) && i >= 1000 && i%1000 == 0 {
+			if scanHTTPSHostSkips(&authorities, u, dnsName, sysRoots, stats, skips) && i >= 1000 && i%1000 == 0 {
 				fmt.Printf("Processed %d/%d urls\n", i, len(urls))
 			}
 		}(workers, urls[i], i)
@@ -238,13 +251,18 @@ func FindCAsWithStats(urls []*url.URL, sysRoots *x509.CertPool, stats *ScanStats
 
 	wg.Wait()
 	stats.setRoots(len(authorities.items))
-	return authorities.items, nil
+	return authorities.items, skips, nil
 }
 
 // scanHTTPSHost records dnsName on a CA, dialing when no recorded CA
 // already signs it. The bool is true when the URL reached the progress
 // line: a recorded CA, or a new chain whose root was stored.
 func scanHTTPSHost(authorities *CAs, u *url.URL, dnsName string, sysRoots *x509.CertPool, stats *ScanStats) bool {
+	return scanHTTPSHostSkips(authorities, u, dnsName, sysRoots, stats, nil)
+}
+
+// scanHTTPSHostSkips is scanHTTPSHost and counts a skipped host in skips.
+func scanHTTPSHostSkips(authorities *CAs, u *url.URL, dnsName string, sysRoots *x509.CertPool, stats *ScanStats, skips *SkippedHosts) bool {
 	cas := authorities.findSigners(dnsName)
 	if len(cas) == 0 {
 		// We didn't find an existing CA, so we need to get one
@@ -252,13 +270,24 @@ func scanHTTPSHost(authorities *CAs, u *url.URL, dnsName string, sysRoots *x509.
 		if len(chain) == 0 {
 			// didn't find chain, but that's not a huge deal as
 			// the remote endpoint could be unreachable
-			reportSkippedHost(dnsName, fail)
+			// Name the endpoint as given, so two ports on one host print
+			// two different lines.
+			reportSkippedHost(u.Host, fail)
+			if fail == nil {
+				skips.note(failTLS)
+			} else {
+				skips.note(fail.class)
+			}
 			return false
 		}
 
 		// With a new chain, find it's root and cache that
-		root := chain.getRoot(dnsName, sysRoots)
+		root, err := chain.getRootErr(dnsName, sysRoots)
 		if root == nil {
+			// The server answered, but its chain does not end in a root of
+			// the scan's trust store. Skip it like any other host.
+			reportSkippedHost(u.Host, &dialFailure{class: failUntrusted, detail: "certificate chain does not verify: " + err.Error()})
+			skips.note(failUntrusted)
 			return false
 		}
 
@@ -282,23 +311,16 @@ func getChain(u *url.URL, roots *x509.CertPool, stats *ScanStats) chain {
 	return c
 }
 
-// reportSkippedHost says why a host was left out. A name that does not
-// resolve is counted in --stats and printed only under DEBUG. A server with
-// a certificate that does not verify, such as one from a private root, is a
-// note. Anything else is a warning that names the reason.
+// reportSkippedHost prints one "skip <host>: <reason>" line on stderr for a
+// host, or host:port, that was left out, whatever the reason: a name that does not resolve,
+// an unreachable server, a certificate that does not verify, or another TLS
+// error.
 func reportSkippedHost(host string, fail *dialFailure) {
-	switch {
-	case fail == nil:
-		fmt.Fprintf(os.Stderr, "WARNING: Unable to get certificates for %s\n", host)
-	case fail.class == failResolve:
-		if debug {
-			fmt.Printf("allowlist/gen: skipping %s: %s\n", host, fail.detail)
-		}
-	case fail.class == failUntrusted:
-		fmt.Fprintf(os.Stderr, "NOTE: skipping %s: %s\n", host, fail.detail)
-	default:
-		fmt.Fprintf(os.Stderr, "WARNING: Unable to get certificates for %s: %s\n", host, fail.detail)
+	reason := "no certificates returned"
+	if fail != nil {
+		reason = fail.detail
 	}
+	fmt.Fprintf(os.Stderr, "skip %s: %s\n", host, reason)
 }
 
 // getChainReason is getChain and also returns why a dial failed. The

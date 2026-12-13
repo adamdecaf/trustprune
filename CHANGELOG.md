@@ -16,6 +16,8 @@
 
 ### Changed
 
+- `gen-allowlist` prints one `skip <host>: <reason>` line on stderr for every host it cannot read, instead of a `NOTE:` for an untrusted certificate and a `WARNING: Unable to get certificates` for other failures. A name that does not resolve now prints that line too, without `DEBUG=1`, so a typo or a stale history host is visible. After the scan a `skipped N hosts: does not resolve 2, unreachable 1, ...` line gives the counts by reason, and the "unable to find any CAs" error ends with the same counts. A skipped host still adds no root, and `--stats` keeps its `failed by reason:` line.
+
 - A missing okular or poppler NSS database now fails in the shared missing-store form, `<app>: store not found: no NSS database at <path>`, and the error wraps `store.ErrStoreNotFound`. The hint `run Firefox once or create one with certutil -N -d sql:<path>` is added only with `-v`. `list --app foxit` and `connect --app foxit` report `foxit: store not found: no Foxit PDF Editor or Reader installation` when no Foxit install is found, instead of printing the Foxit pruning guide, and print the guide otherwise.
 
 - `list --ui web` has an Appearance button that cycles through system, light, and dark and names the selected mode, for example `Appearance: system`. Choosing system clears this port's saved choice in `localStorage` and saves `system` in the shared cookie, which every local port sees, so the page follows the system appearance again. A missing saved choice means system. The button used to switch only between light and dark, and once a choice was saved there was no way back to the system appearance.

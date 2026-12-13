@@ -119,13 +119,19 @@ func GenerateAllowlist(opts GenerateAllowlistOptions) error {
 	}
 
 	// Generate allowlist and write to file.
-	authorities, err := gen.FindCAsWithStats(accum, nil, stats)
+	authorities, skipped, err := gen.FindCAsWithSkips(accum, nil, stats)
 	if err != nil {
 		return err
 	}
 
 	if len(authorities) == 0 {
+		if skipped.Total() > 0 {
+			return fmt.Errorf("unable to find any CA's from %d urls retrieved (%s)", len(accum), skipped)
+		}
 		return fmt.Errorf("unable to find any CA's from %d urls retrieved", len(accum))
+	}
+	if skipped.Total() > 0 {
+		fmt.Fprintln(os.Stderr, skipped)
 	}
 
 	// prep summary. Denylisted CAs are omitted from the table and the file.
