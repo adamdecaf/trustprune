@@ -168,7 +168,7 @@ func TestLockAddDirExcludesSecondLocker(t *testing.T) {
 
 	// A second locker in this process is independent only across processes for
 	// flock, so hold the lock from a child process instead.
-	cmd := exec.Command(os.Args[0], "-test.run=TestLockAddDirHelperProcess")
+	cmd := exec.Command(os.Args[0], "-test.run=TestLockAddDirHelperProcess") //nolint:gosec // G702: re-executes this test binary
 	cmd.Env = append(os.Environ(), "TRUSTPRUNE_LOCK_HELPER="+dir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

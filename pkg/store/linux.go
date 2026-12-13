@@ -308,7 +308,7 @@ var addLockWait = 30 * time.Second
 func lockAddDir(dir string) (func(), error) {
 	f, err := os.Open(dir) //nolint:gosec // G304: the store's own add directory
 	if err != nil {
-		return nil, fmt.Errorf("cannot lock %s for an unattended add: %v", dir, err)
+		return nil, fmt.Errorf("cannot lock %s for an unattended add: %v", dir, err) //nolint:errorlint // %v on purpose: keep the error text one line and not an *os.PathError chain
 	}
 	deadline := time.Now().Add(addLockWait)
 	for {
@@ -321,7 +321,7 @@ func lockAddDir(dir string) (func(), error) {
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
 			_ = f.Close()
-			return nil, fmt.Errorf("cannot lock %s for an unattended add: %v", dir, err)
+			return nil, fmt.Errorf("cannot lock %s for an unattended add: %v", dir, err) //nolint:errorlint // %v on purpose: keep the error text one line and not an *os.PathError chain
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
