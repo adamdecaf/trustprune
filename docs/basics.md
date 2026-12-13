@@ -324,11 +324,13 @@ To capture a backup:
 
 ```
 $ trustprune backup
-Backup completed successfully: /home/you/.trustprune/linux/1513034181
+/home/you/.trustprune/linux/1513034181
 
 $ trustprune backup --app java
-Backup completed successfully: /home/you/.trustprune/java/cacerts-1513034181.bck
+/home/you/.trustprune/java/cacerts-1513034181.bck
 ```
+
+On success, `backup` prints only the backup path and `restore` prints nothing. With `-v`, both print the `completed successfully` sentence and the path.
 
 Backups can be used as restore points.
 
