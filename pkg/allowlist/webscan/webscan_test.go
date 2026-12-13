@@ -349,6 +349,8 @@ func TestCoverageComment(t *testing.T) {
 		{1000, 1000, "This is a complete scan of the source list (1000 names), not a top-1-million list."},
 		{1000000, 1000000, "This is a complete scan of the source list (1000000 names)."},
 		{1000000, 0, "It covers popular names only, not every CA in use. Take a backup before applying it."},
+		{1000000, 2500000, "This is a scan of the first 1000000 names of a source list of 2500000."},
+		{1000000, 2500000, "It covers popular names only, not every CA in use. Take a backup before applying it."},
 		{50000, 0, "This is a large sample of the source list, not a full top-1-million scan."},
 	}
 	for _, tc := range cases {
@@ -507,7 +509,6 @@ func TestYAMLHandshakesAndRegenerate(t *testing.T) {
 		ListName: "Tranco", ListID: "TESTID", N: 1000000, ListTotal: 1000000,
 		Success: 700000, Handshakes: 800000, Threshold: 1,
 		RegenerateTarget: "top1m-allowlist",
-		RegenerateOut:    "docs/downloads/allowlists/top1m.yaml",
 		Roots:            []RootCount{{SHA256: "aa", Sites: 1}},
 	}
 	out := string(rep.YAML())
@@ -515,14 +516,18 @@ func TestYAMLHandshakesAndRegenerate(t *testing.T) {
 		"# Sites scanned: 1000000\n",
 		"# TLS handshakes completed: 800000\n",
 		"# Successful verifications: 700000\n",
-		"# Regenerate: make top1m-allowlist\n",
-		"-out docs/downloads/allowlists/top1m.yaml\n",
+		"# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=<id> LIST_DATE=<date>\n",
 		"popular names only",
 		"Roots on a built-in denylist or blocklist are omitted.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
+	}
+	// A top-1M header does not print a bare go run line that would drop the
+	// rate, size guard and list provenance.
+	if strings.Contains(out, "go run") {
+		t.Errorf("top1m header should not print a go run alternative:\n%s", out)
 	}
 	// The default header is unchanged for existing baselines.
 	def := string((Report{N: 10, Success: 3, Threshold: 1}).YAML())

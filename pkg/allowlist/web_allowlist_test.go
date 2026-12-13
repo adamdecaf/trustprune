@@ -17,7 +17,10 @@ package allowlist
 import (
 	"bytes"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist/webscan"
@@ -107,5 +110,59 @@ func TestWebAllowlistIsSubsetOfMozillaRoots(t *testing.T) {
 		if !bytes.Contains(rawYAML, []byte("#   "+fp)) {
 			t.Errorf("missing per-root count for %s", fp)
 		}
+	}
+}
+
+// TestWebAllowlistGenRefusesBeforeScanning builds the generator and checks
+// that bad settings stop it before it reads the trust store, opens a
+// checkpoint or dials a host. The names use the reserved .invalid TLD, so a
+// scan that did start could not reach a real site.
+func TestWebAllowlistGenRefusesBeforeScanning(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "web_allowlist_gen")
+	build := exec.Command("go", "build", "-o", bin, "web_allowlist_gen.go")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building the generator: %v\n%s", err, out)
+	}
+	list := filepath.Join(dir, "list.csv")
+	if err := os.WriteFile(list, []byte("1,a.invalid\n2,b.invalid\n3,c.invalid\n4,d.invalid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"short list", []string{"-min-sites", "5"}, "-min-sites needs at least 5"},
+		{"n cap below min-sites", []string{"-n", "2", "-min-sites", "3"}, "-min-sites needs at least 3"},
+		{"negative rate", []string{"-rate", "-1"}, "-rate"},
+		{"NaN rate", []string{"-rate", "NaN"}, "-rate"},
+		{"tiny rate", []string{"-rate", "1e-12"}, "-rate"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "-")+".yaml")
+			args := append([]string{"-list", list, "-certdata", "../../testdata/certdata.txt.gz", "-out", out}, tc.args...)
+			cmd := exec.Command(bin, args...)
+			got, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("generator succeeded; output:\n%s", got)
+			}
+			if !strings.Contains(string(got), tc.want) {
+				t.Errorf("output missing %q:\n%s", tc.want, got)
+			}
+			if strings.Contains(string(got), "scanning ") {
+				t.Errorf("generator started scanning:\n%s", got)
+			}
+			for _, path := range []string{out, out + ".checkpoint"} {
+				if _, err := os.Stat(path); err == nil {
+					t.Errorf("%s was created", path)
+				}
+			}
+		})
 	}
 }

@@ -70,7 +70,6 @@ func main() {
 	rateFlag := flag.Float64("rate", 0, "max new hosts started per second (0 means unlimited; -workers still caps concurrency)")
 	minSitesFlag := flag.Int("min-sites", 0, "fail before scanning when the list has fewer than this many names (0 disables)")
 	regenTargetFlag := flag.String("regen-target", "", "make target named in the YAML header (default web-allowlist)")
-	regenOutFlag := flag.String("regen-out", "", "repository path named in the YAML header (default docs/downloads/allowlists/web.yaml)")
 	checkpointEveryFlag := flag.Int("checkpoint-every", 1000, "flush the checkpoint every this many newly completed hosts")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -110,8 +109,9 @@ func main() {
 	if *minSitesFlag > 0 && len(hosts) < *minSitesFlag {
 		log.Fatalf("%s has %d names to scan (list has %d); -min-sites needs at least %d. Use a full list and a large enough -n", listPath, len(hosts), listTotal, *minSitesFlag)
 	}
-	if *rateFlag < 0 {
-		log.Fatal("-rate must not be negative")
+	pace, err := webscan.NewPacer(*rateFlag)
+	if err != nil {
+		log.Fatalf("-rate: %v", err)
 	}
 
 	pool, known, certdataHash, err := webscan.LoadMozillaRootsFileSnapshot(certdataPath)
@@ -219,7 +219,7 @@ func main() {
 	var newResults []webscan.HostResult
 	var scanErr error
 	if len(todo) > 0 {
-		newResults, scanErr = webscan.RunScanPaced(ctx, todo, *workersFlag, webscan.NewPacer(*rateFlag), scan, persist, *checkpointEveryFlag)
+		newResults, scanErr = webscan.RunScanPaced(ctx, todo, *workersFlag, pace, scan, persist, *checkpointEveryFlag)
 	}
 	allResults := append(append([]webscan.HostResult(nil), existing...), newResults...)
 	if scanErr != nil {
@@ -253,7 +253,6 @@ func main() {
 		Distrusted:       distrusted,
 		Threshold:        threshold,
 		RegenerateTarget: strings.TrimSpace(*regenTargetFlag),
-		RegenerateOut:    strings.TrimSpace(*regenOutFlag),
 		Roots:            roots,
 		Observed:         observed,
 	}

@@ -240,11 +240,10 @@ type Report struct {
 	Handshakes     int // TLS handshakes that completed; 0 omits the header line
 	Distrusted     int // leaves issued after a root ServerDistrustAfter cutoff
 	Threshold      int
-	// RegenerateTarget and RegenerateOut name the make target and the
-	// repository path shown in the "Regenerate:" header lines. They default
-	// to make web-allowlist and docs/downloads/allowlists/web.yaml.
+	// RegenerateTarget names the make target in the "Regenerate:" header.
+	// It defaults to web-allowlist. Any other target gets a make line only,
+	// because its settings are not reproducible from bare generator flags.
 	RegenerateTarget string
-	RegenerateOut    string
 	Roots            []RootCount // fingerprints that meet the threshold
 	Observed         []RootCount // all observed roots, for header comments
 }
@@ -288,15 +287,15 @@ func (r Report) YAML() []byte {
 		b.WriteString("s")
 	}
 	b.WriteString("\n")
-	target, out := r.RegenerateTarget, r.RegenerateOut
-	if target == "" {
-		target = "web-allowlist"
+	switch target := r.RegenerateTarget; target {
+	case "", "web-allowlist":
+		b.WriteString(`# Regenerate: make web-allowlist
+#   or: CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list <tranco.csv> -certdata testdata/certdata.txt.gz -out docs/downloads/allowlists/web.yaml
+`)
+	default:
+		fmt.Fprintf(&b, "# Regenerate: make %s LIST=<tranco.csv> LIST_ID=<id> LIST_DATE=<date>\n", target)
+		b.WriteString("#   The rate, worker and size settings are the make target's defaults; see docs/allowlists.md.\n")
 	}
-	if out == "" {
-		out = "docs/downloads/allowlists/web.yaml"
-	}
-	fmt.Fprintf(&b, "# Regenerate: make %s\n", target)
-	fmt.Fprintf(&b, "#   or: CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list <tranco.csv> -certdata testdata/certdata.txt.gz -out %s\n", out)
 	b.WriteString(`# Fingerprints are SHA-256 of the certificate DER.
 # Applying this allowlist still honors trustprune's built-in denylist and the Chromium, Mozilla, OneCRL, Apple, CCADB, and Microsoft disabled blocklists.
 # Roots on a built-in denylist or blocklist are omitted.
@@ -338,17 +337,23 @@ func (r Report) EncodeYAML() ([]byte, error) {
 // a complete scan of at least 1,000,000 names.
 func (r Report) coverageComment() string {
 	switch {
+	case r.ListTotal > r.N && r.N >= topMillion:
+		return fmt.Sprintf("# This is a scan of the first %d names of a source list of %d.\n%s", r.N, r.ListTotal, popularOnlyComment)
 	case r.ListTotal > r.N && r.N > 0:
 		return fmt.Sprintf("# This is a sample of %d names from a source list of %d, not a complete scan of that list.\n", r.N, r.ListTotal)
-	case r.N >= 1000000 && (r.ListTotal == 0 || r.ListTotal == r.N):
-		return fmt.Sprintf("# This is a complete scan of the source list (%d names).\n"+
-			"# It covers popular names only, not every CA in use. Take a backup before applying it.\n", r.N)
+	case r.N >= topMillion && (r.ListTotal == 0 || r.ListTotal == r.N):
+		return fmt.Sprintf("# This is a complete scan of the source list (%d names).\n%s", r.N, popularOnlyComment)
 	case r.ListTotal == r.N && r.N > 0:
 		return fmt.Sprintf("# This is a complete scan of the source list (%d names), not a top-1-million list.\n", r.N)
 	default:
 		return "# This is a large sample of the source list, not a full top-1-million scan.\n"
 	}
 }
+
+const (
+	topMillion         = 1000000
+	popularOnlyComment = "# It covers popular names only, not every CA in use. Take a backup before applying it.\n"
+)
 
 func reportListLabel(r Report) string {
 	name := strings.TrimSpace(r.ListName)

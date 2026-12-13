@@ -17,6 +17,7 @@ package webscan
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 )
@@ -25,17 +26,34 @@ import (
 // cancelled first.
 type Pacer func(ctx context.Context) error
 
-// NewPacer returns a Pacer that releases at most perSecond starts per second,
-// evenly spaced, with no burst. perSecond <= 0 returns nil, which means
-// unlimited.
-func NewPacer(perSecond float64) Pacer {
-	if perSecond <= 0 {
+// ValidateRate reports whether perSecond is a usable scan rate. Zero means
+// unlimited. A negative, NaN or infinite rate is rejected, as is a rate so
+// small or so large that the gap between starts does not fit a time.Duration.
+func ValidateRate(perSecond float64) error {
+	if math.IsNaN(perSecond) || math.IsInf(perSecond, 0) || perSecond < 0 {
+		return fmt.Errorf("rate %v must be 0 (unlimited) or a positive number of names per second", perSecond)
+	}
+	if perSecond == 0 {
 		return nil
+	}
+	interval := float64(time.Second) / perSecond
+	if interval < 1 || interval >= float64(math.MaxInt64) {
+		return fmt.Errorf("rate %v names per second is outside the supported range", perSecond)
+	}
+	return nil
+}
+
+// NewPacer returns a Pacer that releases at most perSecond starts per second,
+// evenly spaced, with no burst. perSecond 0 returns a nil Pacer, which means
+// unlimited. An invalid rate is an error; see ValidateRate.
+func NewPacer(perSecond float64) (Pacer, error) {
+	if err := ValidateRate(perSecond); err != nil {
+		return nil, err
+	}
+	if perSecond == 0 {
+		return nil, nil
 	}
 	interval := time.Duration(float64(time.Second) / perSecond)
-	if interval <= 0 {
-		return nil
-	}
 	var (
 		mu   sync.Mutex
 		next time.Time
@@ -61,7 +79,7 @@ func NewPacer(perSecond float64) Pacer {
 		case <-t.C:
 			return nil
 		}
-	}
+	}, nil
 }
 
 // RunScan scans hosts with up to workers concurrent calls to scan. It stops
@@ -75,10 +93,11 @@ func RunScan(ctx context.Context, hosts []string, workers int, scan func(string)
 	return RunScanPaced(ctx, hosts, workers, nil, scan, persist, every)
 }
 
-// RunScanPaced is RunScan with a Pacer that gates each host before it is
-// handed to a worker. A nil pace means unlimited. Pacing applies to starts,
-// so at most workers handshakes are in flight and at most the paced rate
-// begin per second.
+// RunScanPaced is RunScan with a Pacer. Each worker takes a host and then waits
+// on pace immediately before scanning it, so starts are spaced by the paced
+// rate even when every worker has been busy, and at most workers scans are in
+// flight. A nil pace means unlimited. A host whose pacing wait is cancelled is
+// not scanned and is not in the results, so a resumed run scans it.
 func RunScanPaced(ctx context.Context, hosts []string, workers int, pace Pacer, scan func(string) HostResult, persist func([]HostResult) error, every int) ([]HostResult, error) {
 	if workers < 1 {
 		return nil, fmt.Errorf("workers must be at least 1")
@@ -132,6 +151,13 @@ func RunScanPaced(ctx context.Context, hosts []string, workers int, pace Pacer, 
 		go func() {
 			defer wg.Done()
 			for host := range jobs {
+				if pace != nil {
+					if pace(assignCtx) != nil {
+						// Cancelled before this host started. Keep draining
+						// jobs so the assigner is never left blocked.
+						continue
+					}
+				}
 				res := scan(host)
 				if res.Host == "" {
 					res.Host = host
@@ -148,15 +174,6 @@ func RunScanPaced(ctx context.Context, hosts []string, workers int, pace Pacer, 
 	var assignErr error
 loop:
 	for _, host := range hosts {
-		if pace != nil {
-			if err := pace(assignCtx); err != nil {
-				assignErr = ctx.Err()
-				if assignErr == nil {
-					assignErr = err
-				}
-				break loop
-			}
-		}
 		select {
 		case <-assignCtx.Done():
 			assignErr = ctx.Err()
