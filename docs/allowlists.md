@@ -80,11 +80,11 @@ $ trustprune create --file wh.json --app java --out java-cas.pem
 
 ## Baseline allowlists
 
-trustprune ships two starting baselines, both as SHA-256 fingerprints of Mozilla [certdata.txt](https://raw.githubusercontent.com/mozilla-firefox/firefox/main/security/nss/lib/ckfw/builtins/certdata.txt) roots trusted for TLS server authentication. Neither is a full top-1-million scan, and neither is a signed hosted list. The web baseline is itself a site scan of observed roots. There is no hosted internet-wide third-party observed-scan baseline (Censys, Project Sonar, or similar); see [Observed-scan lists](#observed-scan-lists).
+trustprune ships three starting baselines, all as SHA-256 fingerprints of Mozilla [certdata.txt](https://raw.githubusercontent.com/mozilla-firefox/firefox/main/security/nss/lib/ckfw/builtins/certdata.txt) roots trusted for TLS server authentication. None of them is a signed hosted list. The web baseline is itself a site scan of observed roots. There is no hosted internet-wide third-party observed-scan baseline (Censys, Project Sonar, or similar); see [Observed-scan lists](#observed-scan-lists).
 
 `--file` accepts these https URLs directly. `http://` and any other scheme are rejected. `--sha256` is optional and is the SHA-256 of the file bytes (64 hex digits, any case). It is checked before the allowlist is parsed. `curl` still saves a local copy.
 
-`allowlist` still requires a prior backup. Applying either file still skips denylisted and blocklisted certificates. See [Blocklisted certificates](#blocklisted-certificates) and [Denylisted certificates](#denylisted-certificates).
+`allowlist` still requires a prior backup. Applying any of these files still skips denylisted and blocklisted certificates. See [Blocklisted certificates](#blocklisted-certificates) and [Denylisted certificates](#denylisted-certificates).
 
 ### Mozilla included roots
 
@@ -125,11 +125,26 @@ Regenerate with `make web-allowlist LIST=/path/to/tranco.csv` after downloading 
 
 ### Top 1 million (explicit scan)
 
-The top-1-million baseline is the same kind of file as the web baseline, generated from a complete [Tranco](https://tranco-list.eu/) top-1-million list instead of a sample. It is produced by an explicit make target, `make top1m-allowlist`, and is hosted next to the other baselines as `top1m.yaml` once a completed scan is published ([issue 536](https://github.com/adamdecaf/trustprune/issues/536) tracks that file). Until then, generate it yourself.
+The top-1-million baseline is the same kind of file as the web baseline, generated from a complete [Tranco](https://tranco-list.eu/) top-1-million list instead of a sample. It is produced by an explicit make target, `make top1m-allowlist`, and the completed scan is published next to the other baselines as `top1m.yaml`. To regenerate it yourself, use the commands below.
 
 The file header records the list name and ID, the list date and window, how many names were attempted (`Sites scanned`), how many TLS handshakes completed, and how many chains verified against the pinned Mozilla roots. Roots on a built-in denylist or blocklist are omitted, as in the other baselines.
 
 This is still a scan of popular names. It is not a complete view of every CA in use: a root that only anchors sites outside the top million, or that only serves clients other than a default TLS client, will not appear. `allowlist` still requires a prior backup before you apply it, and applying it still skips denylisted and blocklisted certificates.
+
+Download it from the docs site: <https://trustprune.com/downloads/allowlists/top1m.yaml>
+
+The same file is in the repo at `docs/downloads/allowlists/top1m.yaml`.
+
+```
+$ trustprune allowlist --file https://trustprune.com/downloads/allowlists/top1m.yaml --dry-run
+$ trustprune allowlist --file https://trustprune.com/downloads/allowlists/top1m.yaml
+$ trustprune create --file https://trustprune.com/downloads/allowlists/top1m.yaml --out top1m-roots.pem
+
+$ curl -fsSL https://trustprune.com/downloads/allowlists/top1m.yaml -o top1m.yaml
+$ trustprune allowlist --file top1m.yaml --dry-run
+```
+
+Regenerate it with a local Tranco top-1-million CSV:
 
 ```
 $ curl -fsSL https://tranco-list.eu/download/<id>/1000000 -o /tmp/tranco-1m.csv
@@ -144,14 +159,14 @@ Like `make web-allowlist`, this target dials the network and is never part of `m
 
 ### Observed-scan lists
 
-trustprune does not ship a Censys-observed or other internet-wide scan baseline next to the two files above.
+trustprune does not ship a Censys-observed or other internet-wide scan baseline next to the three files above.
 
 The original request pointed at the former [Censys certificate data](https://web.archive.org/web/20190823014019/https://censys.io/data) catalog and the old [scans.io Project Sonar SSL studies](https://web.archive.org/web/20180302162759/https://scans.io/study/sonar.ssl) (both archived). Those are not a public, redistributable source this project can use without a data agreement:
 
 - Rapid7's Project Sonar SSL datasets, previously on scans.io and opendata.rapid7.com, are now [Sonar Data](https://opendata.rapid7.com/about/). Access is a commercial or vetted partnership. The published terms forbid bulk redistribution.
 - [Censys research access](https://support.censys.io/en/articles/1316884-research-access-to-censys-data) requires an approved account. The [terms of service](https://censys.com/terms-of-service/) do not allow incorporating Censys Data into software or services distributed to third parties without a further agreement. A paid or private agreement is not required for this finding.
 
-Public Certificate Transparency logs are a public record of issued certificates, but there is no compact, redistributable snapshot of roots observed in those logs that default CI or a documented offline make target can consume. Standing up a log miner and publishing a derived list would be a new project. The usage-based baseline path that is already tooled is a complete Tranco top-1-million scan (`make top1m-allowlist`); that remaining work is tracked as [issue 536](https://github.com/adamdecaf/trustprune/issues/536).
+Public Certificate Transparency logs are a public record of issued certificates, but there is no compact, redistributable snapshot of roots observed in those logs that default CI or a documented offline make target can consume. Standing up a log miner and publishing a derived list would be a new project. The usage-based baseline path that is already tooled is a complete Tranco top-1-million scan (`make top1m-allowlist`), published as `top1m.yaml` ([Top 1 million (explicit scan)](#top-1-million-explicit-scan)).
 
 An observed-scan list would not be a complete census of every CA in use. Applying any baseline still requires a prior backup.
 
