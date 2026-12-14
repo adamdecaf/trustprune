@@ -507,7 +507,8 @@ func gunzipIfNeeded(path string, body []byte, limit int64) ([]byte, error) {
 // embedded single quote is written as '\”.
 func shellQuoteHeaderValue(v string) string {
 	if v == "" || strings.IndexFunc(v, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:,+<>", r))
+		alnum := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+		return !alnum && !strings.ContainsRune("-_./:,+<>", r)
 	}) < 0 {
 		return v
 	}
