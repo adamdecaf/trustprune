@@ -545,7 +545,7 @@ func TestYAMLRegenerateHeaderVariants(t *testing.T) {
 		t.Errorf("web-allowlist header changed:\n%s", web)
 	}
 	top := string(Report{RegenerateTarget: "top1m-allowlist", ListID: "XNGVN", ListDate: "2026-12-12 (daily list, window 2026-11-13 to 2026-12-12)"}.YAML())
-	if !strings.Contains(top, "# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=XNGVN LIST_DATE=2026-12-12\n") {
+	if !strings.Contains(top, "# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=XNGVN LIST_DATE='2026-12-12 (daily list, window 2026-11-13 to 2026-12-12)'\n") {
 		t.Errorf("top1m header missing filled command:\n%s", top)
 	}
 	if strings.Contains(top, "or: CGO_ENABLED=0 go run") {
@@ -554,5 +554,15 @@ func TestYAMLRegenerateHeaderVariants(t *testing.T) {
 	unknown := string(Report{RegenerateTarget: "top1m-allowlist"}.YAML())
 	if !strings.Contains(unknown, "# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=<id> LIST_DATE=<date>\n") {
 		t.Errorf("top1m header without metadata:\n%s", unknown)
+	}
+}
+
+func TestYAMLRegenerateHeaderPlainDate(t *testing.T) {
+	out := string(Report{RegenerateTarget: "top1m-allowlist", ListID: "XNGVN", ListDate: " 2026-12-12 "}.YAML())
+	if !strings.Contains(out, "# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=XNGVN LIST_DATE=2026-12-12\n") {
+		t.Errorf("plain date should be unquoted:\n%s", out)
+	}
+	if got := shellQuoteHeaderValue("it's"); got != `'it'\''s'` {
+		t.Errorf("embedded quote = %s", got)
 	}
 }

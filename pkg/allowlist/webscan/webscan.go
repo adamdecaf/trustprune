@@ -297,12 +297,10 @@ func (r Report) YAML() []byte {
 		if r.ListID != "" {
 			id = r.ListID
 		}
-		if f := strings.Fields(r.ListDate); len(f) > 0 {
-			date = f[0]
+		if d := strings.TrimSpace(r.ListDate); d != "" {
+			date = d
 		}
-		if strings.ContainsAny(date, " \t'\"") {
-			date = "'" + date + "'"
-		}
+		date = shellQuoteHeaderValue(date)
 		fmt.Fprintf(&b, "# Regenerate: make %s LIST=<tranco.csv> LIST_ID=%s LIST_DATE=%s\n", target, id, date)
 		b.WriteString("#   The rate, worker and size settings are the make target's defaults; see docs/allowlists.md.\n")
 	}
@@ -502,4 +500,16 @@ func gunzipIfNeeded(path string, body []byte, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("gzip %s is empty", path)
 	}
 	return out, nil
+}
+
+// shellQuoteHeaderValue single-quotes v for a shell command shown in a
+// comment when v contains characters the shell would treat specially. An
+// embedded single quote is written as '\”.
+func shellQuoteHeaderValue(v string) string {
+	if v == "" || strings.IndexFunc(v, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:,+<>", r))
+	}) < 0 {
+		return v
+	}
+	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
 }
