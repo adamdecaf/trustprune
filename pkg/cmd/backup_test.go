@@ -154,7 +154,7 @@ func TestBackupSuccessPrintsWrittenPath(t *testing.T) {
 	if err != nil || latest == "" {
 		t.Fatalf("latest backup: %q err=%v", latest, err)
 	}
-	if out != "Backup completed successfully: "+latest+"\n" {
+	if out != latest+"\n" {
 		t.Fatalf("certifi backup output %q", out)
 	}
 
@@ -170,7 +170,7 @@ func TestBackupSuccessPrintsWrittenPath(t *testing.T) {
 	if err != nil || latest == "" {
 		t.Fatalf("openssl backup: %q err=%v", latest, err)
 	}
-	if out != "Backup completed successfully: "+latest+"\n" {
+	if out != latest+"\n" {
 		t.Fatalf("bundle backup output %q", out)
 	}
 
@@ -187,7 +187,7 @@ func TestBackupSuccessPrintsWrittenPath(t *testing.T) {
 	if err != nil || latest == "" {
 		t.Fatalf("platform backup: %q err=%v", latest, err)
 	}
-	if out != "Backup completed successfully: "+latest+"\n" {
+	if out != latest+"\n" {
 		t.Fatalf("platform backup output %q", out)
 	}
 
@@ -198,7 +198,7 @@ func TestBackupSuccessPrintsWrittenPath(t *testing.T) {
 	if err != nil || latest == "" {
 		t.Fatalf("second platform backup: %q err=%v", latest, err)
 	}
-	if out != "Backup completed successfully: "+latest+"\n" {
+	if out != latest+"\n" {
 		t.Fatalf("ForApp(%s) backup output %q", runtime.GOOS, out)
 	}
 }

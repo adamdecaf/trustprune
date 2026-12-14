@@ -213,7 +213,7 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 
 	// take a backup
 	cmd := Trustprune("backup").Trim()
-	if !strings.HasPrefix(cmd.output, "Backup completed successfully:") {
+	if cmd.output == "" || strings.Contains(cmd.output, "Backup completed successfully") {
 		t.Errorf("backup output %q", cmd.output)
 	}
 	cmd.SuccessT(t)
@@ -241,7 +241,7 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 
 	// restore
 	cmd = Trustprune("restore").Trim()
-	if !strings.HasPrefix(cmd.output, "Restore completed successfully:") {
+	if cmd.output != "" {
 		t.Errorf("restore output %q", cmd.output)
 	}
 	cmd.SuccessT(t)

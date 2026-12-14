@@ -158,7 +158,11 @@ func printAllowlistOutcome(stdout io.Writer) error {
 	if store.DryRun() {
 		return nil
 	}
-	fmt.Fprintln(stdout, "Allowlist completed successfully")
+	// By default allowlist prints only the summary on success. The sentence
+	// is kept behind -v.
+	if store.Verbose() {
+		fmt.Fprintln(stdout, "Allowlist completed successfully")
+	}
 	stats, ok := store.LastAllowlistStats()
 	if !ok {
 		return nil

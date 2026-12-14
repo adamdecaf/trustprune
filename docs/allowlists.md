@@ -56,17 +56,15 @@ To apply an allowlist against a platform:
 
 ```
 $ trustprune allowlist --file wh.json
-Allowlist completed successfully
 128 removed, 40 kept
 ```
 
-The last line is how many certificates were removed or distrusted, and how many were kept. Counts depend on the store. Fingerprints in the file that matched no certificate add `, K unmatched` to that line. Certificates the allowlist named but a built-in denylist or blocklist still removed add `, P allowlisted but blocked (<source>=<n>, ...)`. `--drop-p256-ca` (alias `--strict`) also drops CA certificates that use an ECDSA P-256 key, even when the allowlist names them, and those add `, P allowlisted but blocked (...)` with `p256-ca=<n>`. A leaf (site) certificate with a P-256 key is not dropped for this reason. The default is off. `--drop-rsa2048-ca` (alias `--strict-keys`) does the same for CA certificates that use an RSA-2048 key (`rsa2048-ca`). That mode is a fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys. A leaf (site) certificate with an RSA-2048 key is not dropped for this reason. The default is off. `-v` / `--verbose` also lists unmatched fingerprints under `Unmatched allowlist entries:`. With `--dry-run -v` only, kept and removed certificates are printed in one ACTION SUBJECT SHA256 REASON table, with the reason for each removed certificate in REASON (`not in allowlist`, `blocklist:mozilla`, `deny`, and `p256-ca` or `rsa2048-ca` only when `--drop-p256-ca` or `--drop-rsa2048-ca` is set). `--count` prints only the removed count.
+On success, `allowlist` prints only that summary line. With `-v`, it prints `Allowlist completed successfully` first. The last line is how many certificates were removed or distrusted, and how many were kept. Counts depend on the store. Fingerprints in the file that matched no certificate add `, K unmatched` to that line. Certificates the allowlist named but a built-in denylist or blocklist still removed add `, P allowlisted but blocked (<source>=<n>, ...)`. `--drop-p256-ca` (alias `--strict`) also drops CA certificates that use an ECDSA P-256 key, even when the allowlist names them, and those add `, P allowlisted but blocked (...)` with `p256-ca=<n>`. A leaf (site) certificate with a P-256 key is not dropped for this reason. The default is off. `--drop-rsa2048-ca` (alias `--strict-keys`) does the same for CA certificates that use an RSA-2048 key (`rsa2048-ca`). That mode is a fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys. A leaf (site) certificate with an RSA-2048 key is not dropped for this reason. The default is off. `-v` / `--verbose` also lists unmatched fingerprints under `Unmatched allowlist entries:`. With `--dry-run -v` only, kept and removed certificates are printed in one ACTION SUBJECT SHA256 REASON table, with the reason for each removed certificate in REASON (`not in allowlist`, `blocklist:mozilla`, `deny`, and `p256-ca` or `rsa2048-ca` only when `--drop-p256-ca` or `--drop-rsa2048-ca` is set). `--count` prints only the removed count.
 
 You can also apply an allowlist against an application's certificate store:
 
 ```
 $ trustprune allowlist --file wh.json --app java
-Allowlist completed successfully
 40 removed, 12 kept
 ```
 

@@ -76,12 +76,18 @@ func restoreStore(s restoreTarget, where string) error {
 	return err
 }
 
-// printRestoreSuccess prints the dry-run notice, or the success phrase plus
-// the live store path (GetInfo().Path). When that path is empty it falls
+// printRestoreSuccess prints the dry-run notice, or nothing on success.
+// With -v it prints the success phrase plus the live store path (GetInfo().Path). When that path is empty it falls
 // back to the backup source, then the latest backup path.
 func printRestoreSuccess(s restoreTarget, where string) {
 	if store.DryRun() {
 		fmt.Println("dry-run: no changes made")
+		return
+	}
+	// By default restore prints nothing on success, so the path lookup,
+	// which can start version subprocesses, is skipped. The sentence is
+	// kept behind -v.
+	if !store.Verbose() {
 		return
 	}
 	path := ""

@@ -58,16 +58,29 @@ func BackupForAppWithFile(app, storePath string) error {
 	return err
 }
 
-// printBackupSuccess prints the dry-run notice, or the success phrase plus the
-// backup path from GetLatestBackup. A backup that already succeeded still
-// prints the historical phrase when that path cannot be resolved.
+// printBackupSuccess prints the dry-run notice, or the backup path from
+// GetLatestBackup. With -v it prints the success phrase plus that path. A
+// backup that already succeeded still prints the phrase under -v when that
+// path cannot be resolved.
 func printBackupSuccess(s store.Saver) {
 	if store.DryRun() {
 		fmt.Println("dry-run: no changes made")
 		return
 	}
 	path, err := s.GetLatestBackup()
-	if err != nil || strings.TrimSpace(path) == "" {
+	path = strings.TrimSpace(path)
+	if err != nil {
+		path = ""
+	}
+	// By default only the backup path is printed. The sentence is kept
+	// behind -v.
+	if !store.Verbose() {
+		if path != "" {
+			fmt.Println(path)
+		}
+		return
+	}
+	if path == "" {
 		fmt.Println(backupSuccessPrefix)
 		return
 	}

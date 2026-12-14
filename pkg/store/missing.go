@@ -34,6 +34,9 @@ var verbose atomic.Bool
 // SetVerbose turns on setup hints in missing-store errors (-v).
 func SetVerbose(v bool) { verbose.Store(v) }
 
+// Verbose reports whether -v was set.
+func Verbose() bool { return verbose.Load() }
+
 // storeNotFound is the one missing-store error:
 //
 //	<app>: store not found: no <thing> at <path>
