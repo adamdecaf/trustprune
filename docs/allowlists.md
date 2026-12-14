@@ -78,11 +78,11 @@ $ trustprune create --file wh.json --app java --out java-cas.pem
 
 ## Baseline allowlists
 
-trustprune ships two starting baselines, both as SHA-256 fingerprints of Mozilla [certdata.txt](https://raw.githubusercontent.com/mozilla-firefox/firefox/main/security/nss/lib/ckfw/builtins/certdata.txt) roots trusted for TLS server authentication. Neither is a full top-1-million scan, and neither is a signed hosted list. The web baseline is itself a site scan of observed roots. There is no hosted internet-wide third-party observed-scan baseline (Censys, Project Sonar, or similar); see [Observed-scan lists](#observed-scan-lists).
+trustprune ships three starting baselines, all as SHA-256 fingerprints of Mozilla [certdata.txt](https://raw.githubusercontent.com/mozilla-firefox/firefox/main/security/nss/lib/ckfw/builtins/certdata.txt) roots trusted for TLS server authentication. None of them is a signed hosted list. The web baseline is itself a site scan of observed roots. There is no hosted internet-wide third-party observed-scan baseline (Censys, Project Sonar, or similar); see [Observed-scan lists](#observed-scan-lists).
 
 `--file` accepts these https URLs directly. `http://` and any other scheme are rejected. `--sha256` is optional and is the SHA-256 of the file bytes (64 hex digits, any case). It is checked before the allowlist is parsed. `curl` still saves a local copy.
 
-`allowlist` still requires a prior backup. Applying either file still skips denylisted and blocklisted certificates. See [Blocklisted certificates](#blocklisted-certificates) and [Denylisted certificates](#denylisted-certificates).
+`allowlist` still requires a prior backup. Applying any of these files still skips denylisted and blocklisted certificates. See [Blocklisted certificates](#blocklisted-certificates) and [Denylisted certificates](#denylisted-certificates).
 
 ### Mozilla included roots
 
@@ -118,18 +118,53 @@ $ curl -fsSL https://trustprune.com/downloads/allowlists/web.yaml -o web.yaml
 $ trustprune allowlist --file web.yaml --dry-run
 ```
 
-Regenerate with `make web-allowlist LIST=/path/to/tranco.csv` after downloading a local Tranco CSV. `LIST` is required. That target dials the network and is not part of `make allowlists` or `make generate`. The scanner verifies each handshake only against the pinned `testdata/certdata.txt.gz` roots; fingerprints that are not in that set are never written. Each name is one TLS handshake, with no HTTP body. The generator writes a checkpoint next to the output file (or `CHECKPOINT=...`) every 1,000 hosts, and also flushes that checkpoint on SIGINT or SIGTERM. Re-run with `RESUME=1` to skip hosts already recorded; the finished file is the same as an uninterrupted scan of the same list. `N=0` does not cap the scan: it scans every name in the list file. For a complete top-1-million scan, use a top-million CSV with `N=0`, or a full Tranco CSV with `N=1000000`. A full daily Tranco list can hold several million names, so an uncapped (`N=0`) run over one takes longer and uses more traffic than a million-name scan. Default CI does not run a million-name scan. A 1,000-name sample at 16 workers finished in about 42 seconds and used about 10 KB per name; a million names is on the order of half a day and about 10 GB, and may take longer if more names in the tail time out. 16 workers is a conservative starting point on a residential connection.
+Regenerate with `make web-allowlist LIST=/path/to/tranco.csv` after downloading a local Tranco CSV. `LIST` is required. That target dials the network and is not part of `make allowlists` or `make generate`. The scanner verifies each handshake only against the pinned `testdata/certdata.txt.gz` roots; fingerprints that are not in that set are never written. Each name is one TLS handshake, with no HTTP body. The generator writes a checkpoint next to the output file (or `CHECKPOINT=...`) every 1,000 hosts, and also flushes that checkpoint on SIGINT or SIGTERM. Re-run with `RESUME=1` to skip hosts already recorded; the finished file is the same as an uninterrupted scan of the same list. `N=0` does not cap the scan: it scans every name in the list file. For a complete top-1-million scan, use a top-million CSV with `N=0`, or a full Tranco CSV with `N=1000000`. A full daily Tranco list can hold several million names, so an uncapped (`N=0`) run over one takes longer and uses more traffic than a million-name scan. Set `RATE=<names per second>` to cap how fast new names are started (0, the default, is unlimited). For a complete top-1-million file use `make top1m-allowlist`, below. Default CI does not run a million-name scan. A 1,000-name sample at 16 workers finished in about 42 seconds and used about 10 KB per name; a million names is on the order of half a day and about 10 GB, and may take longer if more names in the tail time out. 16 workers is a conservative starting point on a residential connection.
+
+
+### Top 1 million (explicit scan)
+
+The top-1-million baseline is the same kind of file as the web baseline, generated from a complete [Tranco](https://tranco-list.eu/) top-1-million list instead of a sample. It is produced by an explicit make target, `make top1m-allowlist`, and the completed scan is published next to the other baselines as `top1m.yaml`. To regenerate it yourself, use the commands below.
+
+The file header records the list name and ID, the list date and window, how many names were attempted (`Sites scanned`), how many TLS handshakes completed, and how many chains verified against the pinned Mozilla roots. Roots on a built-in denylist or blocklist are omitted, as in the other baselines.
+
+This is still a scan of popular names. It is not a complete view of every CA in use: a root that only anchors sites outside the top million, or that only serves clients other than a default TLS client, will not appear. `allowlist` still requires a prior backup before you apply it, and applying it still skips denylisted and blocklisted certificates.
+
+Download it from the docs site: <https://trustprune.com/downloads/allowlists/top1m.yaml>
+
+The same file is in the repo at `docs/downloads/allowlists/top1m.yaml`.
+
+```
+$ trustprune allowlist --file https://trustprune.com/downloads/allowlists/top1m.yaml --dry-run
+$ trustprune allowlist --file https://trustprune.com/downloads/allowlists/top1m.yaml
+$ trustprune create --file https://trustprune.com/downloads/allowlists/top1m.yaml --out top1m-roots.pem
+
+$ curl -fsSL https://trustprune.com/downloads/allowlists/top1m.yaml -o top1m.yaml
+$ trustprune allowlist --file top1m.yaml --dry-run
+```
+
+Regenerate it with a local Tranco top-1-million CSV:
+
+```
+$ curl -fsSL https://tranco-list.eu/download/<id>/1000000 -o /tmp/tranco-1m.csv
+$ make top1m-allowlist LIST=/tmp/tranco-1m.csv LIST_ID=<id> \
+    LIST_URL=https://tranco-list.eu/download/<id>/1000000 \
+    LIST_DATE='<date> (daily list, window <start> to <end>)'
+```
+
+`LIST`, `LIST_ID` and `LIST_DATE` are required, and the list must hold at least `TOP1M_N` (default 1,000,000) names, or the target stops before it dials anything. A longer list is capped at its first `TOP1M_N` names. A negative, non-numeric or out-of-range `TOP1M_RATE` is rejected before the scan starts. It is slow on purpose: `TOP1M_RATE` new names per second (default 10) and at most `TOP1M_WORKERS` handshakes in flight (default 32), one TLS handshake per name and no HTTP body. At the default rate a million names take about 28 hours, plus extra time for names that time out, and about 10 GB of traffic. The scan writes a checkpoint next to the output file (or `CHECKPOINT=...`) every 1,000 hosts and on SIGINT or SIGTERM. Re-run the same command with `RESUME=1` to continue; the finished file is the same as an uninterrupted run. A finished run removes the checkpoint.
+
+Like `make web-allowlist`, this target dials the network and is never part of `make check`, `make test`, `make generate` or `make allowlists`. Default CI does not run it, and a test fails if one of those targets starts to depend on a scan.
 
 ### Observed-scan lists
 
-trustprune does not ship a Censys-observed or other internet-wide scan baseline next to the two files above.
+trustprune does not ship a Censys-observed or other internet-wide scan baseline next to the three files above.
 
 The original request pointed at the former [Censys certificate data](https://web.archive.org/web/20190823014019/https://censys.io/data) catalog and the old [scans.io Project Sonar SSL studies](https://web.archive.org/web/20180302162759/https://scans.io/study/sonar.ssl) (both archived). Those are not a public, redistributable source this project can use without a data agreement:
 
 - Rapid7's Project Sonar SSL datasets, previously on scans.io and opendata.rapid7.com, are now [Sonar Data](https://opendata.rapid7.com/about/). Access is a commercial or vetted partnership. The published terms forbid bulk redistribution.
 - [Censys research access](https://support.censys.io/en/articles/1316884-research-access-to-censys-data) requires an approved account. The [terms of service](https://censys.com/terms-of-service/) do not allow incorporating Censys Data into software or services distributed to third parties without a further agreement. A paid or private agreement is not required for this finding.
 
-Public Certificate Transparency logs are a public record of issued certificates, but there is no compact, redistributable snapshot of roots observed in those logs that default CI or a documented offline make target can consume. Standing up a log miner and publishing a derived list would be a new project. The usage-based baseline path that is already tooled is a complete Tranco top-1-million scan (`make web-allowlist`); that remaining work is tracked as [issue 536](https://github.com/adamdecaf/trustprune/issues/536).
+Public Certificate Transparency logs are a public record of issued certificates, but there is no compact, redistributable snapshot of roots observed in those logs that default CI or a documented offline make target can consume. Standing up a log miner and publishing a derived list would be a new project. The usage-based baseline path that is already tooled is a complete Tranco top-1-million scan (`make top1m-allowlist`), published as `top1m.yaml` ([Top 1 million (explicit scan)](#top-1-million-explicit-scan)).
 
 An observed-scan list would not be a complete census of every CA in use. Applying any baseline still requires a prior backup.
 
