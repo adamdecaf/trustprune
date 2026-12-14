@@ -516,7 +516,7 @@ func TestYAMLHandshakesAndRegenerate(t *testing.T) {
 		"# Sites scanned: 1000000\n",
 		"# TLS handshakes completed: 800000\n",
 		"# Successful verifications: 700000\n",
-		"# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=<id> LIST_DATE=<date>\n",
+		"# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=TESTID LIST_DATE=<date>\n",
 		"popular names only",
 		"Roots on a built-in denylist or blocklist are omitted.",
 	} {
@@ -536,5 +536,23 @@ func TestYAMLHandshakesAndRegenerate(t *testing.T) {
 	}
 	if !strings.Contains(def, "# Regenerate: make web-allowlist\n") || !strings.Contains(def, "docs/downloads/allowlists/web.yaml") {
 		t.Errorf("default regenerate lines missing:\n%s", def)
+	}
+}
+
+func TestYAMLRegenerateHeaderVariants(t *testing.T) {
+	web := string(Report{RegenerateTarget: "web-allowlist", ListID: "XNGVN", ListDate: "2026-12-12"}.YAML())
+	if !strings.Contains(web, "# Regenerate: make web-allowlist\n#   or: CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list <tranco.csv> -certdata testdata/certdata.txt.gz -out docs/downloads/allowlists/web.yaml\n") {
+		t.Errorf("web-allowlist header changed:\n%s", web)
+	}
+	top := string(Report{RegenerateTarget: "top1m-allowlist", ListID: "XNGVN", ListDate: "2026-12-12 (daily list, window 2026-11-13 to 2026-12-12)"}.YAML())
+	if !strings.Contains(top, "# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=XNGVN LIST_DATE=2026-12-12\n") {
+		t.Errorf("top1m header missing filled command:\n%s", top)
+	}
+	if strings.Contains(top, "or: CGO_ENABLED=0 go run") {
+		t.Errorf("top1m header still offers the bare go run:\n%s", top)
+	}
+	unknown := string(Report{RegenerateTarget: "top1m-allowlist"}.YAML())
+	if !strings.Contains(unknown, "# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=<id> LIST_DATE=<date>\n") {
+		t.Errorf("top1m header without metadata:\n%s", unknown)
 	}
 }

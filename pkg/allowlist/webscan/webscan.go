@@ -293,7 +293,17 @@ func (r Report) YAML() []byte {
 #   or: CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list <tranco.csv> -certdata testdata/certdata.txt.gz -out docs/downloads/allowlists/web.yaml
 `)
 	default:
-		fmt.Fprintf(&b, "# Regenerate: make %s LIST=<tranco.csv> LIST_ID=<id> LIST_DATE=<date>\n", target)
+		id, date := "<id>", "<date>"
+		if r.ListID != "" {
+			id = r.ListID
+		}
+		if f := strings.Fields(r.ListDate); len(f) > 0 {
+			date = f[0]
+		}
+		if strings.ContainsAny(date, " \t'\"") {
+			date = "'" + date + "'"
+		}
+		fmt.Fprintf(&b, "# Regenerate: make %s LIST=<tranco.csv> LIST_ID=%s LIST_DATE=%s\n", target, id, date)
 		b.WriteString("#   The rate, worker and size settings are the make target's defaults; see docs/allowlists.md.\n")
 	}
 	b.WriteString(`# Fingerprints are SHA-256 of the certificate DER.

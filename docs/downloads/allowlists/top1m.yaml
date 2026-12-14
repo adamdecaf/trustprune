@@ -13,8 +13,8 @@
 # Trust store: testdata/certdata.txt.gz
 # Cite: https://tranco-list.eu/ (V. Le Pochat et al., NDSS 2019)
 # Threshold: roots that anchored at least 1 successful site
-# Regenerate: make top1m-allowlist
-#   or: CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list <tranco.csv> -certdata testdata/certdata.txt.gz -out docs/downloads/allowlists/top1m.yaml
+# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=XNGVN LIST_DATE=2026-12-12
+#   The rate, worker and size settings are the make target's defaults; see docs/allowlists.md.
 # Fingerprints are SHA-256 of the certificate DER.
 # Applying this allowlist still honors trustprune's built-in denylist and the Chromium, Mozilla, OneCRL, Apple, CCADB, and Microsoft disabled blocklists.
 # Roots on a built-in denylist or blocklist are omitted.
