@@ -9,7 +9,7 @@ The [v1.2.0 milestone](https://github.com/adamdecaf/trustprune/milestone/13) tra
 Highlights; the full list is in [CHANGELOG.md](CHANGELOG.md) and on the [v1.0.0 release](https://github.com/adamdecaf/trustprune/releases/tag/v1.0.0).
 
 - List, backup, allowlist, restore, and related commands on Linux, macOS, and Windows, with application stores documented in [Platforms](https://trustprune.com/platforms.html). The Windows platform store is still list-only: allowlist, backup, add, and restore do not change it.
-- Three hosted [baseline allowlists](https://trustprune.com/allowlists.html#baseline-allowlists): [mozilla-included.yaml](https://trustprune.com/downloads/allowlists/mozilla-included.yaml), [web.yaml](https://trustprune.com/downloads/allowlists/web.yaml) (a large Tranco sample, not a full top-1-million scan), and [top1m.yaml](https://trustprune.com/downloads/allowlists/top1m.yaml) (a complete Tranco top-1-million scan).
+- Two hosted [baseline allowlists](https://trustprune.com/allowlists.html#baseline-allowlists): [mozilla-included.yaml](https://trustprune.com/downloads/allowlists/mozilla-included.yaml) and [web.yaml](https://trustprune.com/downloads/allowlists/web.yaml) (a large Tranco sample, not a full top-1-million scan).
 - Built-in blocklists and a denylist (Mozilla `certdata.txt` and OneCRL, Apple blocked certificates, Chromium, CCADB, Microsoft disabled roots, and a hand-curated denylist).
 
 ## Shipped in v1.1.0
