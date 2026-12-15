@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 GOARCH ?= $(shell go env GOARCH)
 
-.PHONY: build check test dist linux osx win lint coverage-floor leaks leaks-git generate allowlists denylists web-allowlist chrome-root-store
+.PHONY: build check test dist linux osx win lint coverage-floor leaks leaks-git generate allowlists denylists web-allowlist top1m-allowlist chrome-root-store
 
 linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) go build -trimpath -o bin/trustprune-linux-$(GOARCH) github.com/adamdecaf/trustprune
@@ -110,7 +110,7 @@ $(BETTERLEAKS_BIN):
 	cp "$$tmp/betterleaks" "$@"; \
 	chmod +x "$@"
 
-.PHONY: generate allowlists denylists web-allowlist
+.PHONY: generate allowlists denylists web-allowlist top1m-allowlist
 generate:
 	CGO_ENABLED=0 go run pkg/allowlist/blocklist_gen.go -file pkg/allowlist/testdata/chromium-ssl-blocklist.tar.gz -commit 1acdbf06cfb80e82bfc7371c508c85088425b9d7 -date 2026-10-21T17:46:56Z
 	CGO_ENABLED=0 go run pkg/allowlist/mozilla_blocklist_gen.go
@@ -205,10 +205,43 @@ WEB_ALLOWLIST_OUT ?= docs/downloads/allowlists/web.yaml
 CHECKPOINT ?=
 RESUME ?= 0
 CHECKPOINT_EVERY ?= 1000
+RATE ?= 0
 
 web-allowlist:
 	@if [ -z "$(LIST)" ]; then echo "LIST is required (local Tranco CSV)" >&2; exit 1; fi
-	CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list "$(LIST)" -n "$(N)" -threshold "$(THRESHOLD)" -certdata "$(CERTDATA)" -out "$(WEB_ALLOWLIST_OUT)" -list-name "$(LIST_NAME)" -list-id "$(LIST_ID)" -list-url "$(LIST_URL)" -list-date "$(LIST_DATE)" -workers "$(WORKERS)" -timeout "$(TIMEOUT)" -checkpoint "$(CHECKPOINT)" -checkpoint-every "$(CHECKPOINT_EVERY)" $(if $(filter 1 yes true,$(RESUME)),-resume,)
+	CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list "$(LIST)" -n "$(N)" -threshold "$(THRESHOLD)" -certdata "$(CERTDATA)" -out "$(WEB_ALLOWLIST_OUT)" -list-name "$(LIST_NAME)" -list-id "$(LIST_ID)" -list-url "$(LIST_URL)" -list-date "$(LIST_DATE)" -workers "$(WORKERS)" -timeout "$(TIMEOUT)" -checkpoint "$(CHECKPOINT)" -checkpoint-every "$(CHECKPOINT_EVERY)" -rate "$(RATE)" $(if $(filter 1 yes true,$(RESUME)),-resume,)
+
+# top1m-allowlist writes the complete top-1-million baseline. Like
+# web-allowlist it dials the network, is never a dependency of check, test,
+# generate or allowlists, and is run only by hand. Default CI does not run it.
+#
+# It is slow and polite on purpose: TOP1M_RATE new names per second (default
+# 10) with at most TOP1M_WORKERS handshakes in flight (default 32), one TLS
+# handshake per name and no HTTP body. At 10 names/s a million names take about
+# 28 hours (100,000 seconds), plus time for names that time out near the end;
+# traffic is about 10 GB. It checkpoints every CHECKPOINT_EVERY hosts and on
+# SIGINT or SIGTERM, exits 130 when interrupted, and continues with RESUME=1
+# (same list, same N, same certdata). A finished run removes the checkpoint.
+#
+# It refuses to start unless LIST, LIST_ID and LIST_DATE are set and the list
+# has at least TOP1M_N names, so the header can name the list, its date window,
+# how many names were attempted and how many handshakes completed.
+# Roots on a built-in denylist or blocklist are omitted. Example:
+#   curl -fsSL https://tranco-list.eu/download/<id>/1000000 -o /tmp/tranco-1m.csv
+#   make top1m-allowlist LIST=/tmp/tranco-1m.csv LIST_ID=<id> \
+#     LIST_URL=https://tranco-list.eu/download/<id>/1000000 \
+#     LIST_DATE='<date> (daily list, window <start> to <end>)'
+# Resume an interrupted run with the same arguments plus RESUME=1.
+TOP1M_N ?= 1000000
+TOP1M_RATE ?= 10
+TOP1M_WORKERS ?= 32
+TOP1M_OUT ?= docs/downloads/allowlists/top1m.yaml
+
+top1m-allowlist:
+	@if [ -z "$(LIST)" ]; then echo "LIST is required (local Tranco top-1M CSV)" >&2; exit 1; fi
+	@if [ -z "$(LIST_ID)" ]; then echo "LIST_ID is required (the Tranco list ID)" >&2; exit 1; fi
+	@if [ -z "$(LIST_DATE)" ]; then echo "LIST_DATE is required (the list date and window)" >&2; exit 1; fi
+	CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list "$(LIST)" -n "$(TOP1M_N)" -min-sites "$(TOP1M_N)" -threshold "$(THRESHOLD)" -certdata "$(CERTDATA)" -out "$(TOP1M_OUT)" -list-name "$(LIST_NAME)" -list-id "$(LIST_ID)" -list-url "$(LIST_URL)" -list-date "$(LIST_DATE)" -workers "$(TOP1M_WORKERS)" -rate "$(TOP1M_RATE)" -timeout "$(TIMEOUT)" -checkpoint "$(CHECKPOINT)" -checkpoint-every "$(CHECKPOINT_EVERY)" -regen-target top1m-allowlist $(if $(filter 1 yes true,$(RESUME)),-resume,)
 
 test: check
 	$(MAKE) linux

@@ -237,10 +237,15 @@ type Report struct {
 	N              int
 	ListTotal      int // names in the source list; 0 means unknown
 	Success        int
+	Handshakes     int // TLS handshakes that completed; 0 omits the header line
 	Distrusted     int // leaves issued after a root ServerDistrustAfter cutoff
 	Threshold      int
-	Roots          []RootCount // fingerprints that meet the threshold
-	Observed       []RootCount // all observed roots, for header comments
+	// RegenerateTarget names the make target in the "Regenerate:" header.
+	// It defaults to web-allowlist. Any other target gets a make line only,
+	// because its settings are not reproducible from bare generator flags.
+	RegenerateTarget string
+	Roots            []RootCount // fingerprints that meet the threshold
+	Observed         []RootCount // all observed roots, for header comments
 }
 
 // YAML renders a mozilla-included.yaml-style allowlist with provenance
@@ -261,9 +266,11 @@ func (r Report) YAML() []byte {
 	if r.ListDate != "" {
 		fmt.Fprintf(&b, "# List date: %s\n", r.ListDate)
 	}
-	fmt.Fprintf(&b, `# Sites scanned: %d
-# Successful verifications: %d
-`, r.N, r.Success)
+	fmt.Fprintf(&b, "# Sites scanned: %d\n", r.N)
+	if r.Handshakes > 0 {
+		fmt.Fprintf(&b, "# TLS handshakes completed: %d\n", r.Handshakes)
+	}
+	fmt.Fprintf(&b, "# Successful verifications: %d\n", r.Success)
 	if r.N > 0 {
 		fmt.Fprintf(&b, "# Success rate: %.1f%%\n", 100*float64(r.Success)/float64(r.N))
 	}
@@ -280,9 +287,24 @@ func (r Report) YAML() []byte {
 		b.WriteString("s")
 	}
 	b.WriteString("\n")
-	b.WriteString(`# Regenerate: make web-allowlist
+	switch target := r.RegenerateTarget; target {
+	case "", "web-allowlist":
+		b.WriteString(`# Regenerate: make web-allowlist
 #   or: CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list <tranco.csv> -certdata testdata/certdata.txt.gz -out docs/downloads/allowlists/web.yaml
-# Fingerprints are SHA-256 of the certificate DER.
+`)
+	default:
+		id, date := "<id>", "<date>"
+		if r.ListID != "" {
+			id = r.ListID
+		}
+		if d := strings.TrimSpace(r.ListDate); d != "" {
+			date = d
+		}
+		date = shellQuoteHeaderValue(date)
+		fmt.Fprintf(&b, "# Regenerate: make %s LIST=<tranco.csv> LIST_ID=%s LIST_DATE=%s\n", target, id, date)
+		b.WriteString("#   The rate, worker and size settings are the make target's defaults; see docs/allowlists.md.\n")
+	}
+	b.WriteString(`# Fingerprints are SHA-256 of the certificate DER.
 # Applying this allowlist still honors trustprune's built-in denylist and the Chromium, Mozilla, OneCRL, Apple, CCADB, and Microsoft disabled blocklists.
 # Roots on a built-in denylist or blocklist are omitted.
 # This file has no Jekyll front matter so the docs site can serve it unchanged.
@@ -323,16 +345,23 @@ func (r Report) EncodeYAML() ([]byte, error) {
 // a complete scan of at least 1,000,000 names.
 func (r Report) coverageComment() string {
 	switch {
+	case r.ListTotal > r.N && r.N >= topMillion:
+		return fmt.Sprintf("# This is a scan of the first %d names of a source list of %d.\n%s", r.N, r.ListTotal, popularOnlyComment)
 	case r.ListTotal > r.N && r.N > 0:
 		return fmt.Sprintf("# This is a sample of %d names from a source list of %d, not a complete scan of that list.\n", r.N, r.ListTotal)
-	case r.N >= 1000000 && (r.ListTotal == 0 || r.ListTotal == r.N):
-		return fmt.Sprintf("# This is a complete scan of the source list (%d names).\n", r.N)
+	case r.N >= topMillion && (r.ListTotal == 0 || r.ListTotal == r.N):
+		return fmt.Sprintf("# This is a complete scan of the source list (%d names).\n%s", r.N, popularOnlyComment)
 	case r.ListTotal == r.N && r.N > 0:
 		return fmt.Sprintf("# This is a complete scan of the source list (%d names), not a top-1-million list.\n", r.N)
 	default:
 		return "# This is a large sample of the source list, not a full top-1-million scan.\n"
 	}
 }
+
+const (
+	topMillion         = 1000000
+	popularOnlyComment = "# It covers popular names only, not every CA in use. Take a backup before applying it.\n"
+)
 
 func reportListLabel(r Report) string {
 	name := strings.TrimSpace(r.ListName)
@@ -471,4 +500,17 @@ func gunzipIfNeeded(path string, body []byte, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("gzip %s is empty", path)
 	}
 	return out, nil
+}
+
+// shellQuoteHeaderValue single-quotes v for a shell command shown in a
+// comment when v contains characters the shell would treat specially. An
+// embedded single quote is written as '\”.
+func shellQuoteHeaderValue(v string) string {
+	if v == "" || strings.IndexFunc(v, func(r rune) bool {
+		alnum := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+		return !alnum && !strings.ContainsRune("-_./:,+<>", r)
+	}) < 0 {
+		return v
+	}
+	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
 }

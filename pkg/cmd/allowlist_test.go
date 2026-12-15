@@ -552,7 +552,7 @@ func TestAllowlist_SummaryUnmatchedAndCount(t *testing.T) {
 		store.SetDryRun(false)
 		store.SetDryRunOutput(nil)
 		real, _ := allowlistSummaryLines(al, certs, 2)
-		want := "Allowlist completed successfully\n" + real + "\n"
+		want := real + "\n"
 		stdout = captureStdout(t, func() error {
 			return AllowlistForAppWithStore("certifi", bundle, alPath, allowlist.FetchOptions{}, nil)
 		})
@@ -598,7 +598,7 @@ func TestAllowlist_SummaryUnmatchedAndCount(t *testing.T) {
 		store.SetDryRun(false)
 		store.SetDryRunOutput(nil)
 		real, _ := allowlistSummaryLines(al, certs, 0)
-		want := "Allowlist completed successfully\n" + real + "\n"
+		want := real + "\n"
 		stdout = captureStdout(t, func() error {
 			return AllowlistForAppWithStore("certifi", bundle, alPath, allowlist.FetchOptions{}, nil)
 		})

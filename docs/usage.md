@@ -394,7 +394,6 @@ dry-run: 2 kept, 3 removed, 1 unmatched
 ```
 
 ```text
-Allowlist completed successfully
 3 removed, 2 kept, 1 unmatched
 ```
 

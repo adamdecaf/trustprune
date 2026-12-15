@@ -348,7 +348,9 @@ func TestCoverageComment(t *testing.T) {
 		{5, 100000, "This is a sample of 5 names from a source list of 100000, not a complete scan of that list."},
 		{1000, 1000, "This is a complete scan of the source list (1000 names), not a top-1-million list."},
 		{1000000, 1000000, "This is a complete scan of the source list (1000000 names)."},
-		{1000000, 0, "This is a complete scan of the source list (1000000 names)."},
+		{1000000, 0, "It covers popular names only, not every CA in use. Take a backup before applying it."},
+		{1000000, 2500000, "This is a scan of the first 1000000 names of a source list of 2500000."},
+		{1000000, 2500000, "It covers popular names only, not every CA in use. Take a backup before applying it."},
 		{50000, 0, "This is a large sample of the source list, not a full top-1-million scan."},
 	}
 	for _, tc := range cases {
@@ -499,4 +501,68 @@ func mintIssuedWindow(t *testing.T, cn string, serial int64, notBefore, notAfter
 		t.Fatal(err)
 	}
 	return cert
+}
+
+func TestYAMLHandshakesAndRegenerate(t *testing.T) {
+	t.Parallel()
+	rep := Report{
+		ListName: "Tranco", ListID: "TESTID", N: 1000000, ListTotal: 1000000,
+		Success: 700000, Handshakes: 800000, Threshold: 1,
+		RegenerateTarget: "top1m-allowlist",
+		Roots:            []RootCount{{SHA256: "aa", Sites: 1}},
+	}
+	out := string(rep.YAML())
+	for _, want := range []string{
+		"# Sites scanned: 1000000\n",
+		"# TLS handshakes completed: 800000\n",
+		"# Successful verifications: 700000\n",
+		"# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=TESTID LIST_DATE=<date>\n",
+		"popular names only",
+		"Roots on a built-in denylist or blocklist are omitted.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	// A top-1M header does not print a bare go run line that would drop the
+	// rate, size guard and list provenance.
+	if strings.Contains(out, "go run") {
+		t.Errorf("top1m header should not print a go run alternative:\n%s", out)
+	}
+	// The default header is unchanged for existing baselines.
+	def := string((Report{N: 10, Success: 3, Threshold: 1}).YAML())
+	if strings.Contains(def, "handshakes completed") {
+		t.Errorf("Handshakes=0 should omit the line:\n%s", def)
+	}
+	if !strings.Contains(def, "# Regenerate: make web-allowlist\n") || !strings.Contains(def, "docs/downloads/allowlists/web.yaml") {
+		t.Errorf("default regenerate lines missing:\n%s", def)
+	}
+}
+
+func TestYAMLRegenerateHeaderVariants(t *testing.T) {
+	web := string(Report{RegenerateTarget: "web-allowlist", ListID: "XNGVN", ListDate: "2026-12-12"}.YAML())
+	if !strings.Contains(web, "# Regenerate: make web-allowlist\n#   or: CGO_ENABLED=0 go run pkg/allowlist/web_allowlist_gen.go -list <tranco.csv> -certdata testdata/certdata.txt.gz -out docs/downloads/allowlists/web.yaml\n") {
+		t.Errorf("web-allowlist header changed:\n%s", web)
+	}
+	top := string(Report{RegenerateTarget: "top1m-allowlist", ListID: "XNGVN", ListDate: "2026-12-12 (daily list, window 2026-11-13 to 2026-12-12)"}.YAML())
+	if !strings.Contains(top, "# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=XNGVN LIST_DATE='2026-12-12 (daily list, window 2026-11-13 to 2026-12-12)'\n") {
+		t.Errorf("top1m header missing filled command:\n%s", top)
+	}
+	if strings.Contains(top, "or: CGO_ENABLED=0 go run") {
+		t.Errorf("top1m header still offers the bare go run:\n%s", top)
+	}
+	unknown := string(Report{RegenerateTarget: "top1m-allowlist"}.YAML())
+	if !strings.Contains(unknown, "# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=<id> LIST_DATE=<date>\n") {
+		t.Errorf("top1m header without metadata:\n%s", unknown)
+	}
+}
+
+func TestYAMLRegenerateHeaderPlainDate(t *testing.T) {
+	out := string(Report{RegenerateTarget: "top1m-allowlist", ListID: "XNGVN", ListDate: " 2026-12-12 "}.YAML())
+	if !strings.Contains(out, "# Regenerate: make top1m-allowlist LIST=<tranco.csv> LIST_ID=XNGVN LIST_DATE=2026-12-12\n") {
+		t.Errorf("plain date should be unquoted:\n%s", out)
+	}
+	if got := shellQuoteHeaderValue("it's"); got != `'it'\''s'` {
+		t.Errorf("embedded quote = %s", got)
+	}
 }
