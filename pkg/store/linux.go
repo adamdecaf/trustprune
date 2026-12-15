@@ -26,6 +26,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -140,6 +142,17 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 		return nil
 	}
 
+	// Every add that writes serializes with other adds and restores on an
+	// advisory lock, interactive or not, so an overlapping run cannot undo or
+	// replace another's files (issue #631).
+	if len(certs) > 0 {
+		unlock, err := s.lockStore()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+
 	// Gentoo (and a fresh Debian-style layout) may lack the local add
 	// directory until an admin creates it; create it before writing.
 	if len(certs) > 0 {
@@ -149,20 +162,247 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 	}
 
 	// install each certificate
+	undo := &addedFiles{}
 	for i := range certs {
 		fp := certutil.GetHexSHA256Fingerprint(*certs[i])
 		path := filepath.Join(s.ca.add, fmt.Sprintf("%s.crt", fp))
 
-		err := certutil.ToFile(path, certs[i:i+1])
+		if file.Unattended() {
+			if err := undo.record(path); err != nil {
+				return undo.fail(err)
+			}
+		}
+		body, err := certutil.EncodePEMEntries([]certutil.PEMEntry{{Cert: certs[i]}})
 		if err != nil {
+			if file.Unattended() {
+				return undo.fail(err)
+			}
+			return err
+		}
+		if file.Unattended() {
+			// Remember the bytes this run writes, rather than re-reading the
+			// file, so a created file stays eligible for rollback even if it
+			// cannot be read back.
+			undo.recordWritten(path, body)
+		}
+		if err := writeCertAtomic(path, body); err != nil {
+			if file.Unattended() {
+				return undo.fail(err)
+			}
 			return err
 		}
 	}
 
 	if len(certs) > 0 {
-		return s.rebundleCerts()
+		if err := s.rebundleCerts(); err != nil {
+			// An unattended add that fails must not leave a certificate that a
+			// later refresh would trust (issue #631).
+			return undo.fail(err)
+		}
 	}
 	return nil
+}
+
+// fail rolls back this run's writes and returns err, adding the paths that
+// could not be undone.
+func (a *addedFiles) fail(err error) error {
+	if left := a.rollback(); len(left) > 0 {
+		return fmt.Errorf("%v; could not undo the added certificate files, left in place: %s", err, strings.Join(left, ", ")) //nolint:errorlint // %v on purpose: a wrapped *exec.ExitError satisfies cli.ExitCoder
+	}
+	return err
+}
+
+// addedFiles remembers the state of certificate files before an unattended
+// add, so a failed refresh can remove files this call created and restore
+// files it overwrote.
+type addedFiles struct {
+	prior []addedFile
+}
+
+type addedFile struct {
+	path    string
+	existed bool
+	data    []byte
+	mode    os.FileMode
+	// written is the content this run wrote, and wroteIt is set once the
+	// write was attempted. Rollback only touches a file that still holds it.
+	written []byte
+	wroteIt bool
+}
+
+func (a *addedFiles) record(path string) error {
+	for _, p := range a.prior {
+		if p.path == path {
+			return nil
+		}
+	}
+	f := addedFile{path: path}
+	st, err := os.Lstat(path) //nolint:gosec // G703: path is the store add directory plus a fingerprint
+	switch {
+	case os.IsNotExist(err):
+		// Confirmed absent: rollback may remove a file this call creates.
+	case err != nil:
+		return fmt.Errorf("inspect %s before adding: %w", path, err)
+	case !st.Mode().IsRegular():
+		return fmt.Errorf("%s exists and is not a regular file; not adding over it", path)
+	default:
+		data, err := os.ReadFile(path) //nolint:gosec // G304: path is the store's own add directory plus a fingerprint
+		if err != nil {
+			return fmt.Errorf("read existing %s before adding: %w", path, err)
+		}
+		f.existed, f.data, f.mode = true, data, st.Mode().Perm()
+	}
+	a.prior = append(a.prior, f)
+	return nil
+}
+
+// recordWritten remembers the bytes this run writes to path.
+func (a *addedFiles) recordWritten(path string, body []byte) {
+	for i := range a.prior {
+		if a.prior[i].path == path {
+			a.prior[i].written, a.prior[i].wroteIt = body, true
+			return
+		}
+	}
+}
+
+const (
+	addSame = iota
+	addReplaced
+	addUnreadable
+)
+
+// state reports whether path still holds what this run wrote. Under the add
+// lock no other trustprune run can replace it, but a file changed by
+// something else is left alone. A created file that cannot be read is still
+// undone, but an overwritten one that cannot be read back cannot be compared,
+// so it is reported as left in place.
+func (f addedFile) state() int {
+	if !f.wroteIt {
+		return addReplaced
+	}
+	data, err := os.ReadFile(f.path) //nolint:gosec // G304: path is the store's own add directory plus a fingerprint
+	switch {
+	case os.IsNotExist(err):
+		return addReplaced
+	case err != nil:
+		if !f.existed {
+			// Unreadable: still undo it when this run created it, since the
+			// lock rules out another trustprune run having replaced it.
+			return addSame
+		}
+		return addUnreadable
+	case bytes.Equal(data, f.written):
+		return addSame
+	}
+	return addReplaced
+}
+
+// rollback undoes this run's writes and returns the paths it could not undo.
+func (a *addedFiles) rollback() []string {
+	var left []string
+	for _, f := range a.prior {
+		switch f.state() {
+		case addReplaced:
+			continue
+		case addUnreadable:
+			left = append(left, f.path)
+			continue
+		}
+		if f.existed {
+			if err := writeFileAtomic(f.path, f.data, f.mode); err != nil {
+				left = append(left, f.path)
+			}
+			continue
+		}
+		if err := os.Remove(f.path); err != nil && !os.IsNotExist(err) {
+			left = append(left, f.path)
+		}
+	}
+	return left
+}
+
+// addTempPrefix starts the names of temporary files used while adding. The
+// leading dot and the lack of a certificate extension keep a leftover out of
+// update-ca-certificates and update-ca-trust.
+const addTempPrefix = ".trustprune-add-"
+
+// writeCertAtomic writes body to path through a temporary file in the same
+// directory, so a failed write never leaves a partial file at path.
+func writeCertAtomic(path string, body []byte) error {
+	perms := os.FileMode(file.TempFilePermissions)
+	if st, err := os.Stat(path); err == nil { //nolint:gosec // G703: path is the store add directory plus a fingerprint
+		perms = st.Mode().Perm()
+	}
+	return writeFileAtomic(path, body, perms)
+}
+
+// writeFileAtomic writes body to a temporary file next to path, syncs it,
+// sets mode, and renames it over path. The temporary file is removed if any
+// step fails.
+func writeFileAtomic(path string, body []byte, mode os.FileMode) (err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), addTempPrefix+"*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer func() {
+		if err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(name) //nolint:gosec // G703: temp file created in the store add directory
+		}
+	}()
+	if _, err = tmp.Write(body); err != nil {
+		return err
+	}
+	if err = tmp.Sync(); err != nil {
+		return err
+	}
+	if err = tmp.Chmod(mode); err != nil { //nolint:gosec // G302: certificate files keep the mode ToFile gave them
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path) //nolint:gosec // G703: both paths are in the store add directory
+}
+
+// addLockWait bounds how long an add waits for another one.
+var addLockWait = 30 * time.Second
+
+// lockStore takes the lock that serializes adds and restores. It locks the
+// parent of the CA directory, not the add directory: on Fedora/RHEL and Arch
+// the add directory is inside the CA directory, which restore swaps for a new
+// directory, so a lock on either would not follow the swap.
+func (s linuxStore) lockStore() (func(), error) {
+	return lockStoreDir(filepath.Dir(filepath.Clean(s.ca.dir)))
+}
+
+// lockStoreDir takes an exclusive advisory lock on dir itself and returns the
+// function that releases it. Locking a directory needs no lock file, so
+// nothing new appears in the store for list, backup or refresh to pick up. It
+// waits up to addLockWait, then fails with a one-line error. The lock is
+// released when the process exits.
+func lockStoreDir(dir string) (func(), error) {
+	f, err := os.Open(dir) //nolint:gosec // G304: the parent of the store's CA directory
+	if err != nil {
+		return nil, fmt.Errorf("cannot lock %s for an add or restore: %v", dir, err) //nolint:errorlint // %v on purpose: keep the error text one line and not an *os.PathError chain
+	}
+	deadline := time.Now().Add(addLockWait)
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() {
+				_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+				_ = f.Close()
+			}, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
+			_ = f.Close()
+			return nil, fmt.Errorf("cannot lock %s for an add or restore: %v", dir, err) //nolint:errorlint // %v on purpose: keep the error text one line and not an *os.PathError chain
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // Backup takes a snapshot of the current CA directory into
@@ -453,6 +693,15 @@ func (s linuxStore) Restore(where string) error {
 		return nil
 	}
 
+	// Take the same lock adds take, to serialize restore with add (issue
+	// #631). The lock is on the parent of the CA directory, which the swap
+	// below does not replace.
+	unlock, err := s.lockStore()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	// Mirror into a sibling temp dir, then swap into place. A failed copy
 	// must leave the live CA directory untouched.
 	tmp := s.ca.dir + ".restore-tmp"
@@ -528,11 +777,17 @@ func (s linuxStore) Restore(where string) error {
 func (s linuxStore) rebundleCerts() error {
 	var out bytes.Buffer
 
+	file.SetPrivilegePath(s.ca.dir)
 	cmd, err := file.ElevatedCommand(s.ca.refresh)
 	if err != nil {
 		return fmt.Errorf("error updating trust status: %w", err)
 	}
 	cmd.Stdout = &out
+	var errOut bytes.Buffer
+	if file.NonInteractive() {
+		cmd.Stdin = nil
+		cmd.Stderr = &errOut
+	}
 
 	if debug {
 		fmt.Println("store/linux: updated CA certificates")
@@ -540,6 +795,13 @@ func (s linuxStore) rebundleCerts() error {
 
 	err = cmd.Run()
 	if err != nil {
+		if file.Unattended() {
+			// sudo is used only when the process is not root and escalation
+			// is allowed. Otherwise the refresh ran directly.
+			ranSudo := os.Getuid() != 0 && !file.NoEscalate()
+			detail := out.String() + "\n" + errOut.String()
+			return fmt.Errorf("error updating trust status: %w", file.PrivilegeFailure(file.PrivilegeTarget(s.ca.dir), ranSudo, err, detail))
+		}
 		return fmt.Errorf("error updating trust status: err=%w, out=%s", err, out.String())
 	}
 	return nil

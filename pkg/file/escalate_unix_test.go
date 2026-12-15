@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func withElevateHooks(t *testing.T, getuid func() int, lookPath func(string) (string, error)) {
@@ -186,5 +187,237 @@ func TestPosixJoin(t *testing.T) {
 	want := `'/bin/echo' 'a'"'"'b' 'c'`
 	if got != want {
 		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+func withPrivilegeMode(t *testing.T, nonInt, noEsc bool) {
+	t.Helper()
+	oldN, oldE, oldC, oldP := nonInteractive, noEscalate, privilegeCmd, privilegePath
+	t.Cleanup(func() {
+		nonInteractive, noEscalate, privilegeCmd, privilegePath = oldN, oldE, oldC, oldP
+	})
+	nonInteractive, noEscalate = nonInt, noEsc
+	privilegeCmd, privilegePath = "allowlist", "/etc/ssl/certs/ca-certificates.crt"
+}
+
+func lookSudoOrSu(name string) (string, error) {
+	switch name {
+	case "sudo":
+		return "/usr/bin/sudo", nil
+	case "su":
+		return "/usr/bin/su", nil
+	}
+	return "", errors.New("not found")
+}
+
+func TestElevatedCommandNonInteractiveUsesSudoDashN(t *testing.T) {
+	withElevateHooks(t, func() int { return 1000 }, lookSudoOrSu)
+	withPrivilegeMode(t, true, false)
+	cmd, err := ElevatedCommand("/usr/sbin/update-ca-certificates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cmd.Args, " "); got != "/usr/bin/sudo -n /usr/sbin/update-ca-certificates" {
+		t.Fatalf("args = %q", got)
+	}
+}
+
+func TestElevatedCommandNonInteractiveRefusesSu(t *testing.T) {
+	withElevateHooks(t, func() int { return 1000 }, func(name string) (string, error) {
+		if name == "su" {
+			return "/usr/bin/su", nil
+		}
+		return "", errors.New("not found")
+	})
+	withPrivilegeMode(t, true, false)
+	_, err := ElevatedCommand("/usr/sbin/update-ca-certificates")
+	if err == nil || !strings.Contains(err.Error(), "allowlist: /etc/ssl/certs/ca-certificates.crt") {
+		t.Fatalf("err = %v, want an error naming the command and path", err)
+	}
+}
+
+func TestElevatedCommandNoEscalateRunsDirect(t *testing.T) {
+	withElevateHooks(t, func() int { return 1000 }, lookSudoOrSu)
+	withPrivilegeMode(t, false, true)
+	cmd, err := ElevatedCommand("/usr/sbin/update-ca-certificates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cmd.Args, " "); got != "/usr/sbin/update-ca-certificates" {
+		t.Fatalf("args = %q", got)
+	}
+}
+
+func TestElevatedCommandRootUnchangedByModes(t *testing.T) {
+	withElevateHooks(t, func() int { return 0 }, lookSudoOrSu)
+	withPrivilegeMode(t, true, true)
+	cmd, err := ElevatedCommand("/usr/sbin/update-ca-certificates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cmd.Args, " "); got != "/usr/sbin/update-ca-certificates" {
+		t.Fatalf("args = %q", got)
+	}
+}
+
+func TestSetPrivilegeModeEnv(t *testing.T) {
+	withPrivilegeMode(t, false, false)
+	for _, v := range []string{"1", "true", "YES"} {
+		t.Setenv(NonInteractiveEnv, v)
+		SetPrivilegeMode(false, false, "restore")
+		if !NonInteractive() {
+			t.Errorf("%s=%q should enable non-interactive mode", NonInteractiveEnv, v)
+		}
+	}
+	for _, v := range []string{"", "0", "false"} {
+		t.Setenv(NonInteractiveEnv, v)
+		SetPrivilegeMode(false, false, "restore")
+		if NonInteractive() {
+			t.Errorf("%s=%q should not enable non-interactive mode", NonInteractiveEnv, v)
+		}
+	}
+	SetPrivilegeMode(true, true, "add")
+	if !NonInteractive() || !NoEscalate() {
+		t.Fatal("flags should enable both modes")
+	}
+}
+
+// TestElevatedCommandNonInteractiveFakeSudo runs a fake sudo that blocks for
+// 30 seconds unless it is given -n, the way sudo waits for a password. In
+// non-interactive mode the command must fail at once.
+func TestElevatedCommandNonInteractiveFakeSudo(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"-n\" ]; then echo 'sudo: a password is required' >&2; exit 1; fi\ndone\nsleep 30\n"
+	fake := filepath.Join(dir, "sudo")
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil { //nolint:gosec // G306: the fake sudo must be executable
+		t.Fatal(err)
+	}
+	withElevateHooks(t, func() int { return 1000 }, func(name string) (string, error) {
+		if name == "sudo" {
+			return fake, nil
+		}
+		return "", errors.New("not found")
+	})
+	withPrivilegeMode(t, true, false)
+	cmd, err := ElevatedCommand("/usr/sbin/update-ca-certificates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := cmd.Run(); err == nil {
+		t.Fatal("fake sudo without cached credentials should fail")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("sudo took %s, want under 2s", elapsed)
+	}
+}
+
+func TestPrivilegeFailureWordingAndCauseText(t *testing.T) {
+	cause := errors.New("exit status 1")
+	withPrivilegeMode(t, true, false)
+	got := PrivilegeFailure("add: /etc/ssl", true, cause, "sudo: a password is required")
+	if !strings.Contains(got.Error(), "could not run without a password") {
+		t.Errorf("confirmed refusal: %q", got)
+	}
+	got = PrivilegeFailure("add: /etc/ssl", true, cause, "update failed\nsecond line")
+	if strings.Contains(got.Error(), "password") || !strings.Contains(got.Error(), "update failed second line") {
+		t.Errorf("command failure after sudo: %q", got)
+	}
+	// The cause is kept as text only, so the CLI still exits 1 with ERROR:.
+	if errors.Is(got, cause) {
+		t.Errorf("cause should not be unwrappable: %q", got)
+	}
+	if !strings.Contains(got.Error(), "exit status 1") {
+		t.Errorf("cause text missing: %q", got)
+	}
+	withPrivilegeMode(t, true, true)
+	if os.Getuid() != 0 {
+		got = PrivilegeFailure("add: /etc/ssl", false, cause, "")
+		if !strings.Contains(got.Error(), "--no-escalate is set") {
+			t.Errorf("no-escalate: %q", got)
+		}
+	}
+}
+
+func TestPrivilegeCopyErrorNoEscalateWins(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root does not escalate")
+	}
+	withPrivilegeMode(t, true, true)
+	got := privilegeCopyError("/etc/ssl/cert.pem", errors.New("exit status 1"), "cp: permission denied")
+	if !strings.Contains(got.Error(), "--no-escalate is set, so sudo was not tried") || strings.Contains(got.Error(), "password") {
+		t.Errorf("combined modes: %q", got)
+	}
+}
+
+func TestSudoRefusedMarkers(t *testing.T) {
+	for _, d := range []string{"sudo: a password is required", "sudo: a terminal is required to read the password", "sudo: no tty present and no askpass program specified"} {
+		if !SudoRefused(d) {
+			t.Errorf("SudoRefused(%q) = false, want true", d)
+		}
+	}
+	for _, d := range []string{"sudo: update-ca-certificates: command not found", "sudo: /usr/sbin/x: command not found", "update-ca-certificates failed"} {
+		if SudoRefused(d) {
+			t.Errorf("SudoRefused(%q) = true, want false", d)
+		}
+	}
+
+	cause := errors.New("exit status 127")
+	withPrivilegeMode(t, true, false)
+	got := PrivilegeFailure("add: /etc/ssl", true, cause, "sudo: update-ca-certificates: command not found")
+	if strings.Contains(got.Error(), "password") {
+		t.Errorf("command not found got password wording: %q", got)
+	}
+	got = PrivilegeFailure("add: /etc/ssl", true, cause, "sudo: a password is required")
+	if !strings.Contains(got.Error(), "could not run without a password") {
+		t.Errorf("password refusal lost its wording: %q", got)
+	}
+}
+
+func TestSudoRefusedOnlySudoLines(t *testing.T) {
+	cases := []struct {
+		detail string
+		want   bool
+	}{
+		{"sudo: a password is required", true},
+		{"some output\n  sudo: a terminal is required to read the password\n", true},
+		{"sudo: no tty present and no askpass program specified", true},
+		{"sudo: no new privileges", false},
+		{"sudo: update-ca-certificates: command not found", false},
+		{"error: a password is required", false},
+		{"refresh said a password is required", false},
+	}
+	for _, c := range cases {
+		if got := SudoRefused(c.detail); got != c.want {
+			t.Errorf("SudoRefused(%q) = %v, want %v", c.detail, got, c.want)
+		}
+	}
+	withPrivilegeMode(t, true, false)
+	cause := errors.New("exit status 1")
+	for _, d := range []string{"sudo: no new privileges", "the refresh printed: a password is required"} {
+		if got := PrivilegeFailure("add: /etc/ssl", true, cause, d); strings.Contains(got.Error(), "could not run without a password") {
+			t.Errorf("%q got password wording: %q", d, got)
+		}
+	}
+	if got := PrivilegeFailure("add: /etc/ssl", true, cause, "sudo: a password is required"); !strings.Contains(got.Error(), "could not run without a password") {
+		t.Errorf("real refusal lost password wording: %q", got)
+	}
+}
+
+func TestPrivilegeFailureChecksOriginalLines(t *testing.T) {
+	withPrivilegeMode(t, true, false)
+	cause := errors.New("exit status 1")
+	// A sudo warning line, then refresh output that contains the phrase.
+	detail := "sudo: unable to resolve host box\nrefresh: a password is required\n"
+	got := PrivilegeFailure("add: /etc/ssl", true, cause, detail)
+	if strings.Contains(got.Error(), "could not run without a password") {
+		t.Errorf("phrase on a non-sudo line got password wording: %q", got)
+	}
+	if strings.Contains(got.Error(), "\n") {
+		t.Errorf("display should be one line: %q", got)
+	}
+	got = PrivilegeFailure("add: /etc/ssl", true, cause, "sudo: a password is required\n")
+	if !strings.Contains(got.Error(), "could not run without a password") {
+		t.Errorf("real refusal lost password wording: %q", got)
 	}
 }

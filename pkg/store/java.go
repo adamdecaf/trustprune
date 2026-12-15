@@ -955,7 +955,7 @@ func (k keytool) deleteCertificate(kpath, alias string) error {
 		"-keystore", kpath,
 		"-noprompt",
 	}
-	useSudo := runtime.GOOS != "windows" && os.Getuid() != 0
+	useSudo := runtime.GOOS != "windows" && os.Getuid() != 0 && !file.NoEscalate()
 	_, err := k.runKeytool(kpath, args, useSudo)
 	return err
 }
@@ -1111,9 +1111,19 @@ func (k keytool) runKeytool(kpath string, args []string, useSudo bool) ([]byte, 
 			}
 		}
 		rootMayStillRun := useSudo && !usedRootTimeout && timedOut
-		return stdout.Bytes(), wrapKeytoolError(err, stdout.String(), stderr.String(), timedOut, rootMayStillRun)
+		werr := wrapKeytoolError(err, stdout.String(), stderr.String(), timedOut, rootMayStillRun)
+		if useSudo && !timedOut && file.Unattended() && sudoRefused(stderr.String()) {
+			werr = fmt.Errorf("%s; %w", strings.Join(strings.Fields(werr.Error()), " "), file.PrivilegeFailure(file.PrivilegeTarget(kpath), true, err, ""))
+		}
+		return stdout.Bytes(), werr
 	}
 	return stdout.Bytes(), nil
+}
+
+// sudoRefused reports whether sudo itself refused to run, rather than keytool
+// failing. sudo writes these messages before it starts the command.
+func sudoRefused(stderr string) bool {
+	return file.SudoRefused(stderr)
 }
 
 func wrapKeytoolError(err error, stdout, stderr string, timedOut, rootMayStillRun bool) error {

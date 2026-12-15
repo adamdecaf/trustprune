@@ -517,7 +517,10 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 			}
 
 			// mark the certificate as 'Never Trust' in the system keychain
-			cmd := exec.Command("sudo", "/usr/bin/security", "add-trusted-cert", "-d", "-r", "deny", "-p", "ssl", "-k", systemKeychain, tmp.Name())
+			cmd, serr := file.SudoCommand("/usr/bin/security", "add-trusted-cert", "-d", "-r", "deny", "-p", "ssl", "-k", systemKeychain, tmp.Name())
+			if serr != nil {
+				return serr
+			}
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				if debug {
@@ -525,6 +528,9 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 					fmt.Fprintf(os.Stderr, "ERROR: during removing darwin certs, error=%v\n", err)
 					fmt.Printf("  Command ran: %q\n", strings.Join(cmd.Args, " "))
 					fmt.Printf("  Output was: %s\n", output)
+				}
+				if perr := darwinPrivilegeError(cmd, err, out); perr != err {
+					return perr
 				}
 				return fmt.Errorf("error marking cert %s as 'Never Trust' in system keychain, err=%w", roots[i].Subject, err)
 			}
@@ -538,16 +544,28 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 // deletes it from the System keychain, which we use as an override.
 func defaultCertTrustPolicy(certPath string, cert *x509.Certificate) error {
 	// -r unspecified removes 'Always Trust' or 'Never Trust' from entry
-	cmd := exec.Command("sudo", "security", "add-trusted-cert", "-d", "-r", "unspecified", "-k", systemKeychain, certPath)
-	if err := cmd.Run(); err != nil {
+	cmd, serr := file.SudoCommand("security", "add-trusted-cert", "-d", "-r", "unspecified", "-k", systemKeychain, certPath)
+	if serr != nil {
+		return serr
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if perr := darwinPrivilegeError(cmd, err, out); perr != err {
+			return perr
+		}
 		return fmt.Errorf("remove: error removing 'Never Trust' from cert %s, err=%w", cert.Subject, err)
 	}
 
 	fp := certutil.GetHexSHA1Fingerprint(*cert)
-	cmd = exec.Command("sudo", "security", "delete-certificate", "-Z", fp, systemKeychain)
+	cmd, serr = file.SudoCommand("security", "delete-certificate", "-Z", fp, systemKeychain)
+	if serr != nil {
+		return serr
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if strings.Contains(string(out), "Unable to delete certificate matching") {
 			return nil // cert didn't exist
+		}
+		if perr := darwinPrivilegeError(cmd, err, out); perr != err {
+			return perr
 		}
 		return fmt.Errorf("remove: error deleting cert %s from keychain, err=%w", cert.Subject, err)
 	}
@@ -874,4 +892,14 @@ func (s darwinStore) Restore(where string) error {
 	}
 
 	return nil
+}
+
+// darwinPrivilegeError adds the command and keychain path to a failed
+// privileged security call in an unattended run. Other failures keep err.
+func darwinPrivilegeError(cmd *exec.Cmd, err error, out []byte) error {
+	if err == nil || !file.Unattended() {
+		return err
+	}
+	ranSudo := len(cmd.Args) > 0 && filepath.Base(cmd.Args[0]) == "sudo"
+	return file.PrivilegeFailure(file.PrivilegeTarget(systemKeychain), ranSudo, err, string(out))
 }

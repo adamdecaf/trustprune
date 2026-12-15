@@ -96,6 +96,21 @@ The on-disk Trusted Certificates list is **unverified**. Paths, the admin policy
 | Variable | Meaning |
 |----------|---------|
 | `TRUSTPRUNE_JAVA_STOREPASS` | When set (non-empty after trim), used as the keystore password for every `keytool` call under `--app java` and for `create --format jks` or `pkcs12`. Custom values are passed with keytool `-storepass:env` (trimmed value in the child environment; sudo uses `--preserve-env`) so the password never appears in keytool or sudo argv and is not logged; the default `changeit` still uses `-storepass changeit`. Requires keytool `-storepass:env` (JDK 6+). Leading/trailing whitespace is stripped; whitespace-only falls back to `changeit`. No other passwords are guessed. There is no CLI flag for this. |
+| `TRUSTPRUNE_NONINTERACTIVE` | When `1`, `true`, or `yes`, same as `--non-interactive`: privilege escalation uses `sudo -n` and never prompts. See [Non-interactive mode](#non-interactive-mode). |
+
+## Non-interactive mode
+
+`--non-interactive` (or `TRUSTPRUNE_NONINTERACTIVE=1`) is for unattended runs such as CI, configuration management, and image builds. It is a global flag, accepted before or after the subcommand. Privilege escalation then runs `sudo -n`, which never asks for a password, and trustprune never reads from a terminal. If root is needed and `sudo -n` cannot get it (no cached credentials, or no passwordless rule), the command exits 1 at once with a one-line `ERROR:` that names the command and the store path. If `sudo` is not installed, it fails instead of falling back to `su`, which would prompt. If root is needed and unavailable, the command exits 1. On Linux, an unattended `add` undoes the certificate files it wrote when the refresh fails, so a later refresh does not trust them. Other steps that ran before the escalation are not undone: on Linux, `allowlist` rewrites the store files before the refresh.
+
+`--no-escalate` never runs `sudo` or `su`. Privileged steps run directly, so it suits builds that already run as root and rootless containers that can write their own store. If the step needs root and the process cannot write, it fails with a permission error and exit 1.
+
+Without either flag, behavior is unchanged: `sudo` (or `su`) may prompt on the controlling terminal. Running as root is unchanged in every mode, because nothing escalates.
+
+```
+$ trustprune --non-interactive allowlist --file roots.yaml
+$ TRUSTPRUNE_NONINTERACTIVE=1 trustprune restore
+$ trustprune add --file corp-root.pem --no-escalate
+```
 
 ## list
 
