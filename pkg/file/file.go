@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -192,4 +193,128 @@ func SudoCopyFile(src, dst string) error {
 
 	// Drop down to platform specific file copy (with elevated permissions)
 	return execCopy(src, dst)
+}
+
+// Privilege settings for unattended runs (issue #631). They are set once per
+// run from the global flags and the environment.
+var (
+	nonInteractive bool
+	noEscalate     bool
+	privilegeCmd   string
+	privilegePath  string
+)
+
+// NonInteractiveEnv turns on non-interactive mode when it is 1, true or yes.
+const NonInteractiveEnv = "TRUSTPRUNE_NONINTERACTIVE"
+
+// SetPrivilegeMode records --non-interactive (or the environment variable) and
+// --no-escalate for this run. command is the subcommand name used in errors.
+func SetPrivilegeMode(nonInteractiveFlag, noEscalateFlag bool, command string) {
+	nonInteractive = nonInteractiveFlag || envTrue(os.Getenv(NonInteractiveEnv))
+	noEscalate = noEscalateFlag
+	privilegeCmd = command
+	privilegePath = ""
+}
+
+// SetPrivilegePath records the store path named in privilege errors.
+func SetPrivilegePath(path string) { privilegePath = path }
+
+func envTrue(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
+// NonInteractive reports whether privilege escalation must not prompt.
+func NonInteractive() bool { return nonInteractive }
+
+// NoEscalate reports whether privilege escalation is disabled.
+func NoEscalate() bool { return noEscalate }
+
+// privilegeTarget names the command and the store path for an error.
+func privilegeTarget(fallback string) string {
+	cmd := privilegeCmd
+	if cmd == "" {
+		cmd = "trustprune"
+	}
+	path := privilegePath
+	if path == "" {
+		path = fallback
+	}
+	return fmt.Sprintf("%s: %s", cmd, path)
+}
+
+// SudoCommand returns a command that runs args as root through sudo, for the
+// callers that invoke sudo directly (macOS keychain, Darwin ssl restore).
+// In non-interactive mode sudo gets -n so it fails instead of prompting, and
+// its stdin is not a terminal. With --no-escalate args run directly, without
+// sudo. Default behavior is unchanged.
+func SudoCommand(args ...string) (*exec.Cmd, error) {
+	if len(args) == 0 {
+		return nil, fmt.Errorf("SudoCommand: empty argv")
+	}
+	if noEscalate {
+		// Run directly; see ElevatedCommand.
+		return exec.Command(args[0], args[1:]...), nil //nolint:gosec // G204: same fixed argv the callers passed to sudo before
+	}
+	if nonInteractive {
+		cmd := exec.Command("sudo", append([]string{"-n"}, args...)...) //nolint:gosec // G204: argv comes from internal callers, as before
+		cmd.Stdin = nil
+		return cmd, nil
+	}
+	return exec.Command("sudo", args...), nil //nolint:gosec // G204: argv comes from internal callers, as before
+}
+
+// PrivilegeTarget names the running command and the store path, for the
+// one-line errors of unattended runs. fallback is used when no store path
+// was recorded.
+func PrivilegeTarget(fallback string) string { return privilegeTarget(fallback) }
+
+// Unattended reports whether this run is non-interactive or refuses
+// escalation (--non-interactive, TRUSTPRUNE_NONINTERACTIVE, --no-escalate).
+func Unattended() bool { return nonInteractive || noEscalate }
+
+// PrivilegeFailure explains, in one line, why a privileged step failed in an
+// unattended run. ranSudo is false when the step ran directly: as root, or
+// under --no-escalate. detail is the step's own output, collapsed to one line.
+// The password explanation is used only when sudo's own refusal appears in
+// detail; a command that ran under sudo and failed gets neutral wording. The
+// original error is included as text, not wrapped: a wrapped *exec.ExitError
+// satisfies cli.ExitCoder, which would change the CLI's exit code and drop the
+// ERROR: prefix.
+func PrivilegeFailure(target string, ranSudo bool, err error, detail string) error {
+	d := strings.Join(strings.Fields(detail), " ")
+	suffix := ""
+	if d != "" {
+		suffix = ": " + d
+	}
+	switch {
+	case !ranSudo && noEscalate && os.Getuid() != 0:
+		return fmt.Errorf("%s: the privileged step failed and --no-escalate is set, so sudo was not tried: %v%s", target, err, suffix) //nolint:errorlint // %v on purpose: a wrapped *exec.ExitError satisfies cli.ExitCoder
+	case ranSudo && SudoRefused(detail):
+		return fmt.Errorf("%s: need root; sudo could not run without a password: %v%s", target, err, suffix) //nolint:errorlint // %v on purpose: a wrapped *exec.ExitError satisfies cli.ExitCoder
+	default:
+		return fmt.Errorf("%s: the privileged step failed: %v%s", target, err, suffix) //nolint:errorlint // %v on purpose: a wrapped *exec.ExitError satisfies cli.ExitCoder
+	}
+}
+
+// SudoRefused reports whether sudo itself refused to run, rather than the
+// command it was asked to run failing. Only a line that sudo wrote counts: it
+// starts with "sudo: " and contains one of the refusal texts. Output of the
+// refreshed command, or a message such as "no new privileges", does not count.
+func SudoRefused(detail string) bool {
+	for _, line := range strings.Split(detail, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "sudo: ") {
+			continue
+		}
+		for _, m := range []string{"a password is required", "a terminal is required", "no tty present"} {
+			if strings.Contains(line, m) {
+				return true
+			}
+		}
+	}
+	return false
 }

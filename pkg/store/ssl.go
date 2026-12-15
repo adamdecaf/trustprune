@@ -500,10 +500,18 @@ fi
 	if os.Getuid() == 0 {
 		cmd = exec.Command("sh", "-c", script, "ssl-install", src, dst)
 	} else {
-		cmd = exec.Command("sudo", "sh", "-c", script, "ssl-install", src, dst)
+		var serr error
+		cmd, serr = file.SudoCommand("sh", "-c", script, "ssl-install", src, dst)
+		if serr != nil {
+			return serr
+		}
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if os.Getuid() != 0 && file.Unattended() {
+			ranSudo := len(cmd.Args) > 0 && filepath.Base(cmd.Args[0]) == "sudo"
+			return fmt.Errorf("atomic install %s -> %s: %w", src, dst, file.PrivilegeFailure(file.PrivilegeTarget(dst), ranSudo, err, string(out)))
+		}
 		msg := strings.TrimSpace(string(out))
 		if msg != "" {
 			return fmt.Errorf("atomic install %s -> %s: %w (%s)", src, dst, err, msg)
