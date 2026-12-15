@@ -902,7 +902,7 @@ func listDirBasenames(dir string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		if e.IsDir() {
+		if e.IsDir() || e.Name() == BackupManifestName {
 			continue
 		}
 		names = append(names, e.Name())

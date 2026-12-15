@@ -490,7 +490,7 @@ func getLatestStoreBackup(name string) (string, error) {
 // and are not backups. Directory backups keep a file named "source". File
 // backups keep a sibling whose name ends in ".source".
 func isBackupSourceSidecar(name string) bool {
-	return name == nssBackupSourceName || strings.HasSuffix(name, nssBackupSourceSuffix)
+	return name == nssBackupSourceName || strings.HasSuffix(name, nssBackupSourceSuffix) || isBackupManifestName(name)
 }
 
 // backupBasenameUnix extracts a comparable unix timestamp from a backup
@@ -498,11 +498,16 @@ func isBackupSourceSidecar(name string) bool {
 //   - bare digits: "1761780000"
 //   - legacy NSS: "cert8.db-1700000000", "cert.db-1700000000"
 //   - Java: "cacerts-1761780000.bck" (any "<name>-<unix>.bck")
+//   - current: "trustprune-backup-20261215T233000Z" (with an optional "-N")
 //
+// Use backupNameKey to order names; it also breaks same-second ties.
 // Unparseable names return ok=false and are skipped by latest-backup selection.
 func backupBasenameUnix(name string) (ts int64, ok bool) {
 	if name == "" {
 		return 0, false
+	}
+	if t, _, ok := parseBackupDirName(name); ok {
+		return t.Unix(), true
 	}
 	if n, err := strconv.ParseInt(name, 10, 64); err == nil {
 		return n, true
@@ -543,7 +548,7 @@ func pickLatestBackupName(names []string) string {
 	var bestTS int64
 	found := false
 	for _, name := range names {
-		ts, ok := backupBasenameUnix(name)
+		ts, ok := backupNameKey(name)
 		if !ok {
 			continue
 		}
@@ -687,7 +692,7 @@ func getLatestBackupAmong(primary string, legacy string) (string, error) {
 	bestPrimary := false
 	found := false
 	for _, name := range names {
-		ts, ok := backupBasenameUnix(name)
+		ts, ok := backupNameKey(name)
 		if !ok {
 			continue
 		}

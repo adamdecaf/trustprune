@@ -164,14 +164,24 @@ trustprune backup --app poppler --store /path/to/nssdb
 trustprune backup --app openssl
 trustprune backup --app openssl --bundle /path/to/ca-bundle.pem
 trustprune backup --app certifi
+trustprune backup --if-changed            # skip when the store has not changed since the newest backup
+trustprune backup --if-changed --keep 5   # and keep only the five newest backups of this store
 ```
+
+Each backup is a `trustprune-backup-YYYYMMDDTHHMMSSZ` directory (UTC; `-2`, `-3`, … on a same-second collision) with a `trustprune-backup.json` manifest. The manifest records the store type and path and a content hash of the store's certificates and their trust state. Java backups stay single `.bck` files with the manifest next to them as `<file>.trustprune-backup.json`.
+
+`--if-changed` compares the current hash with the newest backup of the same store. When they are equal it prints `Backup skipped, <store> store unchanged since <path>` and exits 0 without writing anything, so a scheduled `backup --if-changed` leaves one backup per distinct store state. Older backups without a manifest never match. If the store cannot be hashed, a warning is printed and the backup is taken.
+
+`--keep N` runs after the backup (or the skip) and removes all but the newest N backups of this store, oldest first by the manifest's created time. Only `trustprune-backup-*` directories (and Java `.bck` files) whose manifest names this store are candidates. The newest backup is never removed, and backups without a manifest, backups of other stores, and any other files are left alone. With `--dry-run` it prints `dry-run: would remove old backup <path>` for each one and deletes nothing. `N` below 1 is a usage error (exit 2).
 
 | Flag | Meaning |
 |------|---------|
 | `--app <name>` | Back up that application's store instead of the platform |
 | `--store <path>` | Java: back up that keystore instead of searching `JAVA_HOME`. Certifi: back up that `cacert.pem` instead of discovery. Poppler: back up that NSS directory (`-nssdir`) instead of discovery |
 | `--bundle <path>` | With `--app openssl`: back up that PEM CA bundle instead of discovery. The backup records the path |
-| `--dry-run` | Print what would be backed up; creates nothing |
+| `--if-changed` | Skip the backup (exit 0) when the newest backup of this store has the same content hash |
+| `--keep <N>` | After backing up, remove all but the newest N trustprune backups of this store. N must be 1 or more |
+| `--dry-run` | Print what would be backed up (and, with `--keep`, what would be removed); creates and deletes nothing |
 
 See [Backup and restore](backup-restore.md) for where files land.
 
@@ -353,6 +363,7 @@ trustprune allowlist --file allowlist.yaml --signature allowlist.yaml.minisig --
 trustprune allowlist --file allowlist.json --app java
 trustprune allowlist --app java --store /path/to/cacerts --file allowlist.yaml
 trustprune allowlist --file allowlist.yaml --app openssl --bundle /path/to/ca-bundle.pem
+trustprune allowlist --file allowlist.yaml --backup
 trustprune allowlist --file allowlist.yaml --dry-run
 trustprune allowlist --file allowlist.yaml --dry-run -v
 trustprune allowlist --file allowlist.yaml --count
@@ -400,6 +411,7 @@ dry-run: 2 kept, 3 removed, 1 unmatched
 | `--drop-rsa2048-ca` | Drop CA certificates that use an RSA-2048 key, even when the allowlist names them. A leaf (site) certificate with an RSA-2048 key is not dropped for this reason. Default is off. This is a fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys. `--strict-keys` is an alias |
 | `--count` | Print only the number of certificates removed or untrusted. With `--format json`, prints `{"count": N}` |
 | `--format` | `table` (default) or `json`. `json` writes a pretty-printed dry-run plan, a compact real-run summary, or `{"count": N}` with `--count`. An unknown format is a usage error |
+| `--backup` | Back up the store first, unless the newest backup of this store already has the same content hash (the `backup --if-changed` check). With no backup at all it always takes one. Backup messages go to stderr, so `--format json` output is unchanged. With `--dry-run` nothing is written and the missing-backup refusal is skipped, since the real run would take the backup first. Without `--backup` the prior-backup rule is unchanged |
 | `--force` | Allow an NSS allowlist when the latest backup was taken from a different directory and this directory has no backup of its own |
 | `-v`, `--verbose` | With `--dry-run`, print kept and removed certificates in one ACTION SUBJECT SHA256 REASON table instead of the Kept table, with the reason for each removed certificate in REASON (`not in allowlist`, `blocklist:mozilla`, `deny`, and `p256-ca` or `rsa2048-ca` only when `--drop-p256-ca` or `--drop-rsa2048-ca` is set), and list unmatched fingerprints under `Unmatched allowlist entries:`. A real run lists unmatched fingerprints the same way. No effect with `--count` or `--format json` |
 

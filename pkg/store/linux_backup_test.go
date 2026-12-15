@@ -936,3 +936,24 @@ func TestLinuxRestore_DryRunAlsoRefusesEmpty(t *testing.T) {
 		t.Fatalf("dry-run plan was printed for a refused restore: %q", buf.String())
 	}
 }
+
+func TestLinuxRestore_SkipsBackupManifest(t *testing.T) {
+	s := linuxTestStore(t)
+	if err := s.Backup(); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	latest, err := s.GetLatestBackup()
+	if err != nil || latest == "" {
+		t.Fatalf("latest %q err=%v", latest, err)
+	}
+	id := BackupIdentity{Type: "linux", Path: s.ca.dir}
+	if err := WriteBackupManifest(latest, NewBackupManifest(id, contentHash(id, nil), 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Restore(""); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if fileExists(t, filepath.Join(s.ca.dir, BackupManifestName)) {
+		t.Fatal("backup manifest copied into the live CA directory")
+	}
+}

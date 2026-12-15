@@ -464,6 +464,10 @@ func (s linuxStore) Restore(where string) error {
 		_ = os.RemoveAll(tmp)
 		return err
 	}
+	if err := dropBackupManifest(tmp); err != nil {
+		_ = os.RemoveAll(tmp)
+		return err
+	}
 
 	aside := s.ca.dir + ".restore-old"
 	liveExists := file.Exists(s.ca.dir)

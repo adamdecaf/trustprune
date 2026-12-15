@@ -97,7 +97,7 @@ func allowlistCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "allowlist",
 		Usage: "Remove trust from certificates which do not match the allowlist in <path>",
-		UsageText: `trustprune allowlist --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--dry-run] [--drop-p256-ca] [--drop-rsa2048-ca] [--force] [--count] [--format table|json] [-v]
+		UsageText: `trustprune allowlist --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--backup] [--dry-run] [--drop-p256-ca] [--drop-rsa2048-ca] [--force] [--count] [--format table|json] [-v]
 
   Remove untrusted certificates from a store for the platform
     trustprune allowlist --file allowlist.json
@@ -125,6 +125,11 @@ func allowlistCommand(st *runState) *cli.Command {
     trustprune allowlist --file allowlist.yaml --app certifi --store /path/to/cacert.pem
     trustprune allowlist --file allowlist.yaml --app java --store /path/to/cacerts
     trustprune allowlist --file allowlist.yaml --app poppler --store /path/to/nssdb
+
+  allowlist refuses to change a store that has no backup. --backup takes one
+  first, unless the newest backup of this store already has the same content
+  hash (the same check as backup --if-changed). Backup messages go to stderr.
+    trustprune allowlist --file allowlist.yaml --backup
 
   NSS allowlist (firefox, poppler, okular, and Linux chrome) refuses when this directory
   has no backup of its own and the newest backup was recorded for a different
@@ -176,6 +181,7 @@ APPS
 			flagStore(),
 			flagBundle(),
 			flagAllowlistForce(),
+			flagAllowlistBackup(),
 			flagDryRun(),
 			flagAllowlistStrict(),
 			flagAllowlistStrictKeys(),
@@ -209,6 +215,8 @@ func allowlistAction(_ context.Context, c *cli.Command) error {
 	store.SetDryRunVerbose(isVerbose(c))
 	store.SetForceRestore(c.Bool("force"))
 	store.SetAllowlistCountOnly(c.Bool("count"))
+	cmd.SetAllowlistBackup(c.Bool("backup"))
+	store.ToolVersion = Version
 	format, err := cmd.NormalizeAllowlistFormat(c.String("format"))
 	if err != nil {
 		return usageExit(c, err.Error())
@@ -320,9 +328,22 @@ func backupCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "backup",
 		Usage: "Take a backup of the specified certificate store",
-		UsageText: `trustprune backup [--app <name>] [--store <path>] [--bundle <pem>] [--dry-run]
+		UsageText: `trustprune backup [--app <name>] [--store <path>] [--bundle <pem>] [--if-changed] [--keep <N>] [--dry-run]
 
   Backup a certificate store. This can be done for the platform or a given app.
+  Each backup is a trustprune-backup-YYYYMMDDTHHMMSSZ directory (UTC, -2, -3, ...
+  on a same-second collision) with a trustprune-backup.json manifest that
+  records the store and a hash of its certificates and trust settings.
+
+  --if-changed skips the backup (exit 0) when the newest backup of this store
+  has the same hash. Repeated runs on an unchanged store leave one backup.
+    trustprune backup --if-changed
+
+  --keep N removes all but the newest N trustprune backups of this store after
+  backing up. Only directories with a manifest for this store are removed. Older
+  backups without a manifest and anything else in the backup directory are left
+  alone. N must be 1 or more. With --dry-run it lists what would be removed.
+    trustprune backup --if-changed --keep 5
 
   Java: --store <cacerts> overrides trust-store search and backs up that keystore.
   Certifi: --store <cacert.pem> overrides discovery and backs up that bundle.
@@ -336,6 +357,8 @@ APPS
 			flagApp(),
 			flagStore(),
 			flagBundle(),
+			flagBackupIfChanged(),
+			flagBackupKeep(),
 			flagDryRun(),
 		},
 		ArgValidator: rejectPositionalArgs,
@@ -345,6 +368,9 @@ APPS
 }
 
 func backupBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
+	if c.IsSet("keep") && c.Int("keep") < 1 {
+		return ctx, usageExit(c, fmt.Sprintf("backup: --keep must be 1 or more, got %d", c.Int("keep")))
+	}
 	if err := checkBundleFlag(c); err != nil {
 		return ctx, err
 	}
@@ -359,16 +385,18 @@ func backupAction(_ context.Context, c *cli.Command) error {
 	app := flagString(c, "app")
 	bundle := flagString(c, "bundle")
 	path := storePath(c)
+	store.ToolVersion = Version
+	opts := cmd.BackupOptions{IfChanged: c.Bool("if-changed"), Keep: c.Int("keep")}
 	if app == "" {
-		return cmd.BackupForPlatform()
+		return cmd.BackupForPlatformOpts(opts)
 	}
 	if bundle != "" {
-		return cmd.BackupForBundle(bundle)
+		return cmd.BackupForBundleOpts(bundle, opts)
 	}
 	if path != "" {
-		return cmd.BackupForAppWithFile(app, path)
+		return cmd.BackupForAppWithFileOpts(app, path, opts)
 	}
-	return cmd.BackupForApp(app)
+	return cmd.BackupForAppOpts(app, opts)
 }
 
 func chainCommand(st *runState) *cli.Command {

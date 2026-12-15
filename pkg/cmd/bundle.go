@@ -59,15 +59,16 @@ func ListCertsForBundle(bundle string, cfg *ui.Config) error {
 
 // BackupForBundle backs up an explicit openssl PEM CA bundle.
 func BackupForBundle(bundle string) error {
+	return BackupForBundleOpts(bundle, BackupOptions{})
+}
+
+// BackupForBundleOpts backs up an explicit openssl PEM CA bundle with opts.
+func BackupForBundleOpts(bundle string, opts BackupOptions) error {
 	s, err := store.OpenSSLBundleAt(bundle)
 	if err != nil {
 		return err
 	}
-	err = s.Backup()
-	if err == nil {
-		printBackupSuccess(s)
-	}
-	return err
+	return RunBackup(s, "openssl", opts)
 }
 
 // AllowlistForBundle applies an allowlist to an explicit openssl PEM CA bundle.

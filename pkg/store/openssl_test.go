@@ -1382,8 +1382,8 @@ func TestOpenSSLStore_DirGetLatestBackupSkipsNewerPEM(t *testing.T) {
 	if pemBackup == mirror {
 		t.Fatal("PEM backup reused the directory mirror")
 	}
-	mirrorTS, ok1 := backupBasenameUnix(filepath.Base(mirror))
-	pemTS, ok2 := backupBasenameUnix(filepath.Base(pemBackup))
+	mirrorTS, ok1 := backupNameKey(filepath.Base(mirror))
+	pemTS, ok2 := backupNameKey(filepath.Base(pemBackup))
 	if !ok1 || !ok2 || pemTS <= mirrorTS {
 		t.Fatalf("expected newer PEM backup: mirror=%s pem=%s", mirror, pemBackup)
 	}
@@ -1450,8 +1450,8 @@ func TestOpenSSLStore_DirMirrorRestoreStillWorks(t *testing.T) {
 
 	// A newer PEM backup must not replace the directory mirror on restore.
 	pemBackup := backupOpenSSLPEMFile(t, want[:1])
-	mirrorTS, ok1 := backupBasenameUnix(filepath.Base(mirror))
-	pemTS, ok2 := backupBasenameUnix(filepath.Base(pemBackup))
+	mirrorTS, ok1 := backupNameKey(filepath.Base(mirror))
+	pemTS, ok2 := backupNameKey(filepath.Base(pemBackup))
 	if !ok1 || !ok2 || pemTS <= mirrorTS {
 		t.Fatalf("expected newer PEM backup: mirror=%s pem=%s", mirror, pemBackup)
 	}

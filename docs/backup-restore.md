@@ -21,7 +21,7 @@ Certificate-store edits can break HTTPS for browsers, package managers, and lang
 
 ## Best practices
 
-1. **Backup first.** Allowlisting without a prior backup fails on purpose. Run `trustprune backup` (and `--app …` when targeting an app) before any allowlist.
+1. **Backup first.** Allowlisting without a prior backup fails on purpose. Run `trustprune backup` (and `--app …` when targeting an app) before any allowlist, or pass `allowlist --backup` to take one first when the store changed since the newest backup.
 2. **Prefer temp or container stores** when experimenting. Do not point destructive tests at real `/etc` or `/usr` CA paths.
 3. **Verify after changes** with `trustprune list` and `trustprune connect https://…`.
 4. **Keep a known-good backup** until you confirm the machine still reaches the sites and tools you need.
@@ -39,16 +39,46 @@ Parent directory (created as needed):
 
 | Store | Layout under the parent |
 |-------|-------------------------|
-| Linux platform | `linux/<unix-timestamp>/` — mirror of the live CA **directory** (`/usr/share/ca-certificates`, Fedora/RHEL/Rocky `/etc/pki/ca-trust/source`, or Arch `/etc/ca-certificates/trust-source`) |
-| Darwin platform | `darwin/<unix-timestamp>/login.keychain/<sha256>.crt` — PEM exports of login-keychain certs |
+| Linux platform | `linux/trustprune-backup-<time>/` — mirror of the live CA **directory** (`/usr/share/ca-certificates`, Fedora/RHEL/Rocky `/etc/pki/ca-trust/source`, or Arch `/etc/ca-certificates/trust-source`) |
+| Darwin platform | `darwin/trustprune-backup-<time>/login.keychain/<sha256>.crt` — PEM exports of login-keychain certs |
 | Java | `java/cacerts-<unix-timestamp>.bck` plus a `.source` sidecar recording the keystore path |
-| Chrome / Firefox / poppler / okular (NSS) | `chrome/<unix-timestamp>/`, `firefox/<unix-timestamp>/`, `poppler/<unix-timestamp>/`, or `okular/<unix-timestamp>/` — full profile file set plus a `source` file recording the profile directory (see below) |
-| OpenSSL | `openssl/<unix-timestamp>/` — PEM bundle saved as `ca-bundle.pem` plus a `source` file recording the path, or a mirror of a hashed cert directory |
-| Darwin `--app ssl` | `ssl/<unix-timestamp>/cert.pem` — copy of `/etc/ssl/cert.pem` |
-| Python `--app certifi` | `certifi/<unix-timestamp>/cacert.pem` plus a `source` file recording the bundle path |
-| Acrobat `--app acrobat` | `acrobat/<unix-timestamp>/addressbook.acrodata` plus a `source` file recording the live path. The bytes are copied unchanged |
+| Chrome / Firefox / poppler / okular (NSS) | `chrome/trustprune-backup-<time>/`, `firefox/trustprune-backup-<time>/`, `poppler/trustprune-backup-<time>/`, or `okular/trustprune-backup-<time>/` — full profile file set plus a `source` file recording the profile directory (see below) |
+| OpenSSL | `openssl/trustprune-backup-<time>/` — PEM bundle saved as `ca-bundle.pem` plus a `source` file recording the path, or a mirror of a hashed cert directory |
+| Darwin `--app ssl` | `ssl/trustprune-backup-<time>/cert.pem` — copy of `/etc/ssl/cert.pem` |
+| Python `--app certifi` | `certifi/trustprune-backup-<time>/cacert.pem` plus a `source` file recording the bundle path |
+| Acrobat `--app acrobat` | `acrobat/trustprune-backup-<time>/addressbook.acrodata` plus a `source` file recording the live path. The bytes are copied unchanged |
 
-`GetLatestBackup` picks the lexicographically largest entry in that store’s folder (timestamped names sort correctly). Files named `source` or ending in `.source` are source sidecars, not backups, and are skipped. Linux, OpenSSL, certifi, Darwin `--app ssl`, and NSS create the timestamp directory exclusively and bump the second if that name already exists, so two backups in the same second never share a directory.
+`<time>` is the UTC time of the backup as `YYYYMMDDTHHMMSSZ`, for example `trustprune-backup-20261215T233005Z`. Every store that writes a backup directory creates it exclusively; if that name already exists in the same second the next free `-2`, `-3`, … suffix is used, so two backups never share a directory. Java keeps its single-file `cacerts-<unix-timestamp>.bck` layout.
+
+`GetLatestBackup` picks the newest entry in that store’s folder by the time in its name, then by the collision suffix (`-10` is newer than `-9`). Older backups named with a bare unix timestamp (and legacy `cert8.db-<ts>` and `<name>-<ts>.bck` names) are still read and restored. Files named `source` or ending in `.source` are source sidecars, and `trustprune-backup.json` files are manifests; neither is a backup, and restore never copies them into a live store.
+
+### Manifest and content hash
+
+Each new backup gets a `trustprune-backup.json` manifest (next to a Java `.bck` file it is `<file>.trustprune-backup.json`):
+
+```json
+{
+  "manifest_version": 1,
+  "tool_version": "1.1.0",
+  "created": "2026-12-15T23:30:05Z",
+  "store_type": "certifi",
+  "store_path": "/path/to/venv/lib/python3.13/site-packages/certifi/cacert.pem",
+  "content_hash": "v1:5f2c…",
+  "cert_count": 146
+}
+```
+
+`store_type` is the `--app` name, or the OS name (`linux`, `darwin`, `freebsd`) for the platform store. `store_path` is the store's canonical path (absolute, symlinks resolved).
+
+`content_hash` is `v1:` plus a SHA-256 over the store type, the store path, and one `<sha256 fingerprint> <trust state>` line per certificate, sorted, with duplicates counted. The order certificates appear in, labels, and NSS nicknames do not affect it. The trust state is the NSS trust flags (`SSL,S/MIME,JAR`) for firefox, chrome, poppler, and okular, the trust setting (denied, trusted, or default) on macOS, and `trusted` for stores without per-certificate trust (PEM bundles, CA directories, Java keystores), where distrust removes the certificate. So two stores with the same number of certificates only match when every fingerprint and trust state is the same, and the same certificates in a different store or path never match. Backups that fail to hash are still written, without a manifest, and a warning is printed with `-v` or `--if-changed`.
+
+### Repeated runs: `--if-changed`, `--keep`, `allowlist --backup`
+
+- `backup --if-changed` skips the backup and exits 0 when the newest backup of this store has the same `content_hash`. Backups without a manifest never match.
+- `backup --keep N` removes all but the newest N backups of this store after the backup or skip. Only `trustprune-backup-*` directories and Java `.bck` files whose manifest names this store are removed. The newest backup, anything without a manifest, other stores' backups, and anything else in the folder (including the legacy `~/.cert-manage` tree) are left alone. `--dry-run` lists what would be removed. `N` below 1 is a usage error (exit 2).
+- `allowlist --backup` takes a backup before changing the store unless the newest backup already matches, and always takes one when there is none. Plain `allowlist` keeps the prior-backup requirement.
+
+Running `backup --if-changed` (or `allowlist --backup` with an allowlist that changes nothing) ten times on an unchanged store leaves one backup. When an allowlist does remove certificates, the first `allowlist --backup` saves the store from before the change; the next run saves the pruned store once, and later runs skip.
 
 ## Restore or allowlist with no backup
 
@@ -105,12 +135,12 @@ Backup copies the live `cacerts` file into `~/.trustprune/java/` (or `~/Library/
 ## Darwin notes
 
 - System root keychain is SIP-protected and is not rewritten.
-- Backup exports certificates from the **login** keychain only under `darwin/<unix-timestamp>/login.keychain/<sha256>.crt`.
+- Backup exports certificates from the **login** keychain only under `darwin/trustprune-backup-<time>/login.keychain/<sha256>.crt`.
 - Restore clears “Never Trust” overrides for Apple system roots where applicable, then re-adds missing login-keychain certs from the chosen backup. Empty `where` uses the latest backup; `--backup` may be the timestamp directory or the `login.keychain` directory itself.
 
 ## Darwin `--app ssl` (`/etc/ssl/cert.pem`)
 
-Backup copies the live PEM into `~/Library/trustprune/ssl/<unix-timestamp>/cert.pem`. Backup directories use exclusive `Mkdir` and bump the unix-second on collision so two backups in the same second never share a directory.
+Backup copies the live PEM into `~/Library/trustprune/ssl/trustprune-backup-<time>/cert.pem`. Backup directories use exclusive `Mkdir` and add a `-2`, `-3`, … suffix on a same-second collision so two backups never share a directory.
 
 Restore and other writers install via a sibling temp directory:
 
@@ -125,7 +155,7 @@ Explicit `--backup` is honored (PEM file or backup directory containing `cert.pe
 
 ## Python certifi (`--app certifi`)
 
-Backup copies the live certifi CA bundle into `~/.trustprune/certifi/<unix-timestamp>/cacert.pem` (or `~/Library/trustprune/certifi/...` on Darwin) and writes a `source` file in that directory recording the bundle path. Backup directories use exclusive `Mkdir` and bump the unix-second on collision.
+Backup copies the live certifi CA bundle into `~/.trustprune/certifi/trustprune-backup-<time>/cacert.pem` (or `~/Library/trustprune/certifi/...` on Darwin) and writes a `source` file in that directory recording the bundle path. Backup directories use exclusive `Mkdir` and add a `-2`, `-3`, … suffix on a same-second collision.
 
 Restore and other writers use the same atomic sibling-temp install as `--app ssl` (stage into `.restore-tmp`, copy the live file aside to `.restore-old`, rename over the destination; refuse a leftover `.restore-old`). An empty allowlist result is refused. Restore with no backup returns an error before any filesystem write (dry-run included). Restore into a different path than the backup recorded is refused before any write unless `--force` is given. Latest-backup selection prefers the newest directory whose recorded source matches the target bundle.
 
@@ -135,7 +165,7 @@ Path discovery matches `docs/usage.md`: `--store` overrides the bundle on `list`
 
 Manages curl/git/OpenSSL and LibreSSL CA bundles and cert directories. Path resolution (first existing wins): `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, LibreSSL locations when LibreSSL is present (Homebrew `.../etc/libressl/cert.pem` then `.../etc/libressl/certs` under `/usr/local` and `/opt/homebrew`, then OpenBSD/Alpine `/etc/ssl/cert.pem`), distro/Homebrew OpenSSL defaults, then `git config --get http.sslCAInfo`. LibreSSL is present when a Homebrew `libressl` `openssl` binary exists or `openssl version` starts with `LibreSSL`. Darwin `/usr/bin/openssl` does not count. Darwin `/etc/ssl/cert.pem` is never chosen as the openssl default; that file is `--app ssl`.
 
-- **PEM file** (for example `/etc/ssl/certs/ca-certificates.crt`): backup copies into `openssl/<unix-timestamp>/ca-bundle.pem` and writes a `source` file recording the bundle path. Restore and other writers use the same atomic sibling-temp install as `--app ssl`. An empty allowlist result is refused.
+- **PEM file** (for example `/etc/ssl/certs/ca-certificates.crt`): backup copies into `openssl/trustprune-backup-<time>/ca-bundle.pem` and writes a `source` file recording the bundle path. Restore and other writers use the same atomic sibling-temp install as `--app ssl`. An empty allowlist result is refused.
 - **Cert directory** (for example Homebrew `/usr/local/etc/openssl/certs` or LibreSSL `.../etc/libressl/certs`): backup mirrors the directory. Restore stages into `<dir>.restore-tmp`, moves the live dir aside to `<dir>.restore-old`, then swaps. A backup with no `*.pem`/`*.crt` files, or with a zero-byte certificate file, is refused before any write, dry-run included. Remove deletes cert files that do not match the allowlist, then rehashes. LibreSSL runs `<openssl> certhash <dir>`. Otherwise `c_rehash` runs when that binary is available. `--bundle` does not select a directory.
 
 Restore with no backup refuses before any filesystem write (dry-run included). Explicit `--backup` is honored and still names the backup source.
@@ -144,7 +174,7 @@ Restore with no backup refuses before any filesystem write (dry-run included). E
 
 ## Acrobat (`--app acrobat`)
 
-Backup copies the newest per-user `addressbook.acrodata` into `~/.trustprune/acrobat/<unix-timestamp>/addressbook.acrodata` (or `~/Library/trustprune/acrobat/...` on Darwin) and writes a `source` file in that directory recording the live path. The file is opaque: the copy is byte for byte, with no certificate parse. Backup directories use exclusive `Mkdir` and bump the unix-second on collision.
+Backup copies the newest per-user `addressbook.acrodata` into `~/.trustprune/acrobat/trustprune-backup-<time>/addressbook.acrodata` (or `~/Library/trustprune/acrobat/...` on Darwin) and writes a `source` file in that directory recording the live path. The file is opaque: the copy is byte for byte, with no certificate parse. Backup directories use exclusive `Mkdir` and add a `-2`, `-3`, … suffix on a same-second collision.
 
 Restore writes that copy back with the same atomic sibling-temp install as `--app ssl` (stage into `.restore-tmp`, copy the live file aside to `.restore-old`, rename over the destination; refuse a leftover `.restore-old`). A backup recorded for a different path is refused before any write unless `--force`. A zero-byte `addressbook.acrodata` backup is refused before any write, dry-run included, so an empty file cannot replace the live address book. Restore with no backup returns an error before any filesystem write (dry-run included). The live address book has to exist; a missing file is `addressbook.acrodata not found`.
 
@@ -156,7 +186,7 @@ Backup and restore refuse while a process image named Acrobat, AcroRd32, or Adob
 
 ## Okular (`--app okular`)
 
-When the effective signature backend is NSS, backups are the same NSS profile set as poppler, under `okular/<unix-timestamp>/`, with a `source` file recording the directory. Restore and allowlist use that recorded path the same way as firefox and poppler.
+When the effective signature backend is NSS, backups are the same NSS profile set as poppler, under `okular/trustprune-backup-<time>/`, with a `source` file recording the directory. Restore and allowlist use that recorded path the same way as firefox and poppler.
 
 When the backend is GPG, `backup`, `restore`, and `allowlist` report the GPG backend and exit 1. They do not create a backup directory.
 

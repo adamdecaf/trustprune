@@ -50,9 +50,17 @@ func AllowlistForPlatform(path string, opts allowlist.FetchOptions, stdout io.Wr
 	return allowlistStore(store.Platform(), "", path, opts, stdout)
 }
 
+// allowlistBackupFirst is allowlist --backup: back up the store first unless
+// its newest backup already has the current content hash.
+var allowlistBackupFirst bool
+
+// SetAllowlistBackup sets allowlist --backup for the next allowlist run.
+func SetAllowlistBackup(v bool) { allowlistBackupFirst = v }
+
 // allowlistTarget is the store surface allowlist checks and edits.
 // It reads the latest backup, distrusts certificates outside the allowlist,
-// and reports store info for the NSS backup-path check. It does not list.
+// and reports store info for the NSS backup-path check. Only --backup lists,
+// through store.Lister, to hash the store.
 type allowlistTarget interface {
 	store.Modifier
 	store.Saver
@@ -74,6 +82,21 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 	if label == "" {
 		label = runtime.GOOS
 	}
+	if allowlistBackupFirst {
+		wouldBackup, err := ensureBackup(s, app, os.Stderr)
+		if err != nil {
+			return err
+		}
+		if wouldBackup {
+			// Dry-run with --backup: the backup would exist before Remove.
+			store.ResetAllowlistStats()
+			if err := s.Remove(al); err != nil {
+				return err
+			}
+			return printAllowlistOutcome(stdout)
+		}
+	}
+
 	latest, err := s.GetLatestBackup()
 	if errors.Is(err, store.ErrWindowsNotImplemented) || errors.Is(err, store.ErrChromeRootStoreReadOnly) {
 		return err

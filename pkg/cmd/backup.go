@@ -15,7 +15,11 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"os"
+	"runtime"
 	"strings"
 
 	"github.com/adamdecaf/trustprune/pkg/store"
@@ -25,37 +29,193 @@ import (
 // appended after ": " so existing prefix checks still match.
 const backupSuccessPrefix = "Backup completed successfully"
 
+// BackupOptions are the backup flags beyond store selection.
+type BackupOptions struct {
+	// IfChanged skips the backup when the newest backup of this store has a
+	// manifest with the same content hash.
+	IfChanged bool
+
+	// Keep, when 1 or more, removes all but the newest Keep trustprune
+	// backups of this store after the backup (or skip).
+	Keep int
+}
+
 func BackupForApp(app string) error {
+	return BackupForAppOpts(app, BackupOptions{})
+}
+
+// BackupForAppOpts backs up app's store with opts.
+func BackupForAppOpts(app string, opts BackupOptions) error {
 	s, err := store.ForApp(app)
 	if err != nil {
 		return err
 	}
-	err = s.Backup()
-	if err == nil {
-		printBackupSuccess(s)
-	}
-	return err
+	return RunBackup(s, app, opts)
 }
 
 func BackupForPlatform() error {
-	s := store.Platform()
-	err := s.Backup()
-	if err == nil {
-		printBackupSuccess(s)
-	}
-	return err
+	return BackupForPlatformOpts(BackupOptions{})
+}
+
+// BackupForPlatformOpts backs up the platform store with opts.
+func BackupForPlatformOpts(opts BackupOptions) error {
+	return RunBackup(store.Platform(), "", opts)
 }
 
 func BackupForAppWithFile(app, storePath string) error {
+	return BackupForAppWithFileOpts(app, storePath, BackupOptions{})
+}
+
+// BackupForAppWithFileOpts backs up app's store at storePath with opts.
+func BackupForAppWithFileOpts(app, storePath string, opts BackupOptions) error {
 	s, err := store.ForAppWithStore(app, storePath)
 	if err != nil {
 		return err
 	}
-	err = s.Backup()
-	if err == nil {
-		printBackupSuccess(s)
+	return RunBackup(s, app, opts)
+}
+
+// backupIdentity names s for manifests: the app (or OS) name and the store
+// path from GetInfo.
+func backupIdentity(s store.Informer, app string) store.BackupIdentity {
+	typ := app
+	if strings.TrimSpace(typ) == "" {
+		typ = runtime.GOOS
 	}
-	return err
+	path := ""
+	if info := s.GetInfo(); info != nil {
+		path = info.Path
+	}
+	return store.NewBackupIdentity(typ, path)
+}
+
+// RunBackup backs up s, writes the backup manifest, and applies opts. app is
+// the --app name, or "" for the platform store.
+func RunBackup(s store.Store, app string, opts BackupOptions) error {
+	id := backupIdentity(s, app)
+	label := id.Type
+
+	// The hash is taken before the backup so it describes what was copied.
+	// A store that cannot be hashed is still backed up; its backup has no
+	// manifest and never matches --if-changed.
+	hash, count, hashErr := store.StoreContentHash(s, id)
+	if hashErr != nil && (opts.IfChanged || store.Verbose()) {
+		fmt.Fprintf(os.Stderr, "WARNING: can't hash the %s store, backup will have no manifest: %v\n", label, hashErr)
+	}
+
+	if opts.IfChanged && hashErr == nil {
+		latest, match, err := store.LatestBackupMatches(s, id, hash)
+		if err != nil {
+			return backupCheckError(label, err)
+		}
+		if match {
+			if store.DryRun() {
+				fmt.Printf("dry-run: backup skipped, %s store unchanged since %s\n", label, latest)
+			} else {
+				fmt.Printf("Backup skipped, %s store unchanged since %s\n", label, latest)
+			}
+			return pruneBackups(s, id, opts.Keep)
+		}
+	}
+
+	if err := s.Backup(); err != nil {
+		return err
+	}
+	if !store.DryRun() && hashErr == nil {
+		if err := writeLatestManifest(s, id, hash, count); err != nil {
+			fmt.Fprintf(os.Stderr, "WARNING: backup written but its manifest was not: %v\n", err)
+		}
+	}
+	printBackupSuccess(s)
+	return pruneBackups(s, id, opts.Keep)
+}
+
+// backupCheckError wraps a failure to read the newest backup. Stores that
+// cannot back up at all (Windows platform, read-only Chrome Root Store) keep
+// their own error unchanged.
+func backupCheckError(label string, err error) error {
+	if errors.Is(err, store.ErrWindowsNotImplemented) || errors.Is(err, store.ErrChromeRootStoreReadOnly) {
+		return err
+	}
+	return fmt.Errorf("can't check for a %s backup: %w", label, err)
+}
+
+// writeLatestManifest writes the manifest for the backup Backup just made,
+// which GetLatestBackup now returns.
+func writeLatestManifest(s store.Saver, id store.BackupIdentity, hash string, count int) error {
+	latest, err := s.GetLatestBackup()
+	if err != nil {
+		return err
+	}
+	latest = strings.TrimSpace(latest)
+	if latest == "" {
+		return fmt.Errorf("no %s backup found after backup", id.Type)
+	}
+	return store.WriteBackupManifest(latest, store.NewBackupManifest(id, hash, count))
+}
+
+// pruneBackups applies --keep. keep 0 means unset.
+func pruneBackups(s store.Saver, id store.BackupIdentity, keep int) error {
+	if keep <= 0 {
+		return nil
+	}
+	dry := store.DryRun()
+	removed, err := store.PruneBackups(s, id, keep, dry)
+	for _, p := range removed {
+		if dry {
+			fmt.Printf("dry-run: would remove old backup %s\n", p)
+		} else {
+			fmt.Printf("Removed old backup %s\n", p)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("prune %s backups: %w", id.Type, err)
+	}
+	return nil
+}
+
+// ensureBackup takes a backup of s before allowlist changes it, unless the
+// newest backup of s already has the current content hash. Messages go to
+// errOut so allowlist output (including JSON) is unchanged. Under dry-run
+// nothing is written; it reports whether a backup would be taken and returns
+// true so the missing-backup refusal is skipped.
+func ensureBackup(s allowlistTarget, app string, errOut io.Writer) (wouldBackup bool, err error) {
+	id := backupIdentity(s, app)
+	lister, ok := s.(store.Lister)
+	var hash string
+	var count int
+	hashErr := errors.New("store cannot be listed")
+	if ok {
+		hash, count, hashErr = store.StoreContentHash(lister, id)
+	}
+	if hashErr == nil {
+		latest, match, err := store.LatestBackupMatches(s, id, hash)
+		if err != nil {
+			return false, backupCheckError(id.Type, err)
+		}
+		if match {
+			fmt.Fprintf(errOut, "Backup up to date, %s store unchanged since %s\n", id.Type, latest)
+			return false, nil
+		}
+	} else {
+		fmt.Fprintf(errOut, "WARNING: can't hash the %s store, taking a backup: %v\n", id.Type, hashErr)
+	}
+	if store.DryRun() {
+		fmt.Fprintf(errOut, "dry-run: would back up the %s store first\n", id.Type)
+		return true, nil
+	}
+	if err := s.Backup(); err != nil {
+		return false, err
+	}
+	if hashErr == nil {
+		if err := writeLatestManifest(s, id, hash, count); err != nil {
+			fmt.Fprintf(errOut, "WARNING: backup written but its manifest was not: %v\n", err)
+		}
+	}
+	if latest, err := s.GetLatestBackup(); err == nil && strings.TrimSpace(latest) != "" {
+		fmt.Fprintf(errOut, "Backup written to %s\n", strings.TrimSpace(latest))
+	}
+	return false, nil
 }
 
 // printBackupSuccess prints the dry-run notice, or the backup path from

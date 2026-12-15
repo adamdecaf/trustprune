@@ -25,7 +25,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -605,6 +604,10 @@ func (s opensslStore) restoreDir(src, dst string) error {
 		_ = os.RemoveAll(tmp)
 		return err
 	}
+	if err := dropBackupManifest(tmp); err != nil {
+		_ = os.RemoveAll(tmp)
+		return err
+	}
 
 	aside := dst + ".restore-old"
 	liveExists := file.Exists(dst)
@@ -786,7 +789,7 @@ func latestOpenSSLDirBackup() (string, error) {
 			if !ent.IsDir() {
 				continue
 			}
-			ts, ok := backupBasenameUnix(ent.Name())
+			ts, ok := backupNameKey(ent.Name())
 			if !ok {
 				continue
 			}
@@ -851,7 +854,7 @@ func latestOpenSSLFileBackupFor(storePath string, allowUnknown bool) (string, er
 			if !ent.IsDir() {
 				continue
 			}
-			ts, ok := backupBasenameUnix(ent.Name())
+			ts, ok := backupNameKey(ent.Name())
 			if !ok {
 				continue
 			}
@@ -936,7 +939,7 @@ func latestOpenSSLPEMBackup() (dir, recorded string, err error) {
 			if !ent.IsDir() {
 				continue
 			}
-			ts, ok := backupBasenameUnix(ent.Name())
+			ts, ok := backupNameKey(ent.Name())
 			if !ok {
 				continue
 			}
@@ -1351,12 +1354,13 @@ func (s opensslStore) rehash(dir string, required bool) error {
 	return nil
 }
 
-// mkdirExclusiveTimestamp creates parent/<unix> with exclusive Mkdir, bumping
-// the unix-second on collision so two backups in the same second never share a
-// directory.
+// mkdirExclusiveTimestamp creates parent/trustprune-backup-YYYYMMDDTHHMMSSZ
+// (UTC) with exclusive Mkdir. When that name exists it tries -2, -3, ... so
+// two backups in the same second never share a directory.
 func mkdirExclusiveTimestamp(parent string) (string, error) {
-	for ts := time.Now().Unix(); ; ts++ {
-		candidate := filepath.Join(parent, fmt.Sprintf("%d", ts))
+	now := backupNow()
+	for seq := 1; seq <= maxBackupNameSeq; seq++ {
+		candidate := filepath.Join(parent, backupDirName(now, seq))
 		err := os.Mkdir(candidate, os.ModeDir|backupDirPerms)
 		if err == nil {
 			return candidate, nil
@@ -1366,4 +1370,5 @@ func mkdirExclusiveTimestamp(parent string) (string, error) {
 		}
 		return "", fmt.Errorf("create backup dir %s: %w", candidate, err)
 	}
+	return "", fmt.Errorf("create backup dir in %s: more than %d backups in one second", parent, maxBackupNameSeq)
 }

@@ -422,7 +422,7 @@ func latestCertifiBackupFor(storePath string, allowUnknown bool) (string, error)
 			if !ent.IsDir() {
 				continue
 			}
-			ts, ok := backupBasenameUnix(ent.Name())
+			ts, ok := backupNameKey(ent.Name())
 			if !ok {
 				continue
 			}

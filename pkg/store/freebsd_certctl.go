@@ -856,7 +856,7 @@ func latestCompleteFreebsdBackup() (string, error) {
 			if !e.IsDir() {
 				continue
 			}
-			ts, ok := backupBasenameUnix(e.Name())
+			ts, ok := backupNameKey(e.Name())
 			if !ok || ts < bestTS {
 				continue
 			}

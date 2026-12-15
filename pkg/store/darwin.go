@@ -24,7 +24,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -147,7 +146,11 @@ func (s darwinStore) Backup() error {
 	}
 
 	// setup (and create) backup (parent) dir
-	parent, err := getBackupDir(fmt.Sprintf("%s/%d", darwinBackupDir, time.Now().Unix()))
+	root, err := getBackupDir(darwinBackupDir)
+	if err != nil {
+		return fmt.Errorf("backup: error getting backup dir, err=%w", err)
+	}
+	parent, err := mkdirExclusiveTimestamp(root)
 	if err != nil {
 		return fmt.Errorf("backup: error getting backup dir, err=%w", err)
 	}
@@ -243,6 +246,35 @@ func (s darwinStore) List(opts *ListOptions) ([]*x509.Certificate, error) {
 		}
 	}
 	return pool.GetCertificates(), nil
+}
+
+// backupTrustEntries returns every installed certificate with its trust
+// setting (denied, trusted, or default) for the backup content hash.
+func (s darwinStore) backupTrustEntries() ([]backupTrustEntry, error) {
+	installed, err := readInstalledCerts(darwinKeychainPaths()...)
+	if err != nil {
+		return nil, err
+	}
+	trust := readDarwinTrustSettings()
+	out := make([]backupTrustEntry, 0, len(installed))
+	for _, c := range installed {
+		if c == nil {
+			continue
+		}
+		state := "default"
+		if trust.certDenied(c) {
+			state = "denied"
+		} else {
+			for _, n := range darwinCertNames(c) {
+				if trust.isTrusted(n) {
+					state = "trusted"
+					break
+				}
+			}
+		}
+		out = append(out, backupTrustEntry{fingerprint: certutil.GetHexSHA256Fingerprint(*c), state: state})
+	}
+	return out, nil
 }
 
 // loginKeychainFile returns the on-disk login keychain path. Sierra+ uses
@@ -585,7 +617,7 @@ func getAppleRootCertificates() []*appleRoot {
 // resolveDarwinLoginBackupDir maps a restore path to the directory that holds
 // login-keychain PEM exports (*.crt).
 //
-// where may be a backup timestamp directory (…/darwin/<unix>/) containing a
+// where may be a backup timestamp directory (…/darwin/trustprune-backup-<UTC time>/) containing a
 // login.keychain child, the login.keychain directory itself, or a flat
 // directory of .crt files. Empty where is rejected; Restore fills it from
 // GetLatestBackup first.
@@ -696,7 +728,7 @@ func darwinBackupCertFingerprint(name string) (string, bool) {
 //
 // Afterwards, the login keychain is restored from where (CLI --backup), or from the
 // latest darwin backup when where is empty. where may be a backup timestamp
-// directory (…/darwin/<unix>/) or the login.keychain directory that holds the
+// directory (…/darwin/trustprune-backup-<UTC time>/) or the login.keychain directory that holds the
 // exported PEM files.
 func (s darwinStore) Restore(where string) error {
 	if where == "" {

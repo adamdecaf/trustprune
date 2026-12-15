@@ -576,6 +576,33 @@ func (s nssStore) List(opts *ListOptions) ([]*x509.Certificate, error) {
 	return kept, nil
 }
 
+// backupTrustEntries returns every certificate in the NSS db with its trust
+// flags (SSL,S/MIME,JAR/XPI) for the backup content hash. Built-in roots not on
+// the internal token are marked so overriding one changes the hash.
+func (s nssStore) backupTrustEntries() ([]backupTrustEntry, error) {
+	if s.foundCertdbLocation == "" {
+		return nil, errors.New("unable to find NSS db directory")
+	}
+	items, err := s.nssCertutil().listCertsFromDB(s.foundCertdbLocation)
+	if err != nil {
+		return nil, err
+	}
+	var out []backupTrustEntry
+	for i := range items {
+		state := "nss:" + items[i].trustAttrs
+		if items[i].builtinOnly {
+			state += ";builtin"
+		}
+		for _, c := range items[i].certs {
+			if c == nil {
+				continue
+			}
+			out = append(out, backupTrustEntry{fingerprint: certutil.GetHexSHA256Fingerprint(*c), state: state})
+		}
+	}
+	return out, nil
+}
+
 func (s nssStore) Remove(al allowlist.Allowlist) error {
 	if s.foundCertdbLocation == "" {
 		return errors.New("unable to find NSS db directory")
