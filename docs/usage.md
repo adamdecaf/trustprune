@@ -56,6 +56,8 @@ Every command uses the same three statuses: `0` for success, `1` for a runtime e
 
 "Store not found" is a missing store, such as `--app certifi --store <missing path>` or an app that is not installed. It is a runtime error, so it exits 1 and the message starts with `<app>: store not found:`. A `-` means the case does not apply to that command.
 
+`--non-interactive` (or `TRUSTPRUNE_NONINTERACTIVE=1`) and `--no-escalate` do not add a status. A privileged step that fails in either mode is a runtime error and exits 1. See [Non-interactive mode](#non-interactive-mode).
+
 `trustprune` with no subcommand prints the usage text on stderr and exits 2. `-h`, `--help`, `help`, `<command> -h`, `version`, `--version`, and `-V` exit 0. A test runs every command against this table, so the table and the code cannot drift.
 
 ## apps

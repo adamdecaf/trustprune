@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -60,18 +61,24 @@ func TestExitCodesMatchDocs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(data), "\n## Exit codes\n")
-	if !ok {
-		t.Fatal("docs/usage.md has no \"Exit codes\" section")
-	}
-	if i := strings.Index(section, "\n## "); i >= 0 {
-		section = section[:i]
-	}
+	// Windows checkouts may have CRLF line endings.
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 	documented := map[string]exitRow{}
-	for _, line := range strings.Split(section, "\n") {
-		if m := exitDocRow.FindStringSubmatch(line); m != nil {
-			documented[m[1]] = exitRow{m[2], m[3], m[4], m[5]}
+	inSection := false
+	for _, line := range lines {
+		switch {
+		case strings.TrimSpace(line) == "## Exit codes":
+			inSection = true
+		case strings.HasPrefix(line, "## "):
+			inSection = false
+		case inSection:
+			if m := exitDocRow.FindStringSubmatch(line); m != nil {
+				documented[m[1]] = exitRow{m[2], m[3], m[4], m[5]}
+			}
 		}
+	}
+	if len(documented) == 0 {
+		t.Fatal("docs/usage.md has no \"Exit codes\" section with table rows")
 	}
 	for cmd, want := range exitContract {
 		got, ok := documented[cmd]
@@ -109,6 +116,24 @@ func TestExitCodesMatchDocs(t *testing.T) {
 			}
 		}
 	}
+}
+
+// genEnv is the environment for one exit-code run. gen-allowlist verifies
+// the chains it scans against the system trust store, which does not trust
+// the self-signed test server. On Unix systems other than macOS, Go reads
+// SSL_CERT_FILE, so point it at the server certificate. macOS and Windows
+// ignore it; there the gen-allowlist success case scans the default platform
+// preset hosts instead, as it did before.
+func genEnv(home, srvPEM string, args []string) []string {
+	env := envWithHome(home)
+	if len(args) > 0 && args[0] == "gen-allowlist" && sslCertFileHonored() {
+		env = append(env, "SSL_CERT_FILE="+srvPEM)
+	}
+	return env
+}
+
+func sslCertFileHonored() bool {
+	return runtime.GOOS != "darwin" && runtime.GOOS != "windows"
 }
 
 func TestExitCodes(t *testing.T) {
@@ -197,7 +222,10 @@ func TestExitCodes(t *testing.T) {
 			nil,
 		},
 		"gen-allowlist": {
-			[]string{"gen-allowlist", "--out", out("gen.yaml"), "--hosts", "127.0.0.1:1"},
+			// Scan the local test server only (see genEnv). The old
+			// 127.0.0.1:1 relied on the default platform presets, which
+			// FreeBSD does not have and which need outside network access.
+			[]string{"gen-allowlist", "--out", out("gen.yaml"), "--no-presets", "--hosts", srv.URL},
 			[]string{"gen-allowlist", "--out", out("gen.yaml"), "--file", gone},
 			nil,
 		},
@@ -218,6 +246,14 @@ func TestExitCodes(t *testing.T) {
 		},
 	}
 
+	if !sslCertFileHonored() {
+		// macOS and Windows verify with the system verifier, which ignores
+		// SSL_CERT_FILE, so keep scanning the default platform preset hosts.
+		sc := scenarios["gen-allowlist"]
+		sc.success = []string{"gen-allowlist", "--out", out("gen.yaml"), "--hosts", "127.0.0.1:1"}
+		scenarios["gen-allowlist"] = sc
+	}
+
 	check := func(t *testing.T, cmd, kind, want string, args []string) {
 		t.Helper()
 		if want == "-" {
@@ -229,7 +265,7 @@ func TestExitCodes(t *testing.T) {
 		if args == nil {
 			t.Fatalf("%s %s: table says exit %s, but no scenario is defined", cmd, kind, want)
 		}
-		res := runCLI(t, bin, home, args...)
+		res := runCLIWithEnv(t, bin, genEnv(home, srvPEM, args), args...)
 		if got := strconv.Itoa(res.code); got != want {
 			t.Errorf("%s %s: exit %s, want %s\nargs: %v\nstdout: %s\nstderr: %s", cmd, kind, got, want, args, res.stdout, res.stderr)
 		}
@@ -269,8 +305,17 @@ func TestExitCodes(t *testing.T) {
 		"chain incomplete":                {[]string{"chain", "--file", example, "--expired", "--app", "certifi", "--store", srvStore}, 1},
 		"connect unknown authority":       {[]string{"connect", "--app", "certifi", "--store", store, srv.URL}, 1},
 		"gen-allowlist --out, no sources": {[]string{"gen-allowlist", "--out", out("none.yaml")}, 0},
+		// Global flags from #641 do not change the status of a successful run.
+		"--non-interactive list":                {[]string{"--non-interactive", "list", "--file", lots, "--count"}, 0},
+		"list --no-escalate":                    {[]string{"list", "--file", lots, "--count", "--no-escalate"}, 0},
+		"TRUSTPRUNE_NONINTERACTIVE add dry-run": {[]string{"add", "--dry-run", "--app", "certifi", "--store", store, "--file", example}, 0},
+		"--no-escalate add dry-run":             {[]string{"add", "--dry-run", "--no-escalate", "--app", "certifi", "--store", store, "--file", example}, 0},
 	} {
-		res := runCLI(t, bin, home, tc.args...)
+		env := genEnv(home, srvPEM, tc.args)
+		if name == "TRUSTPRUNE_NONINTERACTIVE add dry-run" {
+			env = append(env, "TRUSTPRUNE_NONINTERACTIVE=1")
+		}
+		res := runCLIWithEnv(t, bin, env, tc.args...)
 		if res.code != tc.want {
 			t.Errorf("%s: exit %d, want %d\nstdout: %s\nstderr: %s", name, res.code, tc.want, res.stdout, res.stderr)
 		}
