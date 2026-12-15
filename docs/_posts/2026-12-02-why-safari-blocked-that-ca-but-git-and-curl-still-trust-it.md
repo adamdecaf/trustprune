@@ -112,7 +112,7 @@ trustprune restore --app ssl --dry-run
 trustprune restore --app ssl
 ```
 
-`allowlist` refuses to write if that store has no backup. Darwin `--app ssl` backups are copies of `/etc/ssl/cert.pem` under `~/Library/trustprune/ssl/<timestamp>/cert.pem`. A structured backup with a dry-run plan is easier to review and roll back than a single `cert.pem.orig` plus a one-off `awk`.
+`allowlist` refuses to write if that store has no backup. Darwin `--app ssl` backups are copies of `/etc/ssl/cert.pem` under `~/Library/trustprune/ssl/trustprune-backup-YYYYMMDDTHHMMSSZ/cert.pem`. A structured backup with a dry-run plan is easier to review and roll back than a single `cert.pem.orig` plus a one-off `awk`.
 
 Limits to keep in mind:
 

@@ -223,7 +223,7 @@ trustprune restore --app poppler --store /path/to/nssdb
 trustprune restore --app chrome
 trustprune restore --app openssl
 trustprune restore --app openssl --bundle /path/to/ca-bundle.pem
-trustprune restore --app openssl --bundle /path/to/ca-bundle.pem --backup ~/.trustprune/openssl/<timestamp>
+trustprune restore --app openssl --bundle /path/to/ca-bundle.pem --backup ~/.trustprune/openssl/trustprune-backup-YYYYMMDDTHHMMSSZ
 trustprune restore --app java --dry-run
 ```
 
@@ -247,7 +247,7 @@ trustprune backup --app ssl
 trustprune allowlist --app ssl --file allowlist.yaml --dry-run
 trustprune allowlist --app ssl --file allowlist.yaml
 trustprune restore --app ssl
-trustprune restore --app ssl --backup ~/Library/trustprune/ssl/<timestamp>/cert.pem
+trustprune restore --app ssl --backup ~/Library/trustprune/ssl/trustprune-backup-YYYYMMDDTHHMMSSZ/cert.pem
 ```
 
 Writes stage into a sibling temp dir, copy the live file aside to `.restore-old`, then rename over the destination (sudo when needed); a leftover `.restore-old` is refused rather than deleted. An empty allowlist result is refused. After a successful write, trustprune records a content hash; if a later macOS update restores Apple's copy, `list --app ssl` prints a one-line warning. Re-apply with `backup --app ssl` then `allowlist --app ssl --file …`, or `restore --app ssl` to put back your pruned backup.

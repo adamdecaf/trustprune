@@ -67,7 +67,7 @@ On Windows, the platform store is list-only: `allowlist` and `backup` do not wri
 
 ### Backup first
 
-Allowlisting refuses to write if the store has no backup ([Backup and restore](https://trustprune.com/backup-restore.html)). Linux platform backups are a mirror of the live CA *directory* under `~/.trustprune/linux/<timestamp>/`.
+Allowlisting refuses to write if the store has no backup ([Backup and restore](https://trustprune.com/backup-restore.html)). Linux platform backups are a mirror of the live CA *directory* under `~/.trustprune/linux/trustprune-backup-YYYYMMDDTHHMMSSZ/`.
 
 ```bash
 trustprune backup --dry-run

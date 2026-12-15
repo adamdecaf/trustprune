@@ -57,7 +57,7 @@ trustprune backup --app openssl --bundle /tmp/service-ca-bundle.pem --dry-run
 
 ```
 dry-run: would backup openssl at /tmp/service-ca-bundle.pem
-  copy /tmp/service-ca-bundle.pem into $HOME/.trustprune/openssl/<timestamp>/ca-bundle.pem
+  copy /tmp/service-ca-bundle.pem into $HOME/.trustprune/openssl/trustprune-backup-YYYYMMDDTHHMMSSZ/ca-bundle.pem
   record the bundle path in source
 dry-run: no changes made
 ```
@@ -67,7 +67,7 @@ trustprune backup --app openssl --bundle /tmp/service-ca-bundle.pem
 ```
 
 ```
-Backup completed successfully: $HOME/.trustprune/openssl/1794450129
+Backup completed successfully: $HOME/.trustprune/openssl/trustprune-backup-20261112T022209Z
 ```
 
 Without that backup, allowlisting fails immediately:
@@ -136,7 +136,7 @@ trustprune list --app openssl --bundle /tmp/service-ca-bundle.pem --count
 
 ```
 dry-run: would restore openssl at /tmp/service-ca-bundle.pem
-  source $HOME/.trustprune/openssl/1794450129/ca-bundle.pem
+  source $HOME/.trustprune/openssl/trustprune-backup-20261112T022209Z/ca-bundle.pem
   stage into /tmp/service-ca-bundle.pem.restore-tmp then swap over /tmp/service-ca-bundle.pem
 dry-run: no changes made
 Restore completed successfully: /tmp/service-ca-bundle.pem

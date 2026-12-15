@@ -324,7 +324,7 @@ To capture a backup:
 
 ```
 $ trustprune backup
-/home/you/.trustprune/linux/1513034181
+/home/you/.trustprune/linux/trustprune-backup-20171211T231621Z
 
 $ trustprune backup --app java
 /home/you/.trustprune/java/cacerts-1513034181.bck
