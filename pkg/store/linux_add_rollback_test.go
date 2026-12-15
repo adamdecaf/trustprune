@@ -280,8 +280,20 @@ func TestWriteCertAtomic(t *testing.T) {
 	if string(got) != "two\n" {
 		t.Errorf("failed write changed the target to %q", got)
 	}
+	// A rename failure happens after the temp file is written. The target is
+	// left as it was and the temp file is removed.
+	blocked := filepath.Join(dir, "d.crt")
+	if err := os.Mkdir(blocked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCertAtomic(blocked, []byte("x\n")); err == nil {
+		t.Error("renaming a file over an existing directory should fail")
+	}
+	if st, err := os.Lstat(blocked); err != nil || !st.IsDir() {
+		t.Errorf("failed rename changed the target: %v", err)
+	}
 	entries, _ := os.ReadDir(dir)
-	if len(entries) != 1 {
+	if len(entries) != 2 {
 		t.Errorf("temp files left behind: %d entries", len(entries))
 	}
 }
@@ -297,7 +309,7 @@ func TestInteractiveAddWaitsForAddLock(t *testing.T) {
 		t.Fatal("expected interactive mode")
 	}
 	cert := testCertForAdd(t)
-	unlock, err := s.lockStore()
+	unlock, err := lockStoreDir(filepath.Dir(s.ca.dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +386,7 @@ func TestAddAfterRestoreSwapStillLocks(t *testing.T) {
 	old := addLockWait
 	addLockWait = 150 * time.Millisecond
 	t.Cleanup(func() { addLockWait = old })
-	unlock, err := s.lockStore()
+	unlock, err := lockStoreDir(filepath.Dir(s.ca.dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +418,7 @@ func TestRestoreWaitsOnPreSwapLock(t *testing.T) {
 	old := addLockWait
 	t.Cleanup(func() { addLockWait = old })
 
-	unlock, err := s.lockStore()
+	unlock, err := lockStoreDir(filepath.Dir(s.ca.dir))
 	if err != nil {
 		t.Fatal(err)
 	}
