@@ -142,23 +142,23 @@ func (s linuxStore) Add(certs []*x509.Certificate) error {
 		return nil
 	}
 
+	// Every add that writes serializes with other adds and restores on an
+	// advisory lock, interactive or not, so an overlapping run cannot undo or
+	// replace another's files (issue #631).
+	if len(certs) > 0 {
+		unlock, err := s.lockStore()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+
 	// Gentoo (and a fresh Debian-style layout) may lack the local add
 	// directory until an admin creates it; create it before writing.
 	if len(certs) > 0 {
 		if err := os.MkdirAll(s.ca.add, linuxPublicDirPerms); err != nil { //nolint:gosec // G301: system CA add dir is world-traversable by design
 			return fmt.Errorf("create certificate add directory %s: %w", s.ca.add, err)
 		}
-	}
-
-	// Every add that writes serializes on an advisory lock on the add
-	// directory, interactive or not, so an overlapping run cannot undo or
-	// replace another's files (issue #631).
-	if len(certs) > 0 {
-		unlock, err := lockAddDir(s.ca.add)
-		if err != nil {
-			return err
-		}
-		defer unlock()
 	}
 
 	// install each certificate
@@ -370,15 +370,23 @@ func writeFileAtomic(path string, body []byte, mode os.FileMode) (err error) {
 // addLockWait bounds how long an add waits for another one.
 var addLockWait = 30 * time.Second
 
-// lockAddDir takes an exclusive advisory lock on the add directory itself and
-// returns the function that releases it. Locking the directory needs no lock
-// file, so nothing new appears in the store for list, backup or refresh to
-// pick up. It waits up to addLockWait, then fails with a one-line error. The
-// lock is released when the process exits.
-func lockAddDir(dir string) (func(), error) {
-	f, err := os.Open(dir) //nolint:gosec // G304: the store's own add directory
+// lockStore takes the lock that serializes adds and restores. It locks the
+// parent of the CA directory, not the add directory: on Fedora/RHEL and Arch
+// the add directory is inside the CA directory, which restore swaps for a new
+// directory, so a lock on either would not follow the swap.
+func (s linuxStore) lockStore() (func(), error) {
+	return lockStoreDir(filepath.Dir(filepath.Clean(s.ca.dir)))
+}
+
+// lockStoreDir takes an exclusive advisory lock on dir itself and returns the
+// function that releases it. Locking a directory needs no lock file, so
+// nothing new appears in the store for list, backup or refresh to pick up. It
+// waits up to addLockWait, then fails with a one-line error. The lock is
+// released when the process exits.
+func lockStoreDir(dir string) (func(), error) {
+	f, err := os.Open(dir) //nolint:gosec // G304: the parent of the store's CA directory
 	if err != nil {
-		return nil, fmt.Errorf("cannot lock %s for an add: %v", dir, err) //nolint:errorlint // %v on purpose: keep the error text one line and not an *os.PathError chain
+		return nil, fmt.Errorf("cannot lock %s for an add or restore: %v", dir, err) //nolint:errorlint // %v on purpose: keep the error text one line and not an *os.PathError chain
 	}
 	deadline := time.Now().Add(addLockWait)
 	for {
@@ -391,7 +399,7 @@ func lockAddDir(dir string) (func(), error) {
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
 			_ = f.Close()
-			return nil, fmt.Errorf("cannot lock %s for an add: %v", dir, err) //nolint:errorlint // %v on purpose: keep the error text one line and not an *os.PathError chain
+			return nil, fmt.Errorf("cannot lock %s for an add or restore: %v", dir, err) //nolint:errorlint // %v on purpose: keep the error text one line and not an *os.PathError chain
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -685,19 +693,14 @@ func (s linuxStore) Restore(where string) error {
 		return nil
 	}
 
-	// On Fedora/RHEL and Arch the add directory is inside the tree this
-	// restore swaps, so take the same lock adds take, to serialize restore
-	// with add (issue #631).
-	if s.ca.add != "" {
-		if err := os.MkdirAll(s.ca.add, linuxPublicDirPerms); err != nil { //nolint:gosec // G301: system CA add dir is world-traversable by design
-			return fmt.Errorf("create certificate add directory %s: %w", s.ca.add, err)
-		}
-		unlock, err := lockAddDir(s.ca.add)
-		if err != nil {
-			return err
-		}
-		defer unlock()
+	// Take the same lock adds take, to serialize restore with add (issue
+	// #631). The lock is on the parent of the CA directory, which the swap
+	// below does not replace.
+	unlock, err := s.lockStore()
+	if err != nil {
+		return err
 	}
+	defer unlock()
 
 	// Mirror into a sibling temp dir, then swap into place. A failed copy
 	// must leave the live CA directory untouched.

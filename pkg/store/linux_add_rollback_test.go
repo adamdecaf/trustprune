@@ -164,7 +164,7 @@ func TestAddedFilesRollbackLeavesLaterWriter(t *testing.T) {
 func TestLockAddDirExcludesSecondLocker(t *testing.T) {
 	t.Setenv(file.NonInteractiveEnv, "")
 	dir := t.TempDir()
-	unlock, err := lockAddDir(dir)
+	unlock, err := lockStoreDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestLockAddDirExcludesSecondLocker(t *testing.T) {
 	unlock()
 
 	// Released: the lock can be taken again.
-	unlock2, err := lockAddDir(dir)
+	unlock2, err := lockStoreDir(dir)
 	if err != nil {
 		t.Fatalf("lock after release: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestLockAddDirHelperProcess(t *testing.T) {
 		t.Skip("helper process only")
 	}
 	addLockWait = 150 * time.Millisecond
-	_, err := lockAddDir(path)
+	_, err := lockStoreDir(path)
 	if err != nil {
 		fmt.Println("blocked")
 		return
@@ -297,7 +297,7 @@ func TestInteractiveAddWaitsForAddLock(t *testing.T) {
 		t.Fatal("expected interactive mode")
 	}
 	cert := testCertForAdd(t)
-	unlock, err := lockAddDir(s.ca.add)
+	unlock, err := s.lockStore()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,27 +335,101 @@ func testCertForAdd(t *testing.T) *x509.Certificate {
 	return cert
 }
 
-// TestRestoreWaitsForAddLock checks that a Linux restore takes the same
-// add-directory lock as add.
-func TestRestoreWaitsForAddLock(t *testing.T) {
-	t.Setenv(file.NonInteractiveEnv, "")
+// linuxTestStoreAddInside returns a test store laid out like Fedora/RHEL and
+// Arch: the add directory is inside the CA directory that restore swaps.
+func linuxTestStoreAddInside(t *testing.T) linuxStore {
+	t.Helper()
 	s := linuxTestStore(t)
-	if err := s.Backup(); err != nil {
-		t.Skipf("backup unavailable: %v", err)
+	s.ca.add = filepath.Join(s.ca.dir, "anchors")
+	if err := os.MkdirAll(s.ca.add, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	unlock, err := lockAddDir(s.ca.add)
+	return s
+}
+
+// TestAddAfterRestoreSwapStillLocks checks that an add after a restore swapped
+// the CA directory, with the add directory inside the swapped tree, still takes
+// the store lock and still writes.
+func TestAddAfterRestoreSwapStillLocks(t *testing.T) {
+	t.Setenv(file.NonInteractiveEnv, "")
+	s := linuxTestStoreAddInside(t)
+	if err := s.Backup(); err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+	before, err := os.Stat(s.ca.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.Restore(""); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	after, err := os.Stat(s.ca.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) {
+		t.Fatal("restore did not replace the CA directory, so this test would not cover the swap")
+	}
+
 	old := addLockWait
 	addLockWait = 150 * time.Millisecond
 	t.Cleanup(func() { addLockWait = old })
-	err = s.Restore("")
+	unlock, err := s.lockStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := testCertForAdd(t)
+	err = s.Add([]*x509.Certificate{cert})
 	if err == nil || !strings.Contains(err.Error(), "cannot lock") {
-		t.Fatalf("restore while add lock held: err=%v, want a lock error", err)
+		t.Fatalf("add after the swap while the lock is held: err=%v, want a lock error", err)
 	}
 	unlock()
-	if err := s.Restore(""); err != nil {
-		t.Fatalf("restore after release: %v", err)
+	addLockWait = 5 * time.Second
+	if err := s.Add([]*x509.Certificate{cert}); err != nil {
+		t.Fatalf("add after the swap: %v", err)
+	}
+	matches, _ := filepath.Glob(filepath.Join(s.ca.add, "*.crt"))
+	if len(matches) != 1 {
+		t.Errorf("added certificate files = %v, want 1", matches)
+	}
+}
+
+// TestRestoreWaitsOnPreSwapLock checks that a restore waits on a lock taken
+// through the store before any swap, with the add directory inside the
+// swapped tree, and then completes once it is released.
+func TestRestoreWaitsOnPreSwapLock(t *testing.T) {
+	t.Setenv(file.NonInteractiveEnv, "")
+	s := linuxTestStoreAddInside(t)
+	if err := s.Backup(); err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+	old := addLockWait
+	t.Cleanup(func() { addLockWait = old })
+
+	unlock, err := s.lockStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addLockWait = 150 * time.Millisecond
+	if err := s.Restore(""); err == nil || !strings.Contains(err.Error(), "cannot lock") {
+		t.Fatalf("restore while locked: err=%v, want a lock error", err)
+	}
+
+	addLockWait = 10 * time.Second
+	done := make(chan error, 1)
+	go func() { done <- s.Restore("") }()
+	select {
+	case err := <-done:
+		t.Fatalf("restore finished while the lock was held: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("restore after release: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("restore did not finish after the lock was released")
 	}
 }
