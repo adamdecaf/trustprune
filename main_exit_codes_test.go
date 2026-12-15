@@ -1,0 +1,278 @@
+// Copyright 2026 Adam Shannon
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"crypto/x509"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/adamdecaf/trustprune/pkg/certutil"
+)
+
+// exitRow is one row of the "Exit codes" table in docs/usage.md. A "-" means
+// the case does not apply to the command.
+type exitRow struct {
+	success, usage, runtime, notFound string
+}
+
+// exitContract is the documented exit-code table. TestExitCodesMatchDocs keeps
+// it equal to docs/usage.md, and TestExitCodes runs each command to check the
+// binary against it.
+var exitContract = map[string]exitRow{
+	"add":           {"0", "2", "1", "1"},
+	"allowlist":     {"0", "2", "1", "1"},
+	"apps":          {"0", "2", "1", "-"},
+	"backup":        {"0", "2", "1", "1"},
+	"chain":         {"0", "2", "1", "1"},
+	"connect":       {"0", "2", "1", "1"},
+	"create":        {"0", "2", "1", "1"},
+	"diff":          {"0", "2", "1", "-"},
+	"gen-allowlist": {"0", "2", "1", "-"},
+	"list":          {"0", "2", "1", "1"},
+	"restore":       {"0", "2", "1", "1"},
+	"version":       {"0", "2", "-", "-"},
+}
+
+// exitDocRow matches a table row such as "| `add` | 0 | 2 | 1 | 1 | notes |".
+var exitDocRow = regexp.MustCompile("^\\|\\s*`([a-z-]+)`\\s*\\|\\s*(\\S+)\\s*\\|\\s*(\\S+)\\s*\\|\\s*(\\S+)\\s*\\|\\s*(\\S+)\\s*\\|")
+
+func TestExitCodesMatchDocs(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("docs", "usage.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(data), "\n## Exit codes\n")
+	if !ok {
+		t.Fatal("docs/usage.md has no \"Exit codes\" section")
+	}
+	if i := strings.Index(section, "\n## "); i >= 0 {
+		section = section[:i]
+	}
+	documented := map[string]exitRow{}
+	for _, line := range strings.Split(section, "\n") {
+		if m := exitDocRow.FindStringSubmatch(line); m != nil {
+			documented[m[1]] = exitRow{m[2], m[3], m[4], m[5]}
+		}
+	}
+	for cmd, want := range exitContract {
+		got, ok := documented[cmd]
+		if !ok {
+			t.Errorf("docs/usage.md exit-code table has no row for %q", cmd)
+			continue
+		}
+		if got != want {
+			t.Errorf("%s: docs say %+v, tests expect %+v", cmd, got, want)
+		}
+	}
+	for cmd := range documented {
+		if _, ok := exitContract[cmd]; !ok {
+			t.Errorf("docs/usage.md documents %q, which the exit-code test does not cover", cmd)
+		}
+	}
+
+	// Every command in the top-level help has a row.
+	res := runCLI(t, cliBinary(t), t.TempDir(), "--help")
+	if res.code != 0 {
+		t.Fatalf("--help code=%d stderr=%s", res.code, res.stderr)
+	}
+	inCommands := false
+	for _, line := range strings.Split(res.stdout, "\n") {
+		switch {
+		case strings.HasPrefix(line, "COMMANDS:"):
+			inCommands = true
+		case inCommands && !strings.HasPrefix(line, " "):
+			inCommands = false
+		case inCommands:
+			if f := strings.Fields(line); len(f) > 0 && f[0] != "help," {
+				if _, ok := exitContract[f[0]]; !ok {
+					t.Errorf("command %q in --help is not in the exit-code table", f[0])
+				}
+			}
+		}
+	}
+}
+
+func TestExitCodes(t *testing.T) {
+	bin := cliBinary(t)
+	home := t.TempDir()
+	lots := filepath.Join("testdata", "lots.crt")
+	example := filepath.Join("testdata", "example.crt")
+	allow := filepath.Join("testdata", "complete-whitelist.yaml")
+
+	newCertifi := func(src string) string {
+		path := filepath.Join(t.TempDir(), "venv", "lib", "python3.12", "site-packages", "certifi", "cacert.pem")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// #nosec G304 -- test fixture path
+		data, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	store := newCertifi(lots)
+	missing := filepath.Join(t.TempDir(), "missing", "cacert.pem")
+	gone := filepath.Join(t.TempDir(), "does-not-exist")
+
+	// A self-signed server certificate is a complete chain when it is in the
+	// store, so chain and connect can succeed without the network.
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	srvPEM := filepath.Join(t.TempDir(), "server.pem")
+	if err := certutil.ToFile(srvPEM, []*x509.Certificate{srv.Certificate()}); err != nil {
+		t.Fatal(err)
+	}
+	srvStore := newCertifi(srvPEM)
+
+	// allowlist and restore need a backup of the store.
+	if res := runCLI(t, bin, home, "backup", "--app", "certifi", "--store", store); res.code != 0 {
+		t.Fatalf("backup setup code=%d stderr=%s", res.code, res.stderr)
+	}
+
+	out := func(name string) string { return filepath.Join(t.TempDir(), name) }
+	scenarios := map[string]struct{ success, runtime, notFound []string }{
+		"add": {
+			[]string{"add", "--dry-run", "--app", "certifi", "--store", store, "--file", example},
+			[]string{"add", "--app", "certifi", "--store", store, "--file", gone},
+			[]string{"add", "--app", "certifi", "--store", missing, "--file", example},
+		},
+		"allowlist": {
+			[]string{"allowlist", "--dry-run", "--app", "certifi", "--store", store, "--file", allow},
+			[]string{"allowlist", "--app", "certifi", "--store", store, "--file", gone},
+			[]string{"allowlist", "--app", "certifi", "--store", missing, "--file", allow},
+		},
+		"apps": {
+			[]string{"apps"},
+			[]string{"apps", "--format", "nope"},
+			nil,
+		},
+		"backup": {
+			[]string{"backup", "--app", "certifi", "--store", store},
+			[]string{"backup", "--app", "nope"},
+			[]string{"backup", "--app", "certifi", "--store", missing},
+		},
+		"chain": {
+			[]string{"chain", "--file", srvPEM, "--app", "certifi", "--store", srvStore},
+			[]string{"chain", "--file", gone},
+			[]string{"chain", "--file", srvPEM, "--app", "certifi", "--store", missing},
+		},
+		"connect": {
+			[]string{"connect", "--app", "certifi", "--store", srvStore, srv.URL},
+			[]string{"connect", "--app", "certifi", "--store", srvStore, "https://127.0.0.1:1"},
+			[]string{"connect", "--app", "certifi", "--store", missing, srv.URL},
+		},
+		"create": {
+			[]string{"create", "--app", "certifi", "--store", store, "--file", allow, "--out", out("create.pem")},
+			[]string{"create", "--app", "certifi", "--store", store, "--file", gone, "--out", out("create.pem")},
+			[]string{"create", "--app", "certifi", "--store", missing, "--file", allow, "--out", out("create.pem")},
+		},
+		"diff": {
+			[]string{"diff", example, example},
+			[]string{"diff", example, gone},
+			nil,
+		},
+		"gen-allowlist": {
+			[]string{"gen-allowlist", "--out", out("gen.yaml"), "--hosts", "127.0.0.1:1"},
+			[]string{"gen-allowlist", "--out", out("gen.yaml"), "--file", gone},
+			nil,
+		},
+		"list": {
+			[]string{"list", "--file", lots, "--count"},
+			[]string{"list", "--file", gone},
+			[]string{"list", "--app", "certifi", "--store", missing},
+		},
+		"restore": {
+			[]string{"restore", "--dry-run", "--app", "certifi", "--store", store},
+			[]string{"restore", "--app", "certifi", "--store", store, "--backup", gone},
+			[]string{"restore", "--app", "certifi", "--store", missing},
+		},
+		"version": {
+			[]string{"version"},
+			nil,
+			nil,
+		},
+	}
+
+	check := func(t *testing.T, cmd, kind, want string, args []string) {
+		t.Helper()
+		if want == "-" {
+			if args != nil {
+				t.Fatalf("%s %s: table says it does not apply, but a scenario is defined", cmd, kind)
+			}
+			return
+		}
+		if args == nil {
+			t.Fatalf("%s %s: table says exit %s, but no scenario is defined", cmd, kind, want)
+		}
+		res := runCLI(t, bin, home, args...)
+		if got := strconv.Itoa(res.code); got != want {
+			t.Errorf("%s %s: exit %s, want %s\nargs: %v\nstdout: %s\nstderr: %s", cmd, kind, got, want, args, res.stdout, res.stderr)
+		}
+	}
+	for cmd, row := range exitContract {
+		sc, ok := scenarios[cmd]
+		if !ok {
+			t.Errorf("no scenarios for %q", cmd)
+			continue
+		}
+		t.Run(cmd, func(t *testing.T) {
+			check(t, cmd, "success", row.success, sc.success)
+			check(t, cmd, "usage error", row.usage, []string{cmd, "--no-such-flag"})
+			check(t, cmd, "runtime error", row.runtime, sc.runtime)
+			check(t, cmd, "store not found", row.notFound, sc.notFound)
+		})
+	}
+	if len(scenarios) != len(exitContract) {
+		t.Errorf("%d scenario sets for %d commands", len(scenarios), len(exitContract))
+	}
+
+	// The other documented statuses.
+	for name, tc := range map[string]struct {
+		args []string
+		want int
+	}{
+		"no subcommand":                   {nil, 2},
+		"--help":                          {[]string{"--help"}, 0},
+		"-h":                              {[]string{"-h"}, 0},
+		"help":                            {[]string{"help"}, 0},
+		"command -h":                      {[]string{"list", "-h"}, 0},
+		"--version":                       {[]string{"--version"}, 0},
+		"-V":                              {[]string{"-V"}, 0},
+		"unknown command":                 {[]string{"nope"}, 2},
+		"stray argument":                  {[]string{"list", "extra"}, 2},
+		"diff differs":                    {[]string{"diff", example, filepath.Join("testdata", "localcert.pem")}, 1},
+		"chain incomplete":                {[]string{"chain", "--file", example, "--expired", "--app", "certifi", "--store", srvStore}, 1},
+		"connect unknown authority":       {[]string{"connect", "--app", "certifi", "--store", store, srv.URL}, 1},
+		"gen-allowlist --out, no sources": {[]string{"gen-allowlist", "--out", out("none.yaml")}, 0},
+	} {
+		res := runCLI(t, bin, home, tc.args...)
+		if res.code != tc.want {
+			t.Errorf("%s: exit %d, want %d\nstdout: %s\nstderr: %s", name, res.code, tc.want, res.stdout, res.stderr)
+		}
+	}
+}
