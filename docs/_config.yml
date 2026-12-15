@@ -41,7 +41,7 @@ footer_content: >-
   so back up first and proceed at your own risk. trustprune is provided as is,
   with no warranty, under the
   <a href="https://github.com/adamdecaf/trustprune/blob/master/LICENSE">Apache License 2.0</a>,
-  and its authors and contributors accept no liability.
+  and its authors and contributors accept no liability. <a href="/usage.html">Usage</a> lists every command and flag.
 
 # Social / Open Graph (jekyll-seo-tag). Do not set a twitter: key without
 # a username; an empty username renders twitter:site as "@".
