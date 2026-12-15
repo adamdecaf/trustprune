@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"syscall"
 )
 
@@ -58,6 +59,7 @@ func execCopy(src, dst string) error {
 // execSudoCopy drops down to an elevated shell to copy when the destination
 // is root-owned (or a create needs elevation). Prefers sudo, then su (#134).
 func execSudoCopy(src, dst string) error {
+	SetPrivilegePath(dst)
 	cmd, err := ElevatedCommand("cp", src, dst)
 	if err != nil {
 		return fmt.Errorf("error copying file from %q to %q, err=%w", src, dst, err)
@@ -65,7 +67,13 @@ func execSudoCopy(src, dst string) error {
 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	if nonInteractive {
+		cmd.Stdin = nil
+	}
 	err = cmd.Run()
+	if err != nil && (nonInteractive || noEscalate) {
+		return privilegeCopyError(dst, err, stderr.String())
+	}
 	if err != nil {
 		if stderr.Len() > 0 {
 			return fmt.Errorf("error copying file from %q to %q, err=%w, stderr=%s", src, dst, err, stderr.String())
@@ -73,4 +81,22 @@ func execSudoCopy(src, dst string) error {
 		return fmt.Errorf("error copying file from %q to %q, err=%w", src, dst, err)
 	}
 	return nil
+}
+
+// privilegeCopyError is the one-line failure for an unattended copy that
+// needed root and could not get it.
+func privilegeCopyError(dst string, err error, stderr string) error {
+	why := "sudo could not run without a password"
+	switch {
+	case noEscalate && os.Getuid() != 0:
+		// --no-escalate wins over --non-interactive: cp ran directly.
+		why = "--no-escalate is set, so sudo was not tried"
+	case !SudoRefused(stderr):
+		why = "the copy failed"
+	}
+	msg := fmt.Sprintf("%s: need root to write this file; %s", privilegeTarget(dst), why)
+	if detail := strings.TrimSpace(stderr); detail != "" {
+		msg += ": " + strings.Join(strings.Fields(detail), " ")
+	}
+	return fmt.Errorf("%s: %v", msg, err) //nolint:errorlint // %v on purpose: a wrapped *exec.ExitError satisfies cli.ExitCoder
 }

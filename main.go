@@ -26,6 +26,7 @@ import (
 	"sync"
 
 	"github.com/adamdecaf/trustprune/pkg/cmd"
+	"github.com/adamdecaf/trustprune/pkg/file"
 	"github.com/adamdecaf/trustprune/pkg/store"
 	"github.com/adamdecaf/trustprune/pkg/ui"
 	"github.com/urfave/cli/v3"
@@ -110,6 +111,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	store.SetDryRunVerbose(false)
 	store.SetVerbose(false)
 	store.SetForceRestore(false)
+	file.SetPrivilegeMode(false, false, "")
 	store.SetAllowlistCountOnly(false)
 	store.ResetAllowlistStats()
 
@@ -205,7 +207,7 @@ func newApp(st *runState) *cli.Command {
 		CustomRootCommandHelpTemplate: rootHelpTemplate(),
 		ArgValidator:                  rejectUnknownCommand,
 		Action:                        withTrace(st, rootHelpAction),
-		Flags:                         []cli.Flag{flagVersion(), flagVerbose()},
+		Flags:                         []cli.Flag{flagVersion(), flagVerbose(), flagNonInteractive(), flagNoEscalate()},
 		Commands: []*cli.Command{
 			addCommand(st),
 			allowlistCommand(st),
@@ -260,6 +262,7 @@ func withTrace(st *runState, fn cli.ActionFunc) cli.ActionFunc {
 		// Every command sets -v here, so missing-store errors add their
 		// setup hint with -v whichever command opened the store.
 		store.SetVerbose(isVerbose(c))
+		file.SetPrivilegeMode(c.Bool("non-interactive"), c.Bool("no-escalate"), c.Name)
 		return fn(ctx, c)
 	}
 }

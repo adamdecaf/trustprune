@@ -4,6 +4,10 @@
 
 ### Added
 
+- `--non-interactive` (or `TRUSTPRUNE_NONINTERACTIVE=1`) makes privilege escalation use `sudo -n` and never read from a terminal, so unattended `allowlist`, `restore`, and `add` runs fail fast with exit 1 and a one-line `ERROR:` instead of waiting at a password prompt. `--no-escalate` never runs `sudo` or `su`. Closes #631.
+
+- On Linux, `add` and `restore` take an exclusive lock on the directory that holds the CA directory, so concurrent runs do not interleave and a restore that swaps the CA directory cannot lose the lock. An `add` that fails with `--non-interactive`, `TRUSTPRUNE_NONINTERACTIVE=1`, or `--no-escalate`, removes the certificate files it wrote and restores the ones it replaced. Added certificates are written to a temporary file and renamed into place, so a failed write never leaves a partial certificate. See #631.
+
 - `make top1m-allowlist` is an explicitly invoked target that scans a complete Tranco top-1-million list into `docs/downloads/allowlists/top1m.yaml`, slowly and with a checkpoint so an interrupted run resumes with `RESUME=1`. It paces new names with `TOP1M_RATE` (default 10 per second), caps in-flight handshakes with `TOP1M_WORKERS` (default 32), refuses a list shorter than `TOP1M_N`, and writes the list ID, date window, names attempted and TLS handshakes completed into the header. The file is popular names only and still needs a prior backup. The completed scan is published as `docs/downloads/allowlists/top1m.yaml`. `make web-allowlist` also accepts `RATE=`. Neither target runs in default CI. Part of #536.
 
 - `list --format tsv` writes the list table as tab-separated values on stdout: a header and one row per certificate, with single tabs between columns and no padding. It has the same columns as the default table, but SUBJECT, ISSUER, and SHA256-FINGERPRINT are printed in full. `-v` adds the verbose columns and always keeps the PATH column. In a field, a backslash is written as `\\`, a tab as `\t`, a newline as `\n`, and a carriage return as `\r`. `--count --format tsv` prints the plain count, and `list --help` and the unknown-format error list `tsv`.
