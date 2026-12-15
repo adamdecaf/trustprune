@@ -957,3 +957,52 @@ func TestLinuxRestore_SkipsBackupManifest(t *testing.T) {
 		t.Fatal("backup manifest copied into the live CA directory")
 	}
 }
+
+// TestLinuxRestore_SkipsBackupManifestUnderLock checks that the manifest is
+// still kept out of the live CA directory when restore takes the #641 lock
+// and waits for another run to release it.
+func TestLinuxRestore_SkipsBackupManifestUnderLock(t *testing.T) {
+	s := linuxTestStore(t)
+	if err := s.Backup(); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	latest, err := s.GetLatestBackup()
+	if err != nil || latest == "" {
+		t.Fatalf("latest %q err=%v", latest, err)
+	}
+	id := BackupIdentity{Type: "linux", Path: s.ca.dir}
+	if err := WriteBackupManifest(latest, NewBackupManifest(id, contentHash(id, nil), 0)); err != nil {
+		t.Fatal(err)
+	}
+	old := addLockWait
+	t.Cleanup(func() { addLockWait = old })
+	addLockWait = 10 * time.Second
+
+	unlock, err := lockStoreDir(filepath.Dir(s.ca.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Restore("") }()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("restore finished while the lock was held: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("restore after release: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("restore did not finish after the lock was released")
+	}
+	if fileExists(t, filepath.Join(s.ca.dir, BackupManifestName)) {
+		t.Fatal("backup manifest copied into the live CA directory")
+	}
+	if _, err := os.Stat(filepath.Join(latest, BackupManifestName)); err != nil {
+		t.Fatalf("restore removed the manifest from the backup: %v", err)
+	}
+}
