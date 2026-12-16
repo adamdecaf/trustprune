@@ -221,3 +221,24 @@ func TestPruneBackupsOpts_NewBackupPending(t *testing.T) {
 		}
 	}
 }
+
+// A manifest that names A on a copy whose source record names B must not let
+// A skip its backup, the same rule --keep applies.
+func TestLatestBackupMatches_SourceRecordConflictIsNotAMatch(t *testing.T) {
+	profA := t.TempDir()
+	profB := t.TempDir()
+	a := NewBackupIdentity("poppler", profA)
+	t0 := time.Date(2026, 12, 16, 5, 0, 0, 0, time.UTC)
+	parent := t.TempDir()
+	hashA := contentHash(a, nil)
+
+	older := writeTestBackup(t, parent, "trustprune-backup-20261216T050000Z", a, t0)
+	writeSourceRecord(t, older, profA)
+	conflict := writeTestBackup(t, parent, "trustprune-backup-20261216T050100Z", a, t0.Add(time.Minute))
+	writeSourceRecord(t, conflict, profB)
+
+	latest, ok, err := LatestBackupMatches(fakeSaver{latest: conflict}, a, hashA)
+	if err != nil || ok || latest != conflict {
+		t.Fatalf("latest=%q ok=%v err=%v, want the conflicting backup to decide with no match", latest, ok, err)
+	}
+}

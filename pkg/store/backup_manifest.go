@@ -662,7 +662,11 @@ func LatestBackupMatches(s Saver, id BackupIdentity, hash string) (latest string
 		if e.foreign(id) {
 			continue
 		}
-		return e.path, e.manifest != nil && e.manifest.ContentHash == hash, nil
+		// The same rule as --keep: a manifest for id counts only when the
+		// source record, if any, agrees. A manifest naming id on a copy
+		// whose record names another store is a conflict, so the backup
+		// decides with no match, like one of unknown origin.
+		return e.path, e.owned(id) && e.manifest.ContentHash == hash, nil
 	}
 	return "", false, nil
 }
