@@ -46,3 +46,18 @@ func TestDumpTrustSettingsErr(t *testing.T) {
 		t.Fatal("a failure with no output must be an error")
 	}
 }
+
+func TestDarwinEntryState(t *testing.T) {
+	t.Parallel()
+	login := darwinEntryState("/Users/a b/Library/Keychains/login.keychain-db", "trusted")
+	system := darwinEntryState("/Library/Keychains/System.keychain", "trusted")
+	if login == system {
+		t.Fatal("keychain is not part of the state")
+	}
+	if strings.ContainsAny(login, " ") {
+		t.Fatalf("state %q has a space", login)
+	}
+	if darwinEntryState("/k", "denied") == darwinEntryState("/k", "trusted") {
+		t.Fatal("trust is not part of the state")
+	}
+}

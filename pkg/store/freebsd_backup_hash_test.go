@@ -70,3 +70,43 @@ func TestFreebsdBackupHashCoversUntrustedAndManagedFiles(t *testing.T) {
 		t.Fatalf("count %d, want 2 (one trusted, one distrusted)", n)
 	}
 }
+
+// A rename inside a managed directory changes the hash, and so does moving a
+// non-certificate file between the two managed directories.
+func TestFreebsdBackupHashCoversManagedPaths(t *testing.T) {
+	e := newFreebsdEnv(t)
+	s := e.store
+	id := NewBackupIdentity("freebsd", s.layout.certDest)
+	certs := freebsdTestCerts(t, 2)
+	writeFreebsdPEM(t, s.layout.addDir, "a.pem", certs[0])
+	if err := os.MkdirAll(s.layout.distrustDir, 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	hash := func() string {
+		t.Helper()
+		h, _, err := StoreContentHash(s, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	before := hash()
+	if err := os.Rename(filepath.Join(s.layout.addDir, "a.pem"), filepath.Join(s.layout.addDir, "b.pem")); err != nil {
+		t.Fatal(err)
+	}
+	renamed := hash()
+	if renamed == before {
+		t.Fatal("rename in a managed directory did not change the hash")
+	}
+	note := filepath.Join(s.layout.addDir, "notes.txt")
+	if err := os.WriteFile(note, []byte("x\n"), 0o644); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	inTrusted := hash()
+	if err := os.Rename(note, filepath.Join(s.layout.distrustDir, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if hash() == inTrusted {
+		t.Fatal("moving a file between managed directories did not change the hash")
+	}
+}

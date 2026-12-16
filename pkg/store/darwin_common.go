@@ -62,3 +62,10 @@ func dumpTrustSettingsErr(domain string, out []byte, err error) error {
 	}
 	return fmt.Errorf("security dump-trust-settings (%s domain): %w: %s", domain, err, msg)
 }
+
+// darwinEntryState is the hash state for a certificate in keychain with trust
+// (denied, trusted, or default). Spaces in a keychain path are escaped so the
+// "<fingerprint> <state>" hash line stays unambiguous.
+func darwinEntryState(keychain, trust string) string {
+	return "keychain=" + strings.ReplaceAll(keychain, " ", "%20") + ";" + trust
+}

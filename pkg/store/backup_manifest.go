@@ -348,18 +348,27 @@ func markUncounted(entries []backupTrustEntry) []backupTrustEntry {
 }
 
 // treeTrustEntries hashes the files under dir the way a backup copies them.
-// Each certificate in a regular file is one entry with the state stateFor
-// returns for that file. A file with no certificate is one "file" entry keyed
-// by the SHA-256 of its bytes, so any change to what the backup copies changes
-// the hash. With followLinks a symlink is read through (the backup copies the
-// target's bytes); without it the link itself is an entry keyed by its target
-// (the backup copies the link). A missing dir is an error unless missingOK.
-func treeTrustEntries(dir string, followLinks, missingOK bool, stateFor func(path string) string) ([]backupTrustEntry, error) {
+// Every regular file is one uncounted "file" entry keyed by the SHA-256 of
+// label, its path relative to dir, and its complete bytes, so renaming a
+// file, moving it between subdirectories (or, with label, between managed
+// directories), or changing any byte changes the hash. On top of that, each
+// certificate in a file is a counted entry with the state stateFor returns
+// for that file. With followLinks a symlink is read through (the backup
+// copies the target's bytes); without it the link itself is an entry keyed
+// by its relative path and target (the backup copies the link). A missing
+// dir is an error unless missingOK.
+func treeTrustEntries(dir, label string, followLinks, missingOK bool, stateFor func(path string) string) ([]backupTrustEntry, error) {
 	if _, err := os.Stat(dir); err != nil {
 		if missingOK && errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
 		return nil, err
+	}
+	keyed := func(kind, rel string, data []byte) string {
+		h := sha256.New()
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00", kind, label, rel)
+		h.Write(data)
+		return hex.EncodeToString(h.Sum(nil))
 	}
 	var out []backupTrustEntry
 	visited := map[string]struct{}{}
@@ -379,13 +388,17 @@ func treeTrustEntries(dir string, followLinks, missingOK bool, stateFor func(pat
 		}
 		for _, e := range ents {
 			p := filepath.Join(d, e.Name())
+			rel, err := filepath.Rel(dir, p)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
 			if e.Type()&os.ModeSymlink != 0 && !followLinks {
 				target, err := os.Readlink(p)
 				if err != nil {
 					return err
 				}
-				sum := sha256.Sum256([]byte(e.Name() + "\x00" + target))
-				out = append(out, backupTrustEntry{fingerprint: hex.EncodeToString(sum[:]), state: stateLink, uncounted: true})
+				out = append(out, backupTrustEntry{fingerprint: keyed(stateLink, rel, []byte(target)), state: stateLink, uncounted: true})
 				continue
 			}
 			st, err := os.Stat(p)
@@ -405,17 +418,17 @@ func treeTrustEntries(dir string, followLinks, missingOK bool, stateFor func(pat
 			if err != nil {
 				return err
 			}
+			out = append(out, backupTrustEntry{fingerprint: keyed(stateFile, rel, data), state: stateFile, uncounted: true})
 			certs, _ := certutil.Decode(data)
-			if len(certs) == 0 {
-				sum := sha256.Sum256(data)
-				out = append(out, backupTrustEntry{fingerprint: hex.EncodeToString(sum[:]), state: stateFile, uncounted: true})
-				continue
-			}
-			state := stateFor(p)
+			state := ""
 			for _, c := range certs {
-				if c != nil {
-					out = append(out, backupTrustEntry{fingerprint: certutil.GetHexSHA256Fingerprint(*c), state: state})
+				if c == nil {
+					continue
 				}
+				if state == "" {
+					state = stateFor(p)
+				}
+				out = append(out, backupTrustEntry{fingerprint: certutil.GetHexSHA256Fingerprint(*c), state: state})
 			}
 		}
 		return nil

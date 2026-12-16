@@ -447,7 +447,7 @@ func (s linuxStore) backupTrustEntries() ([]backupTrustEntry, error) {
 	if s.ca.empty() {
 		return nil, nil
 	}
-	return treeTrustEntries(s.ca.dir, false, false, func(path string) string {
+	return treeTrustEntries(s.ca.dir, "", false, false, func(path string) string {
 		if underDir(path, s.ca.blocklist) {
 			return "distrusted"
 		}

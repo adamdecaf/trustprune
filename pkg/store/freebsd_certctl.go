@@ -782,7 +782,7 @@ func (s freebsdStore) backupTrustEntries() ([]backupTrustEntry, error) {
 	}
 	for _, m := range s.managedDirs() {
 		name := m.name
-		copied, err := treeTrustEntries(m.dir, true, true, func(string) string { return "copied:" + name })
+		copied, err := treeTrustEntries(m.dir, name, true, true, func(string) string { return "copied:" + name })
 		if err != nil {
 			return nil, err
 		}

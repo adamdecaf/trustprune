@@ -90,3 +90,64 @@ func TestLinuxBackupHashCoversCADir(t *testing.T) {
 	}
 	step("symlink added")
 }
+
+// Each file's relative path and bytes are part of the hash: a rename, a byte
+// change outside the certificate, and swapping certificates between two paths
+// (Debian enables shipped certificates by path) all change it.
+func TestLinuxBackupHashCoversPathsAndBytes(t *testing.T) {
+	s := linuxTestStore(t)
+	id := NewBackupIdentity("linux", s.ca.dir)
+	hash := func() string {
+		t.Helper()
+		h, _, err := StoreContentHash(s, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	certs := distinctStoreCerts(t, 2)
+	enabled := filepath.Join(s.ca.dir, "mozilla", "enabled.crt")
+	disabled := filepath.Join(s.ca.dir, "mozilla", "disabled.crt")
+	if err := os.MkdirAll(filepath.Dir(enabled), 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	write := func(p string, body string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil { //nolint:gosec // test fixture
+			t.Fatal(err)
+		}
+	}
+	write(enabled, certPEM(t, certs[0]))
+	write(disabled, certPEM(t, certs[1]))
+	seen := map[string]string{hash(): "initial"}
+	step := func(name string) {
+		t.Helper()
+		h := hash()
+		if prev, ok := seen[h]; ok {
+			t.Fatalf("%s: hash unchanged from %s", name, prev)
+		}
+		seen[h] = name
+	}
+
+	write(enabled, certPEM(t, certs[1]))
+	write(disabled, certPEM(t, certs[0]))
+	step("certificates swapped between paths")
+
+	if err := os.Rename(disabled, filepath.Join(s.ca.dir, "mozilla", "renamed.crt")); err != nil {
+		t.Fatal(err)
+	}
+	step("file renamed")
+
+	write(enabled, "# local note\n"+certPEM(t, certs[1]))
+	step("bytes outside the certificate changed")
+
+	_, n, err := StoreContentHash(s, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// example.crt plus the two certificates; non-certificate files and the
+	// per-file entries are not counted.
+	if n != 3 {
+		t.Fatalf("count %d, want 3", n)
+	}
+}

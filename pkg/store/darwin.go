@@ -252,17 +252,35 @@ func (s darwinStore) List(opts *ListOptions) ([]*x509.Certificate, error) {
 // setting (denied, trusted, or default) for the backup content hash.
 // Every copy is an entry, so a duplicate added to or removed from a second
 // keychain changes the hash, and a trust dump that fails fails the hash.
+//
+// Each keychain is read on its own and named in the entry, so moving a
+// certificate between keychains (Backup exports only the login keychain)
+// changes the hash.
 func (s darwinStore) backupTrustEntries() ([]backupTrustEntry, error) {
-	installed, err := readInstalledCertsAll(darwinKeychainPaths()...)
-	if err != nil {
-		return nil, err
+	type located struct {
+		keychain string
+		cert     *x509.Certificate
+	}
+	var installed []located
+	for _, kc := range darwinKeychainPaths() {
+		if !file.Exists(kc) {
+			continue
+		}
+		certs, err := readInstalledCertsAll(kc)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range certs {
+			installed = append(installed, located{keychain: kc, cert: c})
+		}
 	}
 	trust, err := readDarwinTrustSettingsChecked(true)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]backupTrustEntry, 0, len(installed))
-	for _, c := range installed {
+	for _, l := range installed {
+		c := l.cert
 		if c == nil {
 			continue
 		}
@@ -277,7 +295,7 @@ func (s darwinStore) backupTrustEntries() ([]backupTrustEntry, error) {
 				}
 			}
 		}
-		out = append(out, backupTrustEntry{fingerprint: certutil.GetHexSHA256Fingerprint(*c), state: state})
+		out = append(out, backupTrustEntry{fingerprint: certutil.GetHexSHA256Fingerprint(*c), state: darwinEntryState(l.keychain, state)})
 	}
 	return out, nil
 }
