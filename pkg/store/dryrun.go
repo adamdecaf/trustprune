@@ -94,6 +94,9 @@ func SetDryRun(v bool) {
 
 // DryRun reports whether store mutations are currently in dry-run mode.
 func DryRun() bool {
+	if currentCheckScope() != nil {
+		return true
+	}
 	dryRunMu.Lock()
 	defer dryRunMu.Unlock()
 	return dryRun
@@ -167,6 +170,12 @@ func AllowlistCountOnly() bool {
 
 // ResetAllowlistStats drops the classification recorded by the previous Remove.
 func ResetAllowlistStats() {
+	if scope := currentCheckScope(); scope != nil {
+		checkScopesMu.Lock()
+		scope.stats = nil
+		checkScopesMu.Unlock()
+		return
+	}
 	dryRunMu.Lock()
 	defer dryRunMu.Unlock()
 	allowlistStats = nil
@@ -177,10 +186,16 @@ func ResetAllowlistStats() {
 func LastAllowlistStats() (AllowlistStats, bool) {
 	dryRunMu.Lock()
 	defer dryRunMu.Unlock()
-	if allowlistStats == nil {
+	stats := allowlistStats
+	if scope := currentCheckScope(); scope != nil {
+		checkScopesMu.Lock()
+		stats = scope.stats
+		checkScopesMu.Unlock()
+	}
+	if stats == nil {
 		return AllowlistStats{}, false
 	}
-	out := *allowlistStats
+	out := *stats
 	if len(out.Unmatched) > 0 {
 		out.Unmatched = append([]string(nil), out.Unmatched...)
 	}
@@ -198,6 +213,18 @@ func recordAllowlistStats(kept, removed int, unmatched []string, blocked int, bl
 	}
 	if len(blockedSources) > 0 {
 		sources = append([]SourceHit(nil), blockedSources...)
+	}
+	if scope := currentCheckScope(); scope != nil {
+		checkScopesMu.Lock()
+		scope.stats = &AllowlistStats{
+			Kept:           kept,
+			Removed:        removed,
+			Unmatched:      copied,
+			Blocked:        blocked,
+			BlockedSources: sources,
+		}
+		checkScopesMu.Unlock()
+		return
 	}
 	dryRunMu.Lock()
 	allowlistStats = &AllowlistStats{

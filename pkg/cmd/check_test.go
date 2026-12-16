@@ -18,10 +18,12 @@ import (
 	"bytes"
 	"crypto/x509"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
@@ -276,5 +278,75 @@ func TestAllowlistCheck_WithoutDryRunWritesNothing(t *testing.T) {
 	}
 	if store.DryRun() {
 		t.Fatal("dry-run left on after the check")
+	}
+}
+
+// Concurrent library checks with dry-run off must not write. Each check
+// plans as a dry run on its own goroutine, so no check can turn dry-run off
+// for another one, and the process-wide dry-run setting stays off.
+func TestAllowlistCheck_ConcurrentChecksWithoutDryRunWriteNothing(t *testing.T) {
+	resetAllowlistCheckState(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	const n = 8
+	bundles := make([]string, n)
+	alPaths := make([]string, n)
+	before := make([][]byte, n)
+	for i := range n {
+		bundles[i] = writeLotsBundle(t, filepath.Join(t.TempDir(), "cacert.pem"))
+		certs, err := certutil.FromFile(bundles[i])
+		if err != nil || len(certs) < 2 {
+			t.Fatalf("bundle: %d %v", len(certs), err)
+		}
+		var fps []string
+		for _, c := range certs[:len(certs)-1] {
+			fps = append(fps, "  - \""+certutil.GetHexSHA256Fingerprint(*c)+"\"")
+		}
+		alPaths[i] = filepath.Join(t.TempDir(), "allowlist.yaml")
+		if err := os.WriteFile(alPaths[i], []byte("fingerprints:\n"+strings.Join(fps, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if before[i], err = os.ReadFile(bundles[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	SetAllowlistCheck(true)
+	store.SetDryRun(false)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for range 5 {
+				if err := AllowlistForAppWithStore("certifi", bundles[i], alPaths[i], allowlist.FetchOptions{}, io.Discard); !errors.Is(err, ErrChangesPending) {
+					errs[i] = err
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	for i := range n {
+		if errs[i] != nil {
+			t.Errorf("check %d: err=%v, want ErrChangesPending", i, errs[i])
+		}
+		after, err := os.ReadFile(bundles[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before[i], after) {
+			t.Errorf("check %d changed the bundle", i)
+		}
+	}
+	if store.DryRun() {
+		t.Error("checks left dry-run on")
 	}
 }
