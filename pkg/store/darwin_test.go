@@ -475,7 +475,7 @@ func TestSplitDarwinAllowlist_SkipsDeniedRoots(t *testing.T) {
 	admin := darwinTrustPlist(darwinTrustEntry(denied, darwinSSLDenySetting))
 
 	al := allowlist.FromCertificates([]*x509.Certificate{keep})
-	kept, removed := splitDarwinAllowlist([]*x509.Certificate{keep, trusted, denied}, darwinSSLDenials{admin: admin}, al)
+	kept, removed, _ := splitDarwinAllowlist([]*x509.Certificate{keep, trusted, denied}, darwinSSLDenials{admin: admin}, al)
 	if len(kept) != 1 || kept[0] != keep {
 		t.Fatalf("kept = %d certs, want the allowlisted root", len(kept))
 	}
@@ -485,7 +485,7 @@ func TestSplitDarwinAllowlist_SkipsDeniedRoots(t *testing.T) {
 
 	t.Run("S/MIME-only deny is still planned", func(t *testing.T) {
 		admin := darwinTrustPlist(darwinTrustEntry(denied, darwinSMIMEDenySetting))
-		_, removed := splitDarwinAllowlist([]*x509.Certificate{keep, trusted, denied}, darwinSSLDenials{admin: admin}, al)
+		_, removed, _ := splitDarwinAllowlist([]*x509.Certificate{keep, trusted, denied}, darwinSSLDenials{admin: admin}, al)
 		if !containsCert(removed, denied) {
 			t.Fatal("a root denied only for S/MIME must still be planned for the SSL deny")
 		}
@@ -494,7 +494,7 @@ func TestSplitDarwinAllowlist_SkipsDeniedRoots(t *testing.T) {
 	t.Run("same Common Name, different certificate", func(t *testing.T) {
 		other := mk("Trusted CA")
 		admin := darwinTrustPlist(darwinTrustEntry(other, darwinSSLDenySetting))
-		_, removed := splitDarwinAllowlist([]*x509.Certificate{keep, trusted}, darwinSSLDenials{admin: admin}, al)
+		_, removed, _ := splitDarwinAllowlist([]*x509.Certificate{keep, trusted}, darwinSSLDenials{admin: admin}, al)
 		if !containsCert(removed, trusted) {
 			t.Fatal("a deny for a different certificate with the same Common Name must not skip this root")
 		}
@@ -502,22 +502,30 @@ func TestSplitDarwinAllowlist_SkipsDeniedRoots(t *testing.T) {
 
 	t.Run("system deny counts, user-only deny does not", func(t *testing.T) {
 		system := darwinTrustPlist(darwinTrustEntry(denied, darwinSSLDenySetting))
-		_, removed := splitDarwinAllowlist([]*x509.Certificate{denied}, darwinSSLDenials{system: system}, al)
+		_, removed, _ := splitDarwinAllowlist([]*x509.Certificate{denied}, darwinSSLDenials{system: system}, al)
 		if len(removed) != 0 {
 			t.Fatal("a system-domain SSL deny should be skipped")
 		}
 		// The user domain is never read, so a root with no admin or system
 		// entry is planned.
-		_, removed = splitDarwinAllowlist([]*x509.Certificate{denied}, darwinSSLDenials{}, al)
+		_, removed, _ = splitDarwinAllowlist([]*x509.Certificate{denied}, darwinSSLDenials{}, al)
 		if len(removed) != 1 {
 			t.Fatal("a root without an admin or system deny must be planned")
+		}
+	})
+
+	t.Run("already denied roots are listed separately", func(t *testing.T) {
+		admin := darwinTrustPlist(darwinTrustEntry(denied, darwinSSLDenySetting))
+		_, removed, already := splitDarwinAllowlist([]*x509.Certificate{keep, trusted, denied}, darwinSSLDenials{admin: admin}, al)
+		if len(already) != 1 || already[0] != denied || containsCert(removed, denied) {
+			t.Fatalf("already denied = %d, removed = %d; want the denied root only in already denied", len(already), len(removed))
 		}
 	})
 
 	t.Run("admin trust overrides a system deny", func(t *testing.T) {
 		admin := darwinTrustPlist(darwinTrustEntry(denied, darwinSSLTrustSetting))
 		system := darwinTrustPlist(darwinTrustEntry(denied, darwinSSLDenySetting))
-		_, removed := splitDarwinAllowlist([]*x509.Certificate{denied}, darwinSSLDenials{admin: admin, system: system}, al)
+		_, removed, _ := splitDarwinAllowlist([]*x509.Certificate{denied}, darwinSSLDenials{admin: admin, system: system}, al)
 		if len(removed) != 1 {
 			t.Fatal("an admin trust setting overrides the system deny, so the root must be planned")
 		}
@@ -541,6 +549,8 @@ const (
 	darwinSMIMEDenySetting = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSMIMEPolicyData + "</data><key>kSecTrustSettingsPolicyName</key><string>smime</string><key>kSecTrustSettingsResult</key><integer>3</integer></dict>"
 	darwinSSLTrustSetting  = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data><key>kSecTrustSettingsResult</key><integer>1</integer></dict>"
 	darwinAnyDenySetting   = "<dict><key>kSecTrustSettingsResult</key><integer>3</integer></dict>"
+	darwinSSLClientDenySet = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data><key>kSecTrustSettingsPolicyName</key><string>sslClient</string><key>kSecTrustSettingsResult</key><integer>3</integer></dict>"
+	darwinSSLTrustNoResult = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data></dict>"
 	darwinHostSSLDenySet   = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data><key>kSecTrustSettingsPolicyString</key><string>example.com</string><key>kSecTrustSettingsResult</key><integer>3</integer></dict>"
 )
 
@@ -574,12 +584,17 @@ func TestParseDarwinTrustSettingsPlist(t *testing.T) {
 		return c
 	}
 	sslDeny, smimeDeny, anyDeny, hostDeny, trust := mk(), mk(), mk(), mk(), mk()
+	clientDeny, trustThenDeny, denyThenTrust, clientThenDeny := mk(), mk(), mk(), mk()
 	m := darwinTrustPlist(
 		darwinTrustEntry(sslDeny, darwinSSLDenySetting),
 		darwinTrustEntry(smimeDeny, darwinSMIMEDenySetting),
 		darwinTrustEntry(anyDeny, darwinAnyDenySetting),
 		darwinTrustEntry(hostDeny, darwinHostSSLDenySet),
 		darwinTrustEntry(trust, darwinSSLTrustSetting),
+		darwinTrustEntry(clientDeny, darwinSSLClientDenySet),
+		darwinTrustEntry(trustThenDeny, darwinSSLTrustSetting, darwinAnyDenySetting),
+		darwinTrustEntry(denyThenTrust, darwinSSLDenySetting, darwinSSLTrustSetting),
+		darwinTrustEntry(clientThenDeny, darwinSSLClientDenySet, darwinSSLDenySetting),
 	)
 	d := darwinSSLDenials{admin: m}
 	for _, tc := range []struct {
@@ -592,6 +607,10 @@ func TestParseDarwinTrustSettingsPlist(t *testing.T) {
 		{"deny for every policy", anyDeny, true},
 		{"ssl deny limited to a host", hostDeny, false},
 		{"ssl trust", trust, false},
+		{"sslClient deny", clientDeny, false},
+		{"SSL trust before a deny", trustThenDeny, false},
+		{"SSL deny before a trust", denyThenTrust, true},
+		{"sslClient deny before an sslServer deny", clientThenDeny, true},
 		{"no entry", mk(), false},
 	} {
 		if got := d.sslDenied(tc.c); got != tc.want {

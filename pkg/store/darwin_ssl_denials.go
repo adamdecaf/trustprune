@@ -47,47 +47,68 @@ func (d darwinSSLDenials) sslDenied(c *x509.Certificate) bool {
 }
 
 // readDarwinSSLDenials exports the admin and system trust settings. A domain
-// that cannot be exported or parsed counts as having no denials, so its
-// roots are planned for distrust rather than skipped.
-func readDarwinSSLDenials() darwinSSLDenials {
-	return darwinSSLDenials{
-		admin:  exportDarwinTrustDomain("-d"),
-		system: exportDarwinTrustDomain("-s"),
+// with no trust settings at all is empty. Any other export, conversion,
+// read, or parse failure is an error: the caller must not plan from
+// incomplete settings, because an unread admin setting could override a
+// system deny.
+func readDarwinSSLDenials() (darwinSSLDenials, error) {
+	admin, err := exportDarwinTrustDomain("admin", "-d")
+	if err != nil {
+		return darwinSSLDenials{}, err
 	}
+	system, err := exportDarwinTrustDomain("system", "-s")
+	if err != nil {
+		return darwinSSLDenials{}, err
+	}
+	return darwinSSLDenials{admin: admin, system: system}, nil
 }
 
-func exportDarwinTrustDomain(flag string) map[string]bool {
+// darwinNoTrustSettings is the message security prints when a trust
+// settings domain has no settings file.
+const darwinNoTrustSettings = "No Trust Settings were found"
+
+func exportDarwinTrustDomain(domain, flag string) (map[string]bool, error) {
+	fail := func(err error) (map[string]bool, error) {
+		return nil, fmt.Errorf("can't read the macOS %s trust settings: %w", domain, err)
+	}
 	dir, err := os.MkdirTemp("", "trustprune-trust-settings")
 	if err != nil {
-		return nil
+		return fail(err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	path := filepath.Join(dir, "settings.plist")
-	if err := exec.Command("/usr/bin/security", "trust-settings-export", flag, path).Run(); err != nil {
-		return nil
+	if out, err := exec.Command("/usr/bin/security", "trust-settings-export", flag, path).CombinedOutput(); err != nil {
+		if strings.Contains(string(out), darwinNoTrustSettings) {
+			return map[string]bool{}, nil
+		}
+		return fail(fmt.Errorf("security trust-settings-export %s: %w: %s", flag, err, strings.TrimSpace(string(out))))
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // a temp file this process just wrote
 	if err != nil {
-		return nil
+		return fail(err)
 	}
 	if bytes.HasPrefix(data, []byte("bplist")) {
 		xmlPath := filepath.Join(dir, "settings.xml")
-		if err := exec.Command("/usr/bin/plutil", "-convert", "xml1", "-o", xmlPath, path).Run(); err != nil {
-			return nil
+		if out, err := exec.Command("/usr/bin/plutil", "-convert", "xml1", "-o", xmlPath, path).CombinedOutput(); err != nil {
+			return fail(fmt.Errorf("plutil -convert xml1: %w: %s", err, strings.TrimSpace(string(out))))
 		}
 		if data, err = os.ReadFile(xmlPath); err != nil { //nolint:gosec // a temp file plutil just wrote
-			return nil
+			return fail(err)
 		}
 	}
 	denied, err := parseDarwinTrustSettingsPlist(data)
 	if err != nil {
-		return nil
+		return fail(err)
 	}
-	return denied
+	return denied, nil
 }
 
 // SecTrustSettingsResult values.
-const darwinTrustResultDeny = 3
+const (
+	darwinTrustResultTrustRoot   = 1
+	darwinTrustResultDeny        = 3
+	darwinTrustResultUnspecified = 4
+)
 
 // appleSSLPolicyOID is the body of CSSMOID_APPLE_TP_SSL
 // (1.2.840.113635.100.1.3), as stored in kSecTrustSettingsPolicy.
@@ -114,35 +135,63 @@ func parseDarwinTrustSettingsPlist(data []byte) (map[string]bool, error) {
 	return out, nil
 }
 
+// darwinSettingsDenySSL reports whether the ordered trust settings of one
+// certificate deny it for SSL server authentication. macOS uses the first
+// entry whose constraints match the evaluation, so the entries are read in
+// order and the first one that applies to SSL server decides: the
+// certificate is denied only when that entry's result is Deny and the entry
+// has no constraint that limits where it applies.
 func darwinSettingsDenySSL(settings []any) bool {
 	for _, s := range settings {
 		dict, ok := s.(map[string]any)
 		if !ok {
 			continue
 		}
-		result, ok := plistInt(dict["kSecTrustSettingsResult"])
-		if !ok || result != darwinTrustResultDeny {
+		// A missing result defaults to TrustRoot.
+		result := int64(darwinTrustResultTrustRoot)
+		if n, ok := plistInt(dict["kSecTrustSettingsResult"]); ok {
+			result = n
+		}
+		if result == darwinTrustResultUnspecified {
+			// Neither trusts nor distrusts; evaluation goes on.
 			continue
 		}
-		if policy, present := dict["kSecTrustSettingsPolicy"]; present && !darwinPolicyIsSSL(policy) {
+		if !darwinSettingAppliesToSSLServer(dict) {
 			continue
 		}
-		constrained := false
-		for _, k := range []string{"kSecTrustSettingsApplication", "kSecTrustSettingsPolicyString", "kSecTrustSettingsAllowedError"} {
+		if result != darwinTrustResultDeny {
+			return false
+		}
+		for _, k := range []string{"kSecTrustSettingsApplication", "kSecTrustSettingsPolicyString", "kSecTrustSettingsAllowedError", "kSecTrustSettingsPolicyOptions"} {
 			if _, present := dict[k]; present {
-				constrained = true
+				return false
 			}
 		}
 		if ku, present := dict["kSecTrustSettingsKeyUsage"]; present {
-			if n, ok := plistInt(ku); !ok || n != -1 && n != 0xffffffff {
-				constrained = true
+			if n, ok := plistInt(ku); !ok || (n != -1 && n != 0xffffffff) {
+				return false
 			}
 		}
-		if !constrained {
-			return true
-		}
+		return true
 	}
 	return false
+}
+
+// darwinSettingAppliesToSSLServer reports whether a trust setting's policy
+// covers SSL server authentication. No policy means every policy. The SSL
+// policy OID is shared by sslServer and sslClient, so a setting named
+// sslClient does not count; an absent name or sslServer does.
+func darwinSettingAppliesToSSLServer(dict map[string]any) bool {
+	if policy, present := dict["kSecTrustSettingsPolicy"]; present && !darwinPolicyIsSSL(policy) {
+		return false
+	}
+	if name, present := dict["kSecTrustSettingsPolicyName"]; present {
+		s, ok := name.(string)
+		if !ok || s != "sslServer" {
+			return false
+		}
+	}
+	return true
 }
 
 func darwinPolicyIsSSL(policy any) bool {

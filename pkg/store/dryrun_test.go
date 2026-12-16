@@ -1111,3 +1111,40 @@ func TestAllowlistDryRunJSONPoliciesAndCounts(t *testing.T) {
 		t.Fatalf("blocked_sources %v", plan.BlockedSources)
 	}
 }
+
+// A certificate that is in the store but neither kept nor removed (a macOS
+// root that is already denied) still counts as present, so an allowlist
+// fingerprint that names it is not reported as unmatched.
+func TestFinishAllowlist_PresentCertsAreNotUnmatched(t *testing.T) {
+	certs, err := certutil.FromFile(filepath.Join("..", "..", "testdata", "lots.crt"))
+	if err != nil || len(certs) < 3 {
+		t.Fatalf("lots.crt: %d %v", len(certs), err)
+	}
+	keptCert, removedCert, presentCert := certs[0], certs[1], certs[2]
+	presentFP := certutil.GetHexSHA256Fingerprint(*presentCert)
+	al := allowlist.Allowlist{Fingerprints: []string{certutil.GetHexSHA256Fingerprint(*keptCert), presentFP}}
+
+	SetDryRun(true)
+	t.Cleanup(func() {
+		SetDryRun(false)
+		ResetAllowlistStats()
+	})
+	finishAllowlist(al, "darwin", "/x", []*x509.Certificate{keptCert}, []*x509.Certificate{removedCert}, nil, nil, nil, []*x509.Certificate{presentCert})
+	stats, ok := LastAllowlistStats()
+	if !ok {
+		t.Fatal("no stats")
+	}
+	if len(stats.Unmatched) != 0 {
+		t.Fatalf("unmatched = %v, want none", stats.Unmatched)
+	}
+	if stats.Removed != 1 || stats.Kept != 1 {
+		t.Fatalf("kept=%d removed=%d, want 1 and 1", stats.Kept, stats.Removed)
+	}
+
+	ResetAllowlistStats()
+	finishAllowlist(al, "darwin", "/x", []*x509.Certificate{keptCert}, []*x509.Certificate{removedCert}, nil, nil, nil)
+	stats, _ = LastAllowlistStats()
+	if len(stats.Unmatched) != 1 {
+		t.Fatalf("without the present list, unmatched = %v, want the present cert's fingerprint", stats.Unmatched)
+	}
+}

@@ -455,12 +455,16 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 
 	// Roots that already have a Never Trust setting need no change, so a
 	// second run plans nothing.
-	kept, removed := splitDarwinAllowlist(roots, readDarwinSSLDenials(), al)
+	denied, err := readDarwinSSLDenials()
+	if err != nil {
+		return err
+	}
+	kept, removed, alreadyDenied := splitDarwinAllowlist(roots, denied, al)
 	var details []dryRunDetail
 	for i := range removed {
 		details = append(details, dryRunCertLine(fmt.Sprintf("distrust %s", formatCertLine(removed[i])), removed[i]))
 	}
-	if finishAllowlist(al, "darwin", systemRootCertificates, kept, removed, nil, nil, details) {
+	if finishAllowlist(al, "darwin", systemRootCertificates, kept, removed, nil, nil, details, alreadyDenied) {
 		return nil
 	}
 
@@ -507,18 +511,22 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 // unless it already has an unrestricted SSL deny in the admin or system
 // trust settings for that same certificate, which is the state allowlist
 // sets, so a second run has nothing to do.
-func splitDarwinAllowlist(roots []*x509.Certificate, denied darwinSSLDenials, al allowlist.Allowlist) (kept, removed []*x509.Certificate) {
+// alreadyDenied lists the roots that are not allowlisted and already have
+// the SSL deny. They are not planned or written, but they are still in the
+// store, so a fingerprint that names one is not unmatched.
+func splitDarwinAllowlist(roots []*x509.Certificate, denied darwinSSLDenials, al allowlist.Allowlist) (kept, removed, alreadyDenied []*x509.Certificate) {
 	for _, c := range roots {
 		switch {
 		case al.Matches(c):
 			kept = append(kept, c)
 		case denied.sslDenied(c):
 			// Already Never Trust for SSL.
+			alreadyDenied = append(alreadyDenied, c)
 		default:
 			removed = append(removed, c)
 		}
 	}
-	return kept, removed
+	return kept, removed, alreadyDenied
 }
 
 // defaultCertTrustPolicy removes any extra trust policies from a cert and

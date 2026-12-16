@@ -475,8 +475,12 @@ func unmatchedAllowlistFingerprints(fingerprints []string, groups ...[]*x509.Cer
 // finishAllowlist records kept and removed counts and the unmatched
 // fingerprints. On a dry-run that is not count-only, it prints the plan.
 // It returns true when the caller must not write.
-func finishAllowlist(al allowlist.Allowlist, storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras []string, details []dryRunDetail) bool {
-	unmatched := unmatchedAllowlistFingerprints(al.Fingerprints, kept, removed)
+// present lists certificates that are in the store but in neither kept nor
+// removed, such as macOS roots that are already denied. They count as
+// present when deciding which allowlist fingerprints are unmatched, and do
+// not change the kept or removed counts.
+func finishAllowlist(al allowlist.Allowlist, storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras []string, details []dryRunDetail, present ...[]*x509.Certificate) bool {
+	unmatched := unmatchedAllowlistFingerprints(al.Fingerprints, append([][]*x509.Certificate{kept, removed}, present...)...)
 	blocked, blockedSources := AllowlistedButBlocked(al, removed)
 	recordAllowlistStats(len(kept), len(removed), unmatched, blocked, blockedSources)
 	if !DryRun() {
