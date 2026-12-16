@@ -507,8 +507,16 @@ func (s linuxStore) Remove(al allowlist.Allowlist) error {
 	var rawKeep []string
 	var details []dryRunDetail
 	// Read every file before writing so a parse error leaves the directory unchanged.
+	if s.ca.dir == "" {
+		return fmt.Errorf("store/linux: no CA certificate directory was found")
+	}
 	err := filepath.Walk(s.ca.dir, func(path string, info os.FileInfo, err error) error {
-		if (err != nil && !errors.Is(err, filepath.SkipDir)) || info.IsDir() {
+		if err != nil {
+			// A missing or unreadable CA directory is an error, not an
+			// empty plan.
+			return err
+		}
+		if info.IsDir() {
 			return nil
 		}
 		parsed, err := certutil.FromFileResult(path)
