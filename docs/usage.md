@@ -434,25 +434,40 @@ Ansible, where the check decides whether the apply reports a change:
   when: trustprune_check.rc == 3
 ```
 
-Chef, where `not_if` skips the apply when the check exits 0:
+Chef, where a separate check accepts only exit 0 and 3, and the apply runs only when the check exits 3:
 
 ```ruby
+check = "trustprune allowlist --file /etc/trustprune/allowlist.yaml --check"
+
+execute "check trustprune allowlist" do
+  command check
+  returns [0, 3]
+end
+
 execute "trustprune allowlist" do
   command "trustprune allowlist --file /etc/trustprune/allowlist.yaml"
-  not_if "trustprune allowlist --file /etc/trustprune/allowlist.yaml --check"
+  only_if "#{check}; test $? -eq 3"
 end
 ```
 
-Puppet, where `unless` skips the apply when the check exits 0:
+Puppet, with the same split between a check and the apply:
 
 ```puppet
+$trustprune_check = '/usr/local/bin/trustprune allowlist --file /etc/trustprune/allowlist.yaml --check'
+
+exec { 'check trustprune allowlist':
+  command => $trustprune_check,
+  returns => [0, 3],
+}
+
 exec { 'trustprune allowlist':
   command => '/usr/local/bin/trustprune allowlist --file /etc/trustprune/allowlist.yaml',
-  unless  => '/usr/local/bin/trustprune allowlist --file /etc/trustprune/allowlist.yaml --check',
+  onlyif  => "/bin/sh -c '${trustprune_check}; test $? -eq 3'",
+  require => Exec['check trustprune allowlist'],
 }
 ```
 
-Chef's `not_if` and Puppet's `unless` skip the apply only on exit 0. On exit 3 they run it. On exit 1 or 2 they also run it, and the apply then fails with the same error, so the error is still reported. The Ansible example marks those statuses as failed before anything is applied.
+In all three examples, exit 0 does nothing, exit 3 applies the allowlist, and exit 1 or 2 fails the check task and leaves the apply unrun. In the Chef and Puppet examples the apply's `only_if` or `onlyif` guard runs the check a second time and succeeds only when that check exits 3. The `require` in the Puppet example makes sure the check resource runs first, so its failure is reported even when the guard would skip the apply.
 
 On Firefox and other NSS stores, a certificate already marked `p,p,p` is not planned again. A certificate prohibited only for SSL, such as `p,C,C`, is still planned, because allowlist sets `p,p,p`. On macOS, a root that already has an unrestricted Never Trust setting for SSL, for that same certificate, in the admin or system trust settings is not planned again. A Never Trust setting that applies only to another use, such as S/MIME, a per-user setting, a setting for a different certificate with the same name, or an `sslClient` setting, does not count. When a certificate has several settings, the first one that applies to SSL decides. If the admin or system trust settings cannot be read, `allowlist` fails with an error instead of planning. Both fixes change the `--dry-run` counts for those stores: the removed count no longer includes certificates that are already distrusted, so a second run reports 0.
 
