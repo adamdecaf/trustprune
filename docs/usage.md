@@ -35,6 +35,31 @@ run 'trustprune list --help' for usage
 Unexpected positional arguments are rejected with exit status 2 before any write (`unexpected argument(s): …`). Flags after a positional argument are still parsed, so `trustprune add --file x.pem extra --dry-run` is still a usage error and does not write. A shell glob that expands into multiple files can produce those extra arguments and is rejected the same way. `connect` accepts one optional positional URL (or `--url`, not both). `chain` accepts one optional positional target (an existing regular file is `--file`; anything else is `--url`; not together with `--file` or `--url`). `diff` accepts exactly two certificate paths.
 
 
+## Exit codes
+
+Every command uses the same three statuses: `0` for success, `1` for a runtime error, and `2` for a usage error. A runtime error goes to stderr as one `ERROR:` line. A usage error does the same and adds a hint to run `--help`. trustprune itself uses no other status.
+
+| Command | Success | Usage error | Runtime error | Store not found | Notes |
+|---------|---------|-------------|---------------|-----------------|-------|
+| `add` | 0 | 2 | 1 | 1 | |
+| `allowlist` | 0 | 2 | 1 | 1 | With no backup of the store it exits 1 before it looks further |
+| `apps` | 0 | 2 | 1 | - | An unknown `--format` is a runtime error here (1), unlike the other commands |
+| `backup` | 0 | 2 | 1 | 1 | |
+| `chain` | 0 | 2 | 1 | 1 | Exits 1 when the chain is incomplete; that is not an `ERROR:` line |
+| `connect` | 0 | 2 | 1 | 1 | Exits 1 when verification fails, including an unknown authority |
+| `create` | 0 | 2 | 1 | 1 | |
+| `diff` | 0 | 2 | 1 | - | Exits 1 when the certificates differ; that is not an `ERROR:` line |
+| `gen-allowlist` | 0 | 2 | 1 | - | A host that cannot be read is skipped and does not fail a scan that collects at least one CA. If no CA is collected at all, for example `--no-presets --hosts 127.0.0.1:1`, that is a runtime error and it exits 1. With `--out` but no source, it prints help and exits 0 |
+| `list` | 0 | 2 | 1 | 1 | |
+| `restore` | 0 | 2 | 1 | 1 | |
+| `version` | 0 | 2 | - | - | |
+
+"Store not found" is a missing store, such as `--app certifi --store <missing path>` or an app that is not installed. It is a runtime error, so it exits 1 and the message starts with `<app>: store not found:`. A `-` means the case does not apply to that command.
+
+`--non-interactive` (or `TRUSTPRUNE_NONINTERACTIVE=1`) and `--no-escalate` do not add a status. A privileged step that fails in either mode is a runtime error and exits 1. See [Non-interactive mode](#non-interactive-mode).
+
+`trustprune` with no subcommand prints the usage text on stderr and exits 2. `-h`, `--help`, `help`, `<command> -h`, `version`, `--version`, and `-V` exit 0. A test runs every command against this table, so the table and the code cannot drift.
+
 ## apps
 
 List every supported application store. For each store, show whether it was found on this machine and the store path. Detection is read-only. Running `apps` also refreshes a 24-hour cache under the user cache directory so `--help` can list which apps were found without probing again.
