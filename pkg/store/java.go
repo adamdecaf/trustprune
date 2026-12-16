@@ -311,7 +311,10 @@ func createJavaBackupFile(dir, filename string, unix int64, src string) (string,
 			name = fmt.Sprintf("%s.%d-%d.bck", filename, n, unix)
 		}
 		dst := filepath.Join(dir, name)
-		if _, err := os.Lstat(dst); err == nil {
+		// A name with any leftover sidecar is not reused, so a --keep
+		// cleanup of an older backup by that name never removes this
+		// backup's record.
+		if javaBackupNameTaken(dst) {
 			continue
 		}
 		if err := writeJavaBackupSource(dst, src); err != nil {

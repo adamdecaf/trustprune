@@ -784,7 +784,7 @@ func PruneBackupsOpts(s Saver, id BackupIdentity, keep int, opts PruneOptions) (
 			continue
 		}
 		if !opts.DryRun {
-			if err := removeBackup(c); err != nil {
+			if err := removeBackup(c, id); err != nil {
 				return removed, err
 			}
 		}
@@ -809,23 +809,100 @@ func overlapsStore(backup, storePath string) bool {
 }
 
 // removeBackup deletes one backup. A Java .bck is removed before its
-// .source record and manifest sidecar, so an interrupted removal can leave
-// only sidecars (which no restore reads), never a .bck whose origin is gone.
-func removeBackup(c backupEntry) error {
+// sidecars, so an interrupted removal can leave only sidecars (which no
+// restore reads), never a .bck whose origin record is gone.
+func removeBackup(c backupEntry, id BackupIdentity) error {
 	if !c.file {
 		return os.RemoveAll(c.path)
 	}
 	if err := os.Remove(c.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return removeFileSidecars(c.path)
+	return removeFileSidecars(c.path, id)
 }
 
-// removeFileSidecars removes the .source record, then the manifest sidecar.
-// While the manifest is still there, a later --keep run can find and finish
-// an interrupted removal (removeOrphanSidecars).
-func removeFileSidecars(bck string) error {
-	for _, p := range []string{bck + nssBackupSourceSuffix, bck + backupManifestSidecarSuffix} {
+// Removal markers for a Java backup name. A cleanup creates
+// "<bck>.trustprune-removing" exclusively before it removes that backup's
+// sidecars; a cleanup that finds a marker left by a crashed run renames it to
+// "<bck>.trustprune-recovering" to take it over. While either exists the
+// name is taken (javaBackupNameTaken), so the sidecars a cleanup removes are
+// never a successor's.
+const (
+	javaRemovingSuffix   = ".trustprune-removing"
+	javaRecoveringSuffix = ".trustprune-recovering"
+)
+
+// javaRemovalStaleAfter is how old a removal marker must be before another
+// run treats its cleanup as crashed. A live cleanup holds it for
+// milliseconds.
+const javaRemovalStaleAfter = time.Hour
+
+// javaBackupNameTaken reports whether any file for the Java backup name bck
+// exists: the .bck, its .source record, its manifest sidecar, or a removal
+// marker. A new backup never reuses such a name.
+func javaBackupNameTaken(bck string) bool {
+	for _, p := range []string{bck, bck + nssBackupSourceSuffix, bck + backupManifestSidecarSuffix, bck + javaRemovingSuffix, bck + javaRecoveringSuffix} {
+		if _, err := os.Lstat(p); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
+// removeFileSidecars removes the sidecars of the Java backup bck once the
+// .bck is gone and its manifest names id. Only the run that creates the
+// removal marker (O_EXCL) acts; it removes the .source record, then the
+// manifest, then the marker, so a later run can finish an interrupted
+// removal. A marker older than javaRemovalStaleAfter is taken over by
+// recoverStaleRemoval.
+func removeFileSidecars(bck string, id BackupIdentity) error {
+	if _, err := os.Lstat(bck); err == nil {
+		return nil
+	}
+	if !sidecarNames(bck+backupManifestSidecarSuffix, id) {
+		return nil
+	}
+	marker := bck + javaRemovingSuffix
+	f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return recoverStaleRemoval(bck)
+		}
+		return err
+	}
+	_ = f.Close()
+	if _, err := os.Lstat(bck); err == nil {
+		return os.Remove(marker) // a .bck appeared; not ours to clean
+	}
+	return finishSidecarRemoval(bck, marker)
+}
+
+// recoverStaleRemoval finishes the removal a crashed run started for bck,
+// if its marker is stale. Renaming the marker is atomic, so one run wins.
+func recoverStaleRemoval(bck string) error {
+	marker := bck + javaRemovingSuffix
+	st, err := os.Lstat(marker)
+	if err != nil || time.Since(st.ModTime()) < javaRemovalStaleAfter {
+		return nil
+	}
+	if _, err := os.Lstat(bck); err == nil {
+		return nil
+	}
+	recovering := bck + javaRecoveringSuffix
+	if _, err := os.Lstat(recovering); err == nil {
+		return nil
+	}
+	if err := os.Rename(marker, recovering); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return finishSidecarRemoval(bck, recovering)
+}
+
+func finishSidecarRemoval(bck, marker string) error {
+	for _, p := range []string{bck + nssBackupSourceSuffix, bck + backupManifestSidecarSuffix, marker} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -833,31 +910,42 @@ func removeFileSidecars(bck string) error {
 	return nil
 }
 
-// removeOrphanSidecars finishes an interrupted Java removal: a manifest
-// sidecar for id whose .bck is gone is removed with its .source record.
+// sidecarNames reports whether the manifest file at path is a regular file
+// whose manifest names id.
+func sidecarNames(path string, id BackupIdentity) bool {
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // a trustprune manifest sidecar in the backup directory
+	if err != nil {
+		return false
+	}
+	var m BackupManifest
+	return json.Unmarshal(data, &m) == nil && id.matches(m)
+}
+
+// removeOrphanSidecars finishes interrupted Java removals: a manifest sidecar
+// for id whose .bck is gone is cleaned up, and a stale removal marker whose
+// .bck is gone is taken over and finished.
 func removeOrphanSidecars(parent string, id BackupIdentity) error {
 	ents, err := os.ReadDir(parent)
 	if err != nil {
 		return err
 	}
 	for _, ent := range ents {
-		bck, ok := strings.CutSuffix(ent.Name(), backupManifestSidecarSuffix)
+		name := ent.Name()
+		if bck, ok := strings.CutSuffix(name, javaRemovingSuffix); ok && strings.HasSuffix(bck, ".bck") {
+			if err := recoverStaleRemoval(filepath.Join(parent, bck)); err != nil {
+				return err
+			}
+			continue
+		}
+		bck, ok := strings.CutSuffix(name, backupManifestSidecarSuffix)
 		if !ok || !strings.HasSuffix(bck, ".bck") || !ent.Type().IsRegular() {
 			continue
 		}
-		bckPath := filepath.Join(parent, bck)
-		if _, err := os.Lstat(bckPath); !errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(parent, ent.Name())) //nolint:gosec // a trustprune manifest sidecar in the backup directory
-		if err != nil {
-			continue
-		}
-		var m BackupManifest
-		if json.Unmarshal(data, &m) != nil || !id.matches(m) {
-			continue
-		}
-		if err := removeFileSidecars(bckPath); err != nil {
+		if err := removeFileSidecars(filepath.Join(parent, bck), id); err != nil {
 			return err
 		}
 	}

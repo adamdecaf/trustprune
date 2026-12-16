@@ -179,17 +179,39 @@ func TestPruneBackups_JavaRemovesBckBeforeItsRecord(t *testing.T) {
 		t.Fatalf("%s still present after a failed removal: %v", old, err)
 	}
 
-	// A later run finishes the job: the orphaned manifest sidecar is cleared.
+	// The failed cleanup leaves its removal marker, so the name stays taken.
+	marker := old + javaRemovingSuffix
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("removal marker missing after a failed removal: %v", err)
+	}
+	if !javaBackupNameTaken(old) {
+		t.Fatal("name of a half-removed backup must stay taken")
+	}
+
 	if err := os.RemoveAll(old + nssBackupSourceSuffix); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(old+nssBackupSourceSuffix, []byte(id.Path+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// While the marker is fresh another run leaves the sidecars alone: the
+	// cleanup that holds it may still be working.
 	if _, err := PruneBackups(fakeSaver{latest: newest}, id, 1, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{old + backupManifestSidecarSuffix, old + nssBackupSourceSuffix} {
+	if _, err := os.Stat(old + nssBackupSourceSuffix); err != nil {
+		t.Fatalf("a fresh marker's .source was removed: %v", err)
+	}
+
+	// Once the marker is stale, a later run finishes the job.
+	past := time.Now().Add(-2 * javaRemovalStaleAfter)
+	if err := os.Chtimes(marker, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PruneBackups(fakeSaver{latest: newest}, id, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{old + backupManifestSidecarSuffix, old + nssBackupSourceSuffix, marker, old + javaRecoveringSuffix} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Fatalf("orphan %s not cleaned: %v", p, err)
 		}
