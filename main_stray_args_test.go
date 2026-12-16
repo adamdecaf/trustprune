@@ -18,12 +18,12 @@ import (
 	"crypto/x509"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"github.com/adamdecaf/trustprune/pkg/store"
 )
 
 func TestStrayArgsRejectedBeforeWrite(t *testing.T) {
@@ -302,14 +302,10 @@ func assertNoBackupRoot(t *testing.T, home string) {
 	}
 }
 
-// trustpruneBackupRoot matches store.primaryBackupParent. Tests cannot call it.
+// trustpruneBackupRoot is the directory new backups are written under for
+// the home directory home: the same store.BackupParentDir the backup code uses.
 func trustpruneBackupRoot(home string) string {
-	switch runtime.GOOS {
-	case "darwin":
-		return filepath.Join(home, "Library", "trustprune")
-	default:
-		return filepath.Join(home, ".trustprune")
-	}
+	return store.BackupParentDir(home)
 }
 
 func seedCertifiBackup(t *testing.T, home, bundle string, pem []byte) {

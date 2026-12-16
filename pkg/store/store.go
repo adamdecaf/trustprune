@@ -443,6 +443,14 @@ func NoBackupError(app string) error {
 	return errNoBackupCmd(app, name, "trustprune backup --app "+app)
 }
 
+// BackupParentDir is where new backups for the home directory uhome are
+// written: ~/Library/trustprune on darwin, ~/.trustprune elsewhere ("" on an
+// unsupported platform). Tests use it to find backups without repeating the
+// platform rule.
+func BackupParentDir(uhome string) string {
+	return primaryBackupParent(uhome)
+}
+
 // primaryBackupParent is where new backups are written.
 func primaryBackupParent(uhome string) string {
 	switch runtime.GOOS {

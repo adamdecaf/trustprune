@@ -43,7 +43,7 @@ func certifiBackupEnv(t *testing.T) (bundle, backups string) {
 		SetAllowlistBackup(false)
 	})
 	bundle = writeLotsBundle(t, filepath.Join(t.TempDir(), "cacert.pem"))
-	return bundle, filepath.Join(home, ".trustprune", "certifi")
+	return bundle, filepath.Join(store.BackupParentDir(home), "certifi")
 }
 
 // trustpruneBackups lists trustprune-backup-* directories under dir.

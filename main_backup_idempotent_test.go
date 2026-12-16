@@ -47,7 +47,7 @@ func TestCLI_BackupIfChangedAndKeep(t *testing.T) {
 			t.Fatalf("run %d stdout %q", i+1, res.stdout)
 		}
 	}
-	dir := filepath.Join(home, ".trustprune", "certifi")
+	dir := filepath.Join(trustpruneBackupRoot(home), "certifi")
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
