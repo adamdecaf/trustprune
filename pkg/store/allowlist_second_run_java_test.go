@@ -29,9 +29,9 @@ func TestAllowlistSecondRunPlansNothing_Java(t *testing.T) {
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	// The temp keystore belongs to the test user, so keytool runs directly.
 	// Without this, a non-root user without sudo would fail on sudo -n.
-	prevNonInteractive, prevNoEscalate := file.NonInteractive(), file.NoEscalate()
-	file.SetPrivilegeMode(prevNonInteractive, true, "allowlist")
-	t.Cleanup(func() { file.SetPrivilegeMode(prevNonInteractive, prevNoEscalate, "") })
+	prevPrivilege := file.SavePrivilegeState()
+	file.SetPrivilegeMode(false, true, "allowlist")
+	t.Cleanup(func() { file.RestorePrivilegeState(prevPrivilege) })
 
 	keystore := filepath.Join(t.TempDir(), "cacerts")
 	refuseSystemKeystore(t, keystore)
