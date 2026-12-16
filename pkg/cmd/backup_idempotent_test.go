@@ -16,8 +16,11 @@ package cmd
 
 import (
 	"crypto/x509"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -155,27 +158,63 @@ func TestBackupKeep(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	removedPaths := func(out, prefix string) []string {
+		var paths []string
+		for _, line := range strings.Split(out, "\n") {
+			if p, ok := strings.CutPrefix(line, prefix); ok {
+				paths = append(paths, p)
+			}
+		}
+		sort.Strings(paths)
+		return paths
+	}
+
+	// Skip path: --if-changed --keep 1 on an unchanged store keeps the newest
+	// backup, so the preview and the real run remove the same two.
 	store.SetDryRun(true)
 	out := captureStdout(t, func() error {
-		return BackupForAppWithFileOpts("certifi", bundle, BackupOptions{Keep: 1})
+		return BackupForAppWithFileOpts("certifi", bundle, BackupOptions{IfChanged: true, Keep: 1})
 	})
 	store.SetDryRun(false)
-	if strings.Count(out, "dry-run: would remove old backup ") != 2 {
+	preview := removedPaths(out, "dry-run: would remove old backup ")
+	if !strings.Contains(out, "backup skipped") || len(preview) != 2 {
 		t.Fatalf("dry-run output %q", out)
 	}
 	if got := trustpruneBackups(t, backups); len(got) != 4 {
 		t.Fatalf("dry-run removed backups: %v", got)
 	}
-
 	out = captureStdout(t, func() error {
 		return BackupForAppWithFileOpts("certifi", bundle, BackupOptions{IfChanged: true, Keep: 1})
 	})
-	if !strings.Contains(out, "Backup skipped") || strings.Count(out, "Removed old backup ") != 2 {
-		t.Fatalf("output %q", out)
+	if !strings.Contains(out, "Backup skipped") || !reflect.DeepEqual(removedPaths(out, "Removed old backup "), preview) {
+		t.Fatalf("output %q, preview %v", out, preview)
 	}
 	got := trustpruneBackups(t, backups)
 	if len(got) != 2 || got[0] != all[0] || got[1] != all[3] {
 		t.Fatalf("after --keep 1: %v (had %v)", got, all)
+	}
+
+	// New-backup path: a plain backup --keep 1 creates a backup, so the
+	// preview counts it as the newest and lists the current newest too, the
+	// same one the real run removes.
+	store.SetDryRun(true)
+	out = captureStdout(t, func() error {
+		return BackupForAppWithFileOpts("certifi", bundle, BackupOptions{Keep: 1})
+	})
+	store.SetDryRun(false)
+	preview = removedPaths(out, "dry-run: would remove old backup ")
+	if len(preview) != 1 || preview[0] != all[3] {
+		t.Fatalf("new-backup preview %v, want [%s]\n%s", preview, all[3], out)
+	}
+	out = captureStdout(t, func() error {
+		return BackupForAppWithFileOpts("certifi", bundle, BackupOptions{Keep: 1})
+	})
+	if !reflect.DeepEqual(removedPaths(out, "Removed old backup "), preview) {
+		t.Fatalf("real run %q, preview %v", out, preview)
+	}
+	got = trustpruneBackups(t, backups)
+	if len(got) != 2 || got[0] != all[0] || got[1] == all[3] {
+		t.Fatalf("after new backup --keep 1: %v (had %v)", got, all)
 	}
 	if _, err := os.Stat(foreign); err != nil {
 		t.Fatal("foreign directory removed")
@@ -297,4 +336,108 @@ func TestAllowlistBackup_BacksUpBeforeChange(t *testing.T) {
 	if got := trustpruneBackups(t, backups); len(got) != 2 {
 		t.Fatalf("backups after re-runs: %v", got)
 	}
+}
+
+// afterBackupStore runs after() once the real Backup has finished, to stand
+// in for another process acting between the copy and the manifest.
+type afterBackupStore struct {
+	store.Store
+	after func()
+}
+
+func (s afterBackupStore) Backup() error {
+	if err := s.Store.Backup(); err != nil {
+		return err
+	}
+	s.after()
+	return nil
+}
+
+func TestBackup_ManifestGoesOnTheCreatedBackup(t *testing.T) {
+	bundle, backups := certifiBackupEnv(t)
+	inner, err := store.ForAppWithStore("certifi", bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another run (another profile of the same app, or a clock step) leaves
+	// a backup that sorts newer before this run writes its manifest.
+	intruder := filepath.Join(backups, store.BackupDirPrefix+"20991231T235959Z")
+	s := afterBackupStore{Store: inner, after: func() {
+		if err := os.MkdirAll(intruder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	captureStdout(t, func() error { return RunBackup(s, "certifi", BackupOptions{}) })
+
+	created := store.LastBackupPath()
+	if created == "" || created == intruder {
+		t.Fatalf("created %q", created)
+	}
+	if _, err := store.ReadBackupManifest(created); err != nil {
+		t.Fatalf("created backup has no manifest: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(intruder, store.BackupManifestName)); !os.IsNotExist(err) {
+		t.Fatalf("manifest stamped on the newer backup: %v", err)
+	}
+}
+
+func TestBackup_NoManifestWhenStoreChangesDuringCopy(t *testing.T) {
+	bundle, _ := certifiBackupEnv(t)
+	inner, err := store.ForAppWithStore("certifi", bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certs, err := certutil.FromFile(bundle)
+	if err != nil || len(certs) < 2 {
+		t.Fatalf("bundle: %d %v", len(certs), err)
+	}
+	s := afterBackupStore{Store: inner, after: func() {
+		if err := certutil.ToFile(bundle, certs[1:]); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	var stderr string
+	captureStdout(t, func() error {
+		var err error
+		stderr = captureStderr(t, func() { err = RunBackup(s, "certifi", BackupOptions{}) })
+		return err
+	})
+	created := store.LastBackupPath()
+	if created == "" {
+		t.Fatal("no backup created")
+	}
+	if _, err := store.ReadBackupManifest(created); err == nil {
+		t.Fatal("manifest written although the store changed during the copy")
+	}
+	if !strings.Contains(stderr, "changed while it was being backed up") {
+		t.Fatalf("stderr %q", stderr)
+	}
+	// The next --if-changed run must not treat that copy as current.
+	out := captureStdout(t, func() error {
+		return BackupForAppWithFileOpts("certifi", bundle, BackupOptions{IfChanged: true})
+	})
+	if strings.Contains(out, "skipped") {
+		t.Fatalf("--if-changed skipped after an unstamped backup: %q", out)
+	}
+}
+
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stderr
+	os.Stderr = w
+	done := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(r)
+		done <- string(b)
+	}()
+	fn()
+	_ = w.Close()
+	os.Stderr = orig
+	out := <-done
+	_ = r.Close()
+	return out
 }

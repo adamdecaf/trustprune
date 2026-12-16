@@ -95,7 +95,6 @@ func RunBackup(s store.Store, app string, opts BackupOptions) error {
 	id := backupIdentity(s, app)
 	label := id.Type
 
-	// The hash is taken before the backup so it describes what was copied.
 	// A store that cannot be hashed is still backed up; its backup has no
 	// manifest and never matches --if-changed.
 	hash, count, hashErr := store.StoreContentHash(s, id)
@@ -114,20 +113,22 @@ func RunBackup(s store.Store, app string, opts BackupOptions) error {
 			} else {
 				fmt.Printf("Backup skipped, %s store unchanged since %s\n", label, latest)
 			}
-			return pruneBackups(s, id, opts.Keep)
+			return pruneBackups(s, id, opts.Keep, false)
 		}
 	}
 
+	store.ResetLastBackupPath()
 	if err := s.Backup(); err != nil {
 		return err
 	}
+	created := store.LastBackupPath()
 	if !store.DryRun() && hashErr == nil {
-		if err := writeLatestManifest(s, id, hash, count); err != nil {
-			fmt.Fprintf(os.Stderr, "WARNING: backup written but its manifest was not: %v\n", err)
-		}
+		stampBackup(os.Stderr, s, id, created, hash, count)
 	}
-	printBackupSuccess(s)
-	return pruneBackups(s, id, opts.Keep)
+	printBackupSuccess(s, created)
+	// A dry run that would create a manifest-backed backup previews --keep
+	// with that backup counted as the newest.
+	return pruneBackups(s, id, opts.Keep, store.DryRun() && hashErr == nil)
 }
 
 // backupCheckError wraps a failure to read the newest backup. Stores that
@@ -140,27 +141,35 @@ func backupCheckError(label string, err error) error {
 	return fmt.Errorf("can't check for a %s backup: %w", label, err)
 }
 
-// writeLatestManifest writes the manifest for the backup Backup just made,
-// which GetLatestBackup now returns.
-func writeLatestManifest(s store.Saver, id store.BackupIdentity, hash string, count int) error {
-	latest, err := s.GetLatestBackup()
-	if err != nil {
-		return err
+// stampBackup writes the manifest for the backup Backup just created at
+// created. It hashes the store again after the copy and writes nothing when
+// the hash changed, so a manifest never names content its copy may not hold.
+// A store that did not report the backup it created gets no manifest rather
+// than one guessed from a later lookup. Problems are warnings: the backup
+// itself succeeded.
+func stampBackup(w io.Writer, s store.Lister, id store.BackupIdentity, created, hash string, count int) {
+	if created == "" {
+		fmt.Fprintf(w, "WARNING: the %s backup did not report its path, so it has no manifest\n", id.Type)
+		return
 	}
-	latest = strings.TrimSpace(latest)
-	if latest == "" {
-		return fmt.Errorf("no %s backup found after backup", id.Type)
+	after, _, err := store.StoreContentHash(s, id)
+	if err != nil || after != hash {
+		fmt.Fprintf(w, "WARNING: the %s store changed while it was being backed up, so %s has no manifest\n", id.Type, created)
+		return
 	}
-	return store.WriteBackupManifest(latest, store.NewBackupManifest(id, hash, count))
+	if err := store.WriteBackupManifest(created, store.NewBackupManifest(id, hash, count)); err != nil {
+		fmt.Fprintf(w, "WARNING: backup written but its manifest was not: %v\n", err)
+	}
 }
 
-// pruneBackups applies --keep. keep 0 means unset.
-func pruneBackups(s store.Saver, id store.BackupIdentity, keep int) error {
+// pruneBackups applies --keep. keep 0 means unset. pending previews a backup
+// the dry run would create.
+func pruneBackups(s store.Saver, id store.BackupIdentity, keep int, pending bool) error {
 	if keep <= 0 {
 		return nil
 	}
 	dry := store.DryRun()
-	removed, err := store.PruneBackups(s, id, keep, dry)
+	removed, err := store.PruneBackupsOpts(s, id, keep, store.PruneOptions{DryRun: dry, NewBackupPending: dry && pending})
 	for _, p := range removed {
 		if dry {
 			fmt.Printf("dry-run: would remove old backup %s\n", p)
@@ -204,33 +213,40 @@ func ensureBackup(s allowlistTarget, app string, errOut io.Writer) (wouldBackup 
 		fmt.Fprintf(errOut, "dry-run: would back up the %s store first\n", id.Type)
 		return true, nil
 	}
+	store.ResetLastBackupPath()
 	if err := s.Backup(); err != nil {
 		return false, err
 	}
+	created := store.LastBackupPath()
 	if hashErr == nil {
-		if err := writeLatestManifest(s, id, hash, count); err != nil {
-			fmt.Fprintf(errOut, "WARNING: backup written but its manifest was not: %v\n", err)
+		stampBackup(errOut, lister, id, created, hash, count)
+	}
+	if created == "" {
+		if latest, err := s.GetLatestBackup(); err == nil {
+			created = strings.TrimSpace(latest)
 		}
 	}
-	if latest, err := s.GetLatestBackup(); err == nil && strings.TrimSpace(latest) != "" {
-		fmt.Fprintf(errOut, "Backup written to %s\n", strings.TrimSpace(latest))
+	if created != "" {
+		fmt.Fprintf(errOut, "Backup written to %s\n", created)
 	}
 	return false, nil
 }
 
-// printBackupSuccess prints the dry-run notice, or the backup path from
-// GetLatestBackup. With -v it prints the success phrase plus that path. A
-// backup that already succeeded still prints the phrase under -v when that
-// path cannot be resolved.
-func printBackupSuccess(s store.Saver) {
+// printBackupSuccess prints the dry-run notice, or the backup path: the one
+// Backup reported, else GetLatestBackup. With -v it prints the success phrase
+// plus that path. A backup that already succeeded still prints the phrase
+// under -v when that path cannot be resolved.
+func printBackupSuccess(s store.Saver, created string) {
 	if store.DryRun() {
 		fmt.Println("dry-run: no changes made")
 		return
 	}
-	path, err := s.GetLatestBackup()
-	path = strings.TrimSpace(path)
-	if err != nil {
-		path = ""
+	path := created
+	if path == "" {
+		latest, err := s.GetLatestBackup()
+		if err == nil {
+			path = strings.TrimSpace(latest)
+		}
 	}
 	// By default only the backup path is printed. The sentence is kept
 	// behind -v.

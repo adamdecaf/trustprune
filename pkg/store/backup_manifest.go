@@ -355,106 +355,190 @@ func NewBackupManifest(id BackupIdentity, hash string, count int) BackupManifest
 	}
 }
 
-// LatestBackupMatches reports whether the newest backup of s has a manifest
-// for id with hash. latest is that backup path ("" when there is none).
-// Backups without a manifest never match.
-func LatestBackupMatches(s Saver, id BackupIdentity, hash string) (latest string, match bool, err error) {
+// backupEntry is one backup found next to a store's newest backup.
+type backupEntry struct {
+	path     string
+	key      int64
+	file     bool
+	manifest *BackupManifest
+}
+
+// scanBackups lists the backups in the directory that holds s's newest
+// backup: trustprune-backup-* and legacy timestamp directories, and Java .bck
+// files. Symlinks, sidecars, and names that do not parse are skipped. The
+// directory is resolved through symlinks first, so every returned path, and
+// latest, is in the same resolved form as a canonical store path. Entries are
+// ordered newest first by name. With no backup, parent is "".
+func scanBackups(s Saver) (parent, latest string, entries []backupEntry, err error) {
 	latest, err = s.GetLatestBackup()
 	if errors.Is(err, ErrNoBackupFound) {
-		return "", false, nil
+		return "", "", nil, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", "", nil, err
 	}
 	latest = strings.TrimSpace(latest)
 	if latest == "" {
-		return "", false, nil
+		return "", "", nil, nil
 	}
-	m, err := ReadBackupManifest(latest)
-	if err != nil {
-		return latest, false, nil
+	if abs, aerr := filepath.Abs(latest); aerr == nil {
+		latest = abs
 	}
-	return latest, id.matches(m) && m.ContentHash == hash, nil
-}
-
-// prunableBackup is one backup --keep may remove.
-type prunableBackup struct {
-	path    string
-	key     int64
-	created time.Time
-	file    bool
-}
-
-// PruneBackups removes all but the newest keep backups of the store s
-// identifies as id. Only trustprune-backup-* directories (and Java .bck
-// files) in the same directory as the newest backup, whose manifest names id,
-// are candidates. The newest backup, anything without a matching manifest,
-// and anything at or around the live store path are never removed. With
-// dryRun nothing is deleted. It returns the paths removed (or that would be).
-func PruneBackups(s Saver, id BackupIdentity, keep int, dryRun bool) ([]string, error) {
-	if keep < 1 {
-		return nil, fmt.Errorf("--keep must be 1 or more, got %d", keep)
+	parent = filepath.Dir(latest)
+	if real, rerr := filepath.EvalSymlinks(parent); rerr == nil {
+		parent = real
 	}
-	latest, err := s.GetLatestBackup()
-	if errors.Is(err, ErrNoBackupFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	latest = strings.TrimSpace(latest)
-	if latest == "" {
-		return nil, nil
-	}
-	latestAbs, _ := filepath.Abs(latest)
-	parent := filepath.Dir(latestAbs)
+	latest = filepath.Join(parent, filepath.Base(latest))
 	ents, err := os.ReadDir(parent)
 	if err != nil {
-		return nil, err
+		return "", "", nil, err
 	}
-	var cands []prunableBackup
 	for _, ent := range ents {
 		name := ent.Name()
-		path := filepath.Join(parent, name)
+		if isBackupSourceSidecar(name) {
+			continue
+		}
 		var isFile bool
 		switch {
-		case ent.Type().IsDir() && strings.HasPrefix(name, BackupDirPrefix):
+		case ent.Type().IsDir():
 		case ent.Type().IsRegular() && strings.HasSuffix(name, ".bck"):
 			isFile = true
 		default:
-			// Symlinks, foreign names, sidecars: never candidates.
 			continue
 		}
 		key, ok := backupNameKey(name)
 		if !ok {
 			continue
 		}
-		m, err := ReadBackupManifest(path)
-		if err != nil || !id.matches(m) {
+		e := backupEntry{path: filepath.Join(parent, name), key: key, file: isFile}
+		if m, merr := ReadBackupManifest(e.path); merr == nil {
+			e.manifest = &m
+		}
+		entries = append(entries, e)
+	}
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].key > entries[j].key })
+	return parent, latest, entries, nil
+}
+
+// foreign reports whether e is known to belong to a different store than id:
+// its manifest names another store, or it has no manifest and its source
+// record (NSS profile, certifi bundle, Java keystore) names another path.
+func (e backupEntry) foreign(id BackupIdentity) bool {
+	if e.manifest != nil {
+		return !id.matches(*e.manifest)
+	}
+	return sourceRecordDisagrees(e.path, id.Path)
+}
+
+// owned reports whether e is a backup of id that --keep may count and remove:
+// its manifest names id and its source record, when there is one, agrees.
+func (e backupEntry) owned(id BackupIdentity) bool {
+	return e.manifest != nil && id.matches(*e.manifest) && !sourceRecordDisagrees(e.path, id.Path)
+}
+
+// sourceRecordDisagrees reports whether backup has a source record that names
+// a store other than storePath. No record, or no store path, never disagrees.
+func sourceRecordDisagrees(backup, storePath string) bool {
+	if storePath == "" {
+		return false
+	}
+	recorded, err := readNSSBackupSource(backup)
+	if err != nil || recorded == "" {
+		return false
+	}
+	return CanonicalStorePath(recorded) != storePath
+}
+
+// LatestBackupMatches reports whether the newest backup of the store id names
+// has a manifest for id with hash. Backups known to belong to another store
+// (another NSS profile, another certifi bundle) are passed over, so
+// alternating between two stores of one app does not defeat the check. The
+// newest remaining backup decides: one without a manifest never matches, so
+// an older matching backup is not reused past a newer unknown one. latest is
+// the backup that decided ("" when there is none).
+func LatestBackupMatches(s Saver, id BackupIdentity, hash string) (latest string, match bool, err error) {
+	_, _, entries, err := scanBackups(s)
+	if err != nil {
+		return "", false, err
+	}
+	for _, e := range entries {
+		if e.foreign(id) {
 			continue
 		}
-		if overlapsStore(path, id.Path) {
+		return e.path, e.manifest != nil && e.manifest.ContentHash == hash, nil
+	}
+	return "", false, nil
+}
+
+// PruneOptions adjust PruneBackupsOpts.
+type PruneOptions struct {
+	// DryRun lists what would be removed and deletes nothing.
+	DryRun bool
+	// NewBackupPending previews a run that is about to create a new
+	// manifest-backed backup (a dry run that is not skipped). That backup
+	// counts toward keep and becomes the newest, so the current newest is no
+	// longer protected.
+	NewBackupPending bool
+}
+
+// PruneBackups is PruneBackupsOpts with only DryRun set.
+func PruneBackups(s Saver, id BackupIdentity, keep int, dryRun bool) ([]string, error) {
+	return PruneBackupsOpts(s, id, keep, PruneOptions{DryRun: dryRun})
+}
+
+// PruneBackupsOpts removes all but the newest keep backups of the store s
+// identifies as id. Only trustprune-backup-* directories (and Java .bck
+// files) in the same directory as the newest backup, whose manifest names id
+// and whose source record (if any) agrees, are candidates. The newest
+// backup, anything without a matching manifest, and anything at or around
+// the live store path are never removed. It returns the paths removed (or
+// that would be).
+func PruneBackupsOpts(s Saver, id BackupIdentity, keep int, opts PruneOptions) ([]string, error) {
+	if keep < 1 {
+		return nil, fmt.Errorf("--keep must be 1 or more, got %d", keep)
+	}
+	parent, latest, entries, err := scanBackups(s)
+	if err != nil || parent == "" {
+		return nil, err
+	}
+	var cands []backupEntry
+	for _, e := range entries {
+		name := filepath.Base(e.path)
+		if !e.file && !strings.HasPrefix(name, BackupDirPrefix) {
 			continue
 		}
-		cands = append(cands, prunableBackup{path: path, key: key, created: m.Created, file: isFile})
+		if !e.owned(id) || overlapsStore(e.path, id.Path) {
+			continue
+		}
+		cands = append(cands, e)
 	}
 	sort.SliceStable(cands, func(i, j int) bool {
-		if !cands[i].created.Equal(cands[j].created) {
-			return cands[i].created.After(cands[j].created)
+		ci, cj := cands[i].manifest.Created, cands[j].manifest.Created
+		if !ci.Equal(cj) {
+			return ci.After(cj)
 		}
 		return cands[i].key > cands[j].key
 	})
+	retain := keep
+	if opts.NewBackupPending {
+		retain = keep - 1
+	}
 	var removed []string
 	for i, c := range cands {
-		if i < keep || c.path == latestAbs {
+		if i < retain || (!opts.NewBackupPending && c.path == latest) {
 			continue
 		}
-		if !dryRun {
+		if !opts.DryRun {
 			if err := removeBackup(c); err != nil {
 				return removed, err
 			}
 		}
 		removed = append(removed, c.path)
+	}
+	if !opts.DryRun {
+		if err := removeOrphanSidecars(parent, id); err != nil {
+			return removed, err
+		}
 	}
 	return removed, nil
 }
@@ -474,16 +558,60 @@ func overlapsStore(backup, storePath string) bool {
 	return strings.HasPrefix(sp, b+sep) || strings.HasPrefix(b, sp+sep)
 }
 
-func removeBackup(c prunableBackup) error {
+// removeBackup deletes one backup. A Java .bck is removed before its
+// .source record and manifest sidecar, so an interrupted removal can leave
+// only sidecars (which no restore reads), never a .bck whose origin is gone.
+func removeBackup(c backupEntry) error {
 	if !c.file {
 		return os.RemoveAll(c.path)
 	}
-	for _, p := range []string{c.path + nssBackupSourceSuffix, c.path + backupManifestSidecarSuffix} {
+	if err := os.Remove(c.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return removeFileSidecars(c.path)
+}
+
+// removeFileSidecars removes the .source record, then the manifest sidecar.
+// While the manifest is still there, a later --keep run can find and finish
+// an interrupted removal (removeOrphanSidecars).
+func removeFileSidecars(bck string) error {
+	for _, p := range []string{bck + nssBackupSourceSuffix, bck + backupManifestSidecarSuffix} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
-	return os.Remove(c.path)
+	return nil
+}
+
+// removeOrphanSidecars finishes an interrupted Java removal: a manifest
+// sidecar for id whose .bck is gone is removed with its .source record.
+func removeOrphanSidecars(parent string, id BackupIdentity) error {
+	ents, err := os.ReadDir(parent)
+	if err != nil {
+		return err
+	}
+	for _, ent := range ents {
+		bck, ok := strings.CutSuffix(ent.Name(), backupManifestSidecarSuffix)
+		if !ok || !strings.HasSuffix(bck, ".bck") || !ent.Type().IsRegular() {
+			continue
+		}
+		bckPath := filepath.Join(parent, bck)
+		if _, err := os.Lstat(bckPath); !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(parent, ent.Name())) //nolint:gosec // a trustprune manifest sidecar in the backup directory
+		if err != nil {
+			continue
+		}
+		var m BackupManifest
+		if json.Unmarshal(data, &m) != nil || !id.matches(m) {
+			continue
+		}
+		if err := removeFileSidecars(bckPath); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // dropBackupManifest removes a manifest copied into a restore staging dir so

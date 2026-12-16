@@ -359,7 +359,9 @@ func TestLatestBackupMatches(t *testing.T) {
 	if _, ok, _ := LatestBackupMatches(fakeSaver{latest: dir}, other, hash); ok {
 		t.Fatal("manifest for another path matched")
 	}
-	legacy := filepath.Join(parent, "1765863005")
+	// A newer backup with no manifest decides: an older matching manifest is
+	// not reused past it.
+	legacy := filepath.Join(parent, "1797399006")
 	if err := os.MkdirAll(legacy, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -484,10 +486,11 @@ func TestPruneBackupsJavaFiles(t *testing.T) {
 	var files []string
 	for i, ts := range []string{"1765000000", "1765000100", "1765000200"} {
 		f := filepath.Join(parent, "cacerts-"+ts+".bck")
-		for _, p := range []string{f, f + ".source"} {
-			if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f+".source", []byte(id.Path+"\n"), 0o600); err != nil {
+			t.Fatal(err)
 		}
 		m := NewBackupManifest(id, contentHash(id, nil), 0)
 		m.Created = time.Unix(1765000000+int64(i)*100, 0).UTC()
