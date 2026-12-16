@@ -418,7 +418,43 @@ trustprune allowlist --file allowlist.yaml --check --count    # also prints how 
 
 Exit status `0` means no change is pending. Exit status `3` means at least one trusted certificate is not on the allowlist, so a real run would remove or untrust it. Only those certificates count. A certificate the store already distrusts, an unparsable entry that is left in place, and an allowlist fingerprint that matches nothing in the store do not. A store that is missing or cannot be read is an error and exits 1, not 3. After a successful real run, the same `--check` exits 0. Exit status `4` is reserved for a failed rollback and is not used yet.
 
-On Firefox and other NSS stores, a certificate already marked `p,p,p` is not planned again. On macOS, a root that already has an unrestricted Never Trust setting for SSL, for that same certificate, in the admin or system trust settings is not planned again. A Never Trust setting that applies only to another use, such as S/MIME, a per-user setting, or a setting for a different certificate with the same name does not count. Both fixes change the `--dry-run` counts for those stores: the removed count no longer includes certificates that are already distrusted, so a second run reports 0.
+Configuration-management tools can use the status to decide whether to apply the allowlist. Treat `0` as clean and `3` as drift, and treat `1` and `2` as errors that must stop the run instead of applying changes.
+
+Ansible, where the check decides whether the apply reports a change:
+
+```yaml
+- name: Check whether the trust store matches the allowlist
+  ansible.builtin.command: trustprune allowlist --file /etc/trustprune/allowlist.yaml --check
+  register: trustprune_check
+  changed_when: trustprune_check.rc == 3
+  failed_when: trustprune_check.rc not in [0, 3]
+
+- name: Apply the allowlist
+  ansible.builtin.command: trustprune allowlist --file /etc/trustprune/allowlist.yaml
+  when: trustprune_check.rc == 3
+```
+
+Chef, where `not_if` skips the apply when the check exits 0:
+
+```ruby
+execute "trustprune allowlist" do
+  command "trustprune allowlist --file /etc/trustprune/allowlist.yaml"
+  not_if "trustprune allowlist --file /etc/trustprune/allowlist.yaml --check"
+end
+```
+
+Puppet, where `unless` skips the apply when the check exits 0:
+
+```puppet
+exec { 'trustprune allowlist':
+  command => '/usr/local/bin/trustprune allowlist --file /etc/trustprune/allowlist.yaml',
+  unless  => '/usr/local/bin/trustprune allowlist --file /etc/trustprune/allowlist.yaml --check',
+}
+```
+
+Chef's `not_if` and Puppet's `unless` skip the apply only on exit 0. On exit 3 they run it. On exit 1 or 2 they also run it, and the apply then fails with the same error, so the error is still reported. The Ansible example marks those statuses as failed before anything is applied.
+
+On Firefox and other NSS stores, a certificate already marked `p,p,p` is not planned again. A certificate prohibited only for SSL, such as `p,C,C`, is still planned, because allowlist sets `p,p,p`. On macOS, a root that already has an unrestricted Never Trust setting for SSL, for that same certificate, in the admin or system trust settings is not planned again. A Never Trust setting that applies only to another use, such as S/MIME, a per-user setting, a setting for a different certificate with the same name, or an `sslClient` setting, does not count. When a certificate has several settings, the first one that applies to SSL decides. If the admin or system trust settings cannot be read, `allowlist` fails with an error instead of planning. Both fixes change the `--dry-run` counts for those stores: the removed count no longer includes certificates that are already distrusted, so a second run reports 0.
 
 
 ```text
