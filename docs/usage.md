@@ -49,7 +49,7 @@ Every command uses the same three statuses: `0` for success, `1` for a runtime e
 | `connect` | 0 | 2 | 1 | 1 | Exits 1 when verification fails, including an unknown authority |
 | `create` | 0 | 2 | 1 | 1 | |
 | `diff` | 0 | 2 | 1 | - | Exits 1 when the certificates differ; that is not an `ERROR:` line |
-| `gen-allowlist` | 0 | 2 | 1 | - | A host that cannot be read is skipped and does not change the status. With `--out` but no source, it prints help and exits 0 |
+| `gen-allowlist` | 0 | 2 | 1 | - | A host that cannot be read is skipped and does not fail a scan that collects at least one CA. If no CA is collected at all, for example `--no-presets --hosts 127.0.0.1:1`, that is a runtime error and it exits 1. With `--out` but no source, it prints help and exits 0 |
 | `list` | 0 | 2 | 1 | 1 | |
 | `restore` | 0 | 2 | 1 | 1 | |
 | `version` | 0 | 2 | - | - | |

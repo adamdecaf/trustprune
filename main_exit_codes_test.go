@@ -246,14 +246,6 @@ func TestExitCodes(t *testing.T) {
 		},
 	}
 
-	if !sslCertFileHonored() {
-		// macOS and Windows verify with the system verifier, which ignores
-		// SSL_CERT_FILE, so keep scanning the default platform preset hosts.
-		sc := scenarios["gen-allowlist"]
-		sc.success = []string{"gen-allowlist", "--out", out("gen.yaml"), "--hosts", "127.0.0.1:1"}
-		scenarios["gen-allowlist"] = sc
-	}
-
 	check := func(t *testing.T, cmd, kind, want string, args []string) {
 		t.Helper()
 		if want == "-" {
@@ -277,7 +269,18 @@ func TestExitCodes(t *testing.T) {
 			continue
 		}
 		t.Run(cmd, func(t *testing.T) {
-			check(t, cmd, "success", row.success, sc.success)
+			if cmd == "gen-allowlist" && !sslCertFileHonored() {
+				// macOS and Windows verify TLS with the system verifier,
+				// which ignores SSL_CERT_FILE, so the local test server
+				// cannot be trusted without installing it in the system
+				// store. The default presets would need outbound network
+				// access, so skip only this subcase there.
+				t.Run("success", func(t *testing.T) {
+					t.Skip("gen-allowlist success needs the local TLS server to be trusted; on " + runtime.GOOS + " Go uses the system verifier, which ignores SSL_CERT_FILE")
+				})
+			} else {
+				check(t, cmd, "success", row.success, sc.success)
+			}
 			check(t, cmd, "usage error", row.usage, []string{cmd, "--no-such-flag"})
 			check(t, cmd, "runtime error", row.runtime, sc.runtime)
 			check(t, cmd, "store not found", row.notFound, sc.notFound)
@@ -305,6 +308,8 @@ func TestExitCodes(t *testing.T) {
 		"chain incomplete":                {[]string{"chain", "--file", example, "--expired", "--app", "certifi", "--store", srvStore}, 1},
 		"connect unknown authority":       {[]string{"connect", "--app", "certifi", "--store", store, srv.URL}, 1},
 		"gen-allowlist --out, no sources": {[]string{"gen-allowlist", "--out", out("none.yaml")}, 0},
+		// Every host skipped and no CA collected is a runtime error.
+		"gen-allowlist collects no CAs": {[]string{"gen-allowlist", "--out", out("noca.yaml"), "--no-presets", "--hosts", "127.0.0.1:1"}, 1},
 		// Global flags from #641 do not change the status of a successful run.
 		"--non-interactive list":                {[]string{"--non-interactive", "list", "--file", lots, "--count"}, 0},
 		"list --no-escalate":                    {[]string{"list", "--file", lots, "--count", "--no-escalate"}, 0},
