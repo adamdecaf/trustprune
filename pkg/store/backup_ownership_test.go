@@ -109,9 +109,6 @@ func TestPruneBackups_SymlinkedParent(t *testing.T) {
 		t.Skip("symlinks need extra privileges on Windows")
 	}
 	real := t.TempDir()
-	if r, err := filepath.EvalSymlinks(real); err == nil {
-		real = r
-	}
 	link := filepath.Join(t.TempDir(), "backups")
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
@@ -138,8 +135,10 @@ func TestPruneBackups_SymlinkedParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(removed) != 1 || removed[0] != filepath.Join(real, names[1]) {
-		t.Fatalf("removed %v, want only %s", removed, filepath.Join(real, names[1]))
+	// The reported path keeps the spelling GetLatestBackup used (the link).
+	want := filepath.Join(link, names[1])
+	if len(removed) != 1 || removed[0] != want {
+		t.Fatalf("removed %v, want only %s", removed, want)
 	}
 	for _, n := range []string{names[0], names[2]} {
 		if _, err := os.Stat(filepath.Join(real, n)); err != nil {

@@ -62,32 +62,37 @@ var ToolVersion = "dev"
 // backupNow is the clock for backup names and manifests. Tests swap it.
 var backupNow = time.Now
 
-var (
-	lastBackupMu   sync.Mutex
-	lastBackupPath string
-)
+// backupCall serializes Backup calls made through BackupWithPath and holds
+// the path the running call created. Backup calls are serialized because the
+// path is recorded by the backup helpers, not returned through Saver.Backup.
+var backupCall struct {
+	mu      sync.Mutex
+	created *string
+}
 
-// recordBackupPath notes the backup a Backup call just created.
+// recordBackupPath notes the backup the running Backup call just created.
+// Outside BackupWithPath it does nothing.
 func recordBackupPath(p string) {
-	lastBackupMu.Lock()
-	defer lastBackupMu.Unlock()
-	lastBackupPath = p
+	if backupCall.created != nil {
+		*backupCall.created = p
+	}
 }
 
-// ResetLastBackupPath clears the path recorded by the previous Backup.
-// Call it before Backup so LastBackupPath names only that call's backup.
-func ResetLastBackupPath() {
-	recordBackupPath("")
-}
-
-// LastBackupPath is the backup directory (or Java .bck file) created by the
-// latest Backup call since ResetLastBackupPath, or "" when that call did not
-// create one (dry-run, a store that cannot report it, or no call yet). The
-// manifest is written to exactly this path, never to a later lookup.
-func LastBackupPath() string {
-	lastBackupMu.Lock()
-	defer lastBackupMu.Unlock()
-	return lastBackupPath
+// BackupWithPath runs s.Backup and returns the backup directory (or Java
+// .bck file) that this call created, or "" when it created none (dry-run, a
+// store that cannot report it, or a failed call). Each call gets its own
+// path, so overlapping calls in one process never see each other's backup.
+// The manifest is written to exactly this path, never to a later lookup.
+func BackupWithPath(s Saver) (created string, err error) {
+	backupCall.mu.Lock()
+	defer backupCall.mu.Unlock()
+	backupCall.created = &created
+	defer func() { backupCall.created = nil }()
+	err = s.Backup()
+	if err != nil {
+		return "", err
+	}
+	return created, nil
 }
 
 // backupDirName returns the backup directory name for t and seq. seq 1 has no
@@ -189,8 +194,11 @@ type BackupIdentity struct {
 }
 
 // matches reports whether m was written for id.
+// Both paths are compared by pathKey, so a manifest written with another
+// spelling of the store path (symlinked parent, Windows short name or case)
+// still names the same store.
 func (id BackupIdentity) matches(m BackupManifest) bool {
-	return m.valid() && m.StoreType == id.Type && m.StorePath == id.Path
+	return m.valid() && m.StoreType == id.Type && samePath(m.StorePath, id.Path)
 }
 
 // NewBackupIdentity lower-cases storeType and canonicalizes storePath.
@@ -218,10 +226,61 @@ func CanonicalStorePath(p string) string {
 	if err != nil {
 		return filepath.Clean(p)
 	}
-	if real, err := filepath.EvalSymlinks(abs); err == nil {
-		return real
+	return resolveExisting(abs)
+}
+
+// resolveExisting resolves symlinks in abs, which must be absolute and
+// cleaned. When abs does not exist (a store that was removed, a backup
+// directory not created yet), the deepest existing ancestor is resolved and
+// the missing remainder appended, so a path and the same path spelled
+// through a symlinked parent still agree. If nothing resolves, abs is
+// returned unchanged.
+func resolveExisting(abs string) string {
+	rest := ""
+	cur := abs
+	for {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			if rest == "" {
+				return real
+			}
+			return filepath.Join(real, rest)
+		}
+		dir, base := filepath.Split(cur)
+		dir = filepath.Clean(dir)
+		if dir == cur || base == "" {
+			return abs
+		}
+		rest = filepath.Join(base, rest)
+		cur = dir
 	}
-	return abs
+}
+
+// pathKey returns a key that is equal for two spellings of the same path:
+// absolute, symlinks resolved (through the deepest existing ancestor), and on
+// Windows 8.3 short names expanded and case folded. It is only for
+// comparison; stored and printed paths keep their own spelling.
+func pathKey(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" || strings.HasPrefix(p, `Cert:\`) {
+		return p
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = filepath.Clean(p)
+	}
+	return platformPathKey(resolveExisting(abs))
+}
+
+// samePath reports whether a and b name the same path.
+func samePath(a, b string) bool {
+	return pathKey(a) == pathKey(b)
+}
+
+// keyWithin reports whether key a is key b or inside it, where both are
+// pathKeys.
+func keyWithin(a, b string) bool {
+	sep := string(filepath.Separator)
+	return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, sep)+sep)
 }
 
 // backupTrustEntry is one certificate in a store and its trust state.
@@ -487,10 +546,8 @@ func scanBackups(s Saver) (parent, latest string, entries []backupEntry, err err
 		latest = abs
 	}
 	parent = filepath.Dir(latest)
-	if real, rerr := filepath.EvalSymlinks(parent); rerr == nil {
-		parent = real
-	}
-	latest = filepath.Join(parent, filepath.Base(latest))
+	// Entries keep the spelling of the path GetLatestBackup reported.
+	// Comparisons resolve both sides with pathKey instead.
 	ents, err := os.ReadDir(parent)
 	if err != nil {
 		return "", "", nil, err
@@ -548,7 +605,7 @@ func sourceRecordDisagrees(backup, storePath string) bool {
 	if err != nil || recorded == "" {
 		return false
 	}
-	return CanonicalStorePath(recorded) != storePath
+	return !samePath(recorded, storePath)
 }
 
 // LatestBackupMatches reports whether the newest backup of the store id names
@@ -627,7 +684,7 @@ func PruneBackupsOpts(s Saver, id BackupIdentity, keep int, opts PruneOptions) (
 	}
 	var removed []string
 	for i, c := range cands {
-		if i < retain || (!opts.NewBackupPending && c.path == latest) {
+		if i < retain || (!opts.NewBackupPending && samePath(c.path, latest)) {
 			continue
 		}
 		if !opts.DryRun {
@@ -651,13 +708,8 @@ func overlapsStore(backup, storePath string) bool {
 	if storePath == "" || !filepath.IsAbs(storePath) {
 		return false
 	}
-	b := filepath.Clean(backup)
-	sp := filepath.Clean(storePath)
-	if b == sp {
-		return true
-	}
-	sep := string(filepath.Separator)
-	return strings.HasPrefix(sp, b+sep) || strings.HasPrefix(b, sp+sep)
+	b, sp := pathKey(backup), pathKey(storePath)
+	return keyWithin(b, sp) || keyWithin(sp, b)
 }
 
 // removeBackup deletes one backup. A Java .bck is removed before its
