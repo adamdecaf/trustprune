@@ -541,7 +541,8 @@ func (s linuxStore) Remove(al allowlist.Allowlist) error {
 			// and would change its target. Backup copies only the link, so
 			// a target outside the CA directory could not be restored.
 			// Leave the link and its target alone.
-			fmt.Printf("store/linux: leaving symlink %s -> %s unchanged: its target is outside %s and no backup holds it\n", path, target, s.ca.dir)
+			// stderr, so a JSON or --count result on stdout stays parseable.
+			fmt.Fprintf(os.Stderr, "store/linux: leaving symlink %s -> %s unchanged: its target is outside %s and no backup holds it\n", path, target, s.ca.dir)
 			return nil
 		}
 		parsed, err := certutil.FromFileResult(path)

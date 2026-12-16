@@ -18,8 +18,11 @@
 package store
 
 import (
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
@@ -78,5 +81,65 @@ func TestLinuxRemove_LeavesSymlinksToOutsideTargetsAlone(t *testing.T) {
 		if len(parsed) != 0 {
 			t.Fatalf("%s still holds %d certificates; a link inside the store should be rewritten", p, len(parsed))
 		}
+	}
+}
+
+// captureStdStreams runs fn with os.Stdout and os.Stderr redirected.
+func captureStdStreams(t *testing.T, fn func()) (stdout, stderr string) {
+	t.Helper()
+	or, ow, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	er, ew, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origOut, origErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = ow, ew
+	outC, errC := make(chan string), make(chan string)
+	go func() { b, _ := io.ReadAll(or); outC <- string(b) }()
+	go func() { b, _ := io.ReadAll(er); errC <- string(b) }()
+	defer func() { os.Stdout, os.Stderr = origOut, origErr }()
+	fn()
+	_ = ow.Close()
+	_ = ew.Close()
+	return <-outC, <-errC
+}
+
+// The skipped-link note goes to stderr, so allowlist --format json leaves
+// stdout as one JSON document.
+func TestLinuxRemove_SkippedSymlinkNoteKeepsJSONStdoutClean(t *testing.T) {
+	s := linuxTestStore(t)
+	certs := distinctStoreCerts(t, 2)
+	outside := filepath.Join(t.TempDir(), "external.pem")
+	if err := os.WriteFile(outside, []byte(certPEM(t, certs[1])), 0o644); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(s.ca.dir, "external-link.pem")); err != nil {
+		t.Fatal(err)
+	}
+	SetDryRun(true)
+	SetAllowlistFormat("json")
+	t.Cleanup(func() {
+		SetDryRun(false)
+		SetAllowlistFormat("")
+		SetDryRunOutput(nil)
+	})
+	var rerr error
+	stdout, stderr := captureStdStreams(t, func() {
+		// The plan goes to stdout, as in the CLI.
+		SetDryRunOutput(os.Stdout)
+		rerr = s.Remove(allowlist.FromCertificates(certs[:1]))
+	})
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("stdout is not one JSON document: %v\n%s", err, stdout)
+	}
+	if !strings.Contains(stderr, "leaving symlink") {
+		t.Fatalf("stderr %q", stderr)
 	}
 }
