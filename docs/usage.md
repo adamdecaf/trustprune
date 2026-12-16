@@ -35,6 +35,31 @@ run 'trustprune list --help' for usage
 Unexpected positional arguments are rejected with exit status 2 before any write (`unexpected argument(s): …`). Flags after a positional argument are still parsed, so `trustprune add --file x.pem extra --dry-run` is still a usage error and does not write. A shell glob that expands into multiple files can produce those extra arguments and is rejected the same way. `connect` accepts one optional positional URL (or `--url`, not both). `chain` accepts one optional positional target (an existing regular file is `--file`; anything else is `--url`; not together with `--file` or `--url`). `diff` accepts exactly two certificate paths.
 
 
+## Exit codes
+
+Every command uses the same statuses: `0` for success, `1` for a runtime error, and `2` for a usage error. A runtime error goes to stderr as one `ERROR:` line. A usage error does the same and adds a hint to run `--help`. One more status is used for "changes pending": `3` from `allowlist --check` and `create --check`. `4` is reserved for a failed rollback and is not used yet. trustprune itself uses no other status.
+
+| Command | Success | Usage error | Runtime error | Store not found | Notes |
+|---------|---------|-------------|---------------|-----------------|-------|
+| `add` | 0 | 2 | 1 | 1 | |
+| `allowlist` | 0 | 2 | 1 | 1 | With no backup of the store it exits 1 before it looks further. With `--check` it needs no backup and exits 3 when changes are pending |
+| `apps` | 0 | 2 | 1 | - | An unknown `--format` is a runtime error here (1), unlike the other commands |
+| `backup` | 0 | 2 | 1 | 1 | |
+| `chain` | 0 | 2 | 1 | 1 | Exits 1 when the chain is incomplete; that is not an `ERROR:` line |
+| `connect` | 0 | 2 | 1 | 1 | Exits 1 when verification fails, including an unknown authority |
+| `create` | 0 | 2 | 1 | 1 | With `--check` it exits 3 when the output file is missing or differs |
+| `diff` | 0 | 2 | 1 | - | Exits 1 when the certificates differ; that is not an `ERROR:` line |
+| `gen-allowlist` | 0 | 2 | 1 | - | A host that cannot be read is skipped and does not change the status. With `--out` but no source, it prints help and exits 0 |
+| `list` | 0 | 2 | 1 | 1 | |
+| `restore` | 0 | 2 | 1 | 1 | |
+| `version` | 0 | 2 | - | - | |
+
+"Store not found" is a missing store, such as `--app certifi --store <missing path>` or an app that is not installed. It is a runtime error, so it exits 1 and the message starts with `<app>: store not found:`. A `-` means the case does not apply to that command.
+
+`--non-interactive` (or `TRUSTPRUNE_NONINTERACTIVE=1`) and `--no-escalate` do not add a status. A privileged step that fails in either mode is a runtime error and exits 1. See [Non-interactive mode](#non-interactive-mode).
+
+`trustprune` with no subcommand prints the usage text on stderr and exits 2. `-h`, `--help`, `help`, `<command> -h`, `version`, `--version`, and `-V` exit 0. A test runs every command against this table, so the table and the code cannot drift.
+
 ## apps
 
 List every supported application store. For each store, show whether it was found on this machine and the store path. Detection is read-only. Running `apps` also refreshes a 24-hour cache under the user cache directory so `--help` can list which apps were found without probing again.
@@ -382,6 +407,20 @@ Fingerprints in the allowlist that equal no certificate in the store are counted
 
 `--count` prints only `N`, one integer on stdout. It does not print the plan, the unmatched list, or the success line. The allowlist is still applied unless `--dry-run` is set. Exit codes are unchanged. `--format table` (the default) is the text plan. `--format json` writes a pretty-printed dry-run plan with `store`, `path`, `dry_run`, `kept`, `removed`, and (when present) `blocked`, `unmatched`, `unparsable_kept`, `extras`, `blocked_sources`, and `blocked_counts` (source name to how many allowlisted certificates it blocked). Each certificate object has `sha256` and `subject`; removed and blocked objects also have `reason` and, when applicable, `blocklists` (built-in blocklist hits) and `policies` (the enabled key policies, `p256-ca` and `rsa2048-ca`, that apply to the certificate). `blocklists` and `policies` are omitted when they are empty, for example for an unlisted P-384 certificate removed without strict flags. Reasons are always included in JSON; `-v` has no effect with `--format json`. `--count --format json` prints `{"count": N}`. A real run with `--format json` writes a compact object with `dry_run`, `removed`, `kept`, and the unmatched/blocked fields when they apply. An unknown format is a usage error.
 
+### Checking for pending changes
+
+`allowlist --check` answers "would allowlist change this store?" with the exit status, so a scheduled job or configuration-management tool can detect drift without touching the store. It plans exactly like `--dry-run` (the plan, `--format json`, and `--count` print the same way, and `--check` wins if both flags are given), writes nothing, and needs no backup.
+
+```bash
+trustprune allowlist --file allowlist.yaml --check            # 0: nothing pending, 3: changes pending
+trustprune allowlist --file allowlist.yaml --check --count    # also prints how many
+```
+
+Exit status `0` means no change is pending. Exit status `3` means at least one trusted certificate is not on the allowlist, so a real run would remove or untrust it. Only those certificates count. A certificate the store already distrusts, an unparsable entry that is left in place, and an allowlist fingerprint that matches nothing in the store do not. A store that is missing or cannot be read is an error and exits 1, not 3. After a successful real run, the same `--check` exits 0. Exit status `4` is reserved for a failed rollback and is not used yet.
+
+On Firefox and other NSS stores, a certificate already marked `p,p,p` is not planned again. On macOS, a root that already has a Never Trust setting is not planned again. Both fixes change the `--dry-run` counts for those stores: the removed count no longer includes certificates that are already distrusted, so a second run reports 0.
+
+
 ```text
 dry-run: would remove certificates from certifi at /tmp/cacert.pem
 Kept:
@@ -415,6 +454,7 @@ dry-run: 2 kept, 3 removed, 1 unmatched
 | `--drop-rsa2048-ca` | Drop CA certificates that use an RSA-2048 key, even when the allowlist names them. A leaf (site) certificate with an RSA-2048 key is not dropped for this reason. Default is off. This is a fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys. `--strict-keys` is an alias |
 | `--count` | Print only the number of certificates removed or untrusted. With `--format json`, prints `{"count": N}` |
 | `--format` | `table` (default) or `json`. `json` writes a pretty-printed dry-run plan, a compact real-run summary, or `{"count": N}` with `--count`. An unknown format is a usage error |
+| `--check` | Plan like `--dry-run`, change nothing, and exit 3 when a real run would remove or untrust a certificate (exit 0 when nothing is pending). Needs no backup. Wins over `--dry-run`; honors `--format` and `--count`. See [Checking for pending changes](#checking-for-pending-changes) |
 | `--force` | Allow an NSS allowlist when the latest backup was taken from a different directory and this directory has no backup of its own |
 | `-v`, `--verbose` | With `--dry-run`, print kept and removed certificates in one ACTION SUBJECT SHA256 REASON table instead of the Kept table, with the reason for each removed certificate in REASON (`not in allowlist`, `blocklist:mozilla`, `deny`, and `p256-ca` or `rsa2048-ca` only when `--drop-p256-ca` or `--drop-rsa2048-ca` is set), and list unmatched fingerprints under `Unmatched allowlist entries:`. A real run lists unmatched fingerprints the same way. No effect with `--count` or `--format json` |
 
@@ -493,6 +533,8 @@ Write the trusted certificates that match an allowlist. The platform store is th
 
 The truststore password defaults to Java's `changeit`. Set `TRUSTPRUNE_JAVA_STOREPASS` to override it (trimmed; whitespace-only falls back to `changeit`). A custom password is passed to `keytool` with `-storepass:env`, not argv, and it is not logged. There is no password flag. `keytool` is non-interactive (`-noprompt`, no stdin) and each call has a timeout.
 
+`--check` makes `create` a drift test for a generated bundle. It reads the store and the existing `--out` file, prints one line (`up to date`, `does not exist`, or `differs` with how many certificates would be added and removed), and never writes. It supports `--format pem` with `--out` only, because Java truststores and configuration profiles are not byte-stable and stdout has nothing to compare with.
+
 An allowlist that matches no trusted certificate fails with exit 1 (`no certificates matched the allowlist; refusing to write an empty output`) and creates no output file. That matches `allowlist` refusing to leave a bundle empty. `--out` set to the store path, or to a file inside a directory store, is refused before any write.
 
 ```bash
@@ -521,6 +563,7 @@ trustprune create --app openssl --file allowlist.yaml --bundle /path/to/ca-bundl
 | `--bundle <path>` | With `--app openssl`: read that PEM CA bundle. The file is left unchanged |
 | `--format <name>` | Output format: `pem` (default), `jks`, `pkcs12`, or `mobileconfig`. `jks` and `pkcs12` write a Java truststore through `keytool`. `mobileconfig` writes an unsigned Apple configuration profile that adds matching roots (it does not remove preinstalled iOS roots). Another name is a usage error (exit 2) |
 | `--out <path>` | Write the PEM bundle, Java truststore, or unsigned configuration profile to this path (mode `0644`). Stdout stays empty. **Required** for `jks` and `pkcs12`. Omit it with `pem` or `mobileconfig` to write to stdout |
+| `--check` | Write nothing. With `--format pem` and `--out`, compare the SHA-256 fingerprints of the certificates `create` would write with the ones in the existing file (order, comments, and duplicates are ignored). Exit 0 when they match, exit 3 when the file is missing, has no certificates, or differs. Other formats, or no `--out`, are a usage error (exit 2). An `--out` that cannot be read exits 1 |
 
 ## chain
 

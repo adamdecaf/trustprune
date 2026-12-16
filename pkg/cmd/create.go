@@ -73,12 +73,37 @@ type CreateOptions struct {
 	// Out is the output path (--out). Empty writes a PEM bundle or an
 	// unsigned configuration profile to Stdout. jks and pkcs12 require Out.
 	Out string
+	// Check (--check) writes nothing. It compares the certificates Out would
+	// receive with the ones Out holds, by SHA-256 fingerprint, and returns
+	// ErrChangesPending when the file is missing or differs. It needs Out
+	// and format pem; any other combination is a CheckUsageError.
+	Check bool
 	// Stdout receives the PEM or XML profile when Out is empty and Format
 	// is pem or mobileconfig. Nil means os.Stdout. Binary formats never write here.
 	Stdout io.Writer
 	// Stderr receives the install note for mobileconfig. Nil means os.Stderr.
 	// Other formats do not write here.
 	Stderr io.Writer
+}
+
+// CheckUsageError is returned when create --check is asked for something it
+// cannot compare. The CLI reports it as a usage error.
+type CheckUsageError struct{ msg string }
+
+func (e CheckUsageError) Error() string { return e.msg }
+
+// ValidateCreateCheck reports why --check cannot run with format (already
+// normalized) and out. Only a PEM bundle written to a file can be compared:
+// jks, pkcs12, and mobileconfig are not byte-stable, and stdout has nothing
+// to compare with.
+func ValidateCreateCheck(format, out string) error {
+	if format != createFormatPEM {
+		return CheckUsageError{fmt.Sprintf("--check supports only --format pem (got %s)", format)}
+	}
+	if strings.TrimSpace(out) == "" {
+		return CheckUsageError{"--check requires --out, the PEM file to compare"}
+	}
+	return nil
 }
 
 // NormalizeCreateFormat accepts pem (the default, including ""), jks,
@@ -188,6 +213,11 @@ func CreateFromStore(st createSource, opts CreateOptions) error {
 	if CreateFormatRequiresOut(format) && out == "" {
 		return CreateOutRequiredError(format)
 	}
+	if opts.Check {
+		if err := ValidateCreateCheck(format, out); err != nil {
+			return err
+		}
+	}
 	al, err := allowlist.FromPathOrURL(opts.AllowlistPath, allowlist.FetchOptions{
 		SHA256:    opts.SHA256,
 		Signature: opts.Signature,
@@ -215,6 +245,9 @@ func CreateFromStore(st createSource, opts CreateOptions) error {
 			}
 		}
 	}
+	if opts.Check {
+		return checkCreatePEM(out, opts.Stdout, kept)
+	}
 	switch format {
 	case createFormatPEM:
 		return writeCreatePEM(out, opts.Stdout, kept)
@@ -225,6 +258,56 @@ func CreateFromStore(st createSource, opts CreateOptions) error {
 	default:
 		return fmt.Errorf("unknown format %q (formats: %s)", format, CreateFormats)
 	}
+}
+
+// checkCreatePEM compares the fingerprints of want with the certificates in
+// the PEM file at out and writes nothing. A missing file, a file with no
+// certificates, or a different set is ErrChangesPending. Any other read error
+// is returned as is.
+func checkCreatePEM(out string, stdout io.Writer, want []*x509.Certificate) error {
+	w := stdout
+	if w == nil {
+		w = os.Stdout
+	}
+	wantSet := fingerprintSet(want)
+	body, err := os.ReadFile(out) //nolint:gosec // G304: --out is the user-chosen file to compare
+	if errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(w, "create --check: %s does not exist; would write %d certificates\n", out, len(wantSet))
+		return ErrChangesPending
+	}
+	if err != nil {
+		return err
+	}
+	// A file that does not parse holds no certificates we can compare.
+	have, _ := certutil.ParsePEM(body)
+	haveSet := fingerprintSet(have)
+	var added, removed int
+	for fp := range wantSet {
+		if _, ok := haveSet[fp]; !ok {
+			added++
+		}
+	}
+	for fp := range haveSet {
+		if _, ok := wantSet[fp]; !ok {
+			removed++
+		}
+	}
+	if added == 0 && removed == 0 {
+		fmt.Fprintf(w, "create --check: %s is up to date (%d certificates)\n", out, len(wantSet))
+		return nil
+	}
+	fmt.Fprintf(w, "create --check: %s differs: %d to add, %d to remove (would hold %d certificates)\n", out, added, removed, len(wantSet))
+	return ErrChangesPending
+}
+
+func fingerprintSet(certs []*x509.Certificate) map[string]struct{} {
+	set := make(map[string]struct{}, len(certs))
+	for _, c := range certs {
+		if c != nil {
+			set[certutil.GetHexSHA256Fingerprint(*c)] = struct{}{}
+		}
+	}
+	return set
 }
 
 func writeCreatePEM(out string, stdout io.Writer, certs []*x509.Certificate) error {

@@ -4,6 +4,8 @@
 
 ### Added
 
+- `allowlist --check` plans like `--dry-run`, changes nothing, needs no backup, and exits 3 when a real run would remove or untrust a trusted certificate (0 when nothing is pending). It honors `--format` and `--count` and wins over `--dry-run`. `create --check` (with `--format pem` and `--out`) compares the SHA-256 fingerprint set of the bundle it would write with the existing file and exits 3 when the file is missing or differs; other formats are a usage error. A missing or unreadable store still exits 1. The exit-code table names 3 as "changes pending" and reserves 4 for a failed rollback.
+
 - `--non-interactive` (or `TRUSTPRUNE_NONINTERACTIVE=1`) makes privilege escalation use `sudo -n` and never read from a terminal, so unattended `allowlist`, `restore`, and `add` runs fail fast with exit 1 and a one-line `ERROR:` instead of waiting at a password prompt. `--no-escalate` never runs `sudo` or `su`. Closes #631.
 
 - On Linux, `add` and `restore` take an exclusive lock on the directory that holds the CA directory, so concurrent runs do not interleave and a restore that swaps the CA directory cannot lose the lock. An `add` that fails with `--non-interactive`, `TRUSTPRUNE_NONINTERACTIVE=1`, or `--no-escalate`, removes the certificate files it wrote and restores the ones it replaced. Added certificates are written to a temporary file and renamed into place, so a failed write never leaves a partial certificate. See #631.
@@ -21,6 +23,8 @@
 - `allowlist` and `gen-allowlist` accept `--drop-p256-ca` and `--drop-rsa2048-ca` as clearer names for the P-256 and RSA-2048 CA key policies. `--strict` and `--strict-keys` remain as aliases, so existing scripts keep working.
 
 ### Changed
+
+- NSS (`firefox`, `poppler`, `okular`, Linux `chrome`) and macOS `allowlist` no longer count a certificate that is already distrusted (NSS flags `p,p,p`; a macOS Never Trust setting) as removed. `--dry-run` and `--count` report only the work a real run would do, so a second run reports 0.
 
 - `gen-allowlist` prints one `skip <host>: <reason>` line on stderr for every host it cannot read, instead of a `NOTE:` for an untrusted certificate and a `WARNING: Unable to get certificates` for other failures. A name that does not resolve now prints that line too, without `DEBUG=1`, so a typo or a stale history host is visible. After the scan a `skipped N hosts: does not resolve 2, unreachable 1, ...` line gives the counts by reason, and the "unable to find any CAs" error ends with the same counts. A skipped host still adds no root, and `--stats` keeps its `failed by reason:` line.
 
