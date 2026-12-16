@@ -586,11 +586,56 @@ func (s linuxStore) Remove(al allowlist.Allowlist) error {
 		return nil
 	}
 	for _, it := range items {
-		if err := certutil.ToFileEntries(it.path, it.kept.Entries); err != nil {
+		if err := writeCAFile(it.path, it.kept.Entries); err != nil {
 			return err
 		}
 	}
 	return s.rebundleCerts()
+}
+
+// writeCAFile rewrites a CA file. A file with other hard links (which may be
+// outside the CA directory, where no backup holds them) is replaced with a
+// new file by rename instead of being rewritten in place, so the other links
+// keep their contents and restoring the backup fully undoes the change.
+func writeCAFile(path string, entries []certutil.PEMEntry) error {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return certutil.ToFileEntries(path, entries)
+	}
+	st, err := os.Stat(real)
+	if err != nil {
+		return certutil.ToFileEntries(path, entries)
+	}
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || sys.Nlink <= 1 {
+		return certutil.ToFileEntries(path, entries)
+	}
+	body, err := certutil.EncodePEMEntries(entries)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(real), ".trustprune-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	_, err = tmp.Write(body)
+	if err == nil {
+		err = tmp.Chmod(st.Mode().Perm())
+	}
+	if err == nil {
+		// Keep the owner when we can; an unprivileged run keeps its own.
+		_ = tmp.Chown(int(sys.Uid), int(sys.Gid))
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmpName, real)
 }
 
 // symlinkOutsideStore reports whether path is a symlink (to a file or

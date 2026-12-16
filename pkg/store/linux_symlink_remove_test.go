@@ -84,6 +84,56 @@ func TestLinuxRemove_LeavesSymlinksToOutsideTargetsAlone(t *testing.T) {
 	}
 }
 
+// A CA file that is a hard link to a file outside the CA directory is
+// replaced, not rewritten in place, so the outside file (which no backup
+// holds) keeps its contents.
+func TestLinuxRemove_BreaksHardLinksInsteadOfRewritingThem(t *testing.T) {
+	s := linuxTestStore(t)
+	installPassthroughSudo(t)
+	certs := distinctStoreCerts(t, 2)
+
+	outside := filepath.Join(t.TempDir(), "external.pem")
+	body := []byte(certPEM(t, certs[1]))
+	if err := os.WriteFile(outside, body, 0o644); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	linked := filepath.Join(s.ca.dir, "linked.pem")
+	if err := os.Link(outside, linked); err != nil {
+		t.Skipf("hard links unavailable here: %v", err)
+	}
+
+	if err := s.Remove(allowlist.FromCertificates(certs[:1])); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(body) {
+		t.Fatalf("hard-linked file %s outside the CA directory was rewritten", outside)
+	}
+	parsed, err := certutil.FromFile(linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed) != 0 {
+		t.Fatalf("%s still holds %d certificates", linked, len(parsed))
+	}
+	st, err := os.Stat(linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o644 {
+		t.Fatalf("mode changed to %v", st.Mode().Perm())
+	}
+	ents, _ := os.ReadDir(s.ca.dir)
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".trustprune-") {
+			t.Fatalf("temp file %s left in the CA directory", e.Name())
+		}
+	}
+}
+
 // captureStdStreams runs fn with os.Stdout and os.Stderr redirected.
 func captureStdStreams(t *testing.T, fn func()) (stdout, stderr string) {
 	t.Helper()
