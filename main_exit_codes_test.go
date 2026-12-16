@@ -122,8 +122,7 @@ func TestExitCodesMatchDocs(t *testing.T) {
 // the chains it scans against the system trust store, which does not trust
 // the self-signed test server. On Unix systems other than macOS, Go reads
 // SSL_CERT_FILE, so point it at the server certificate. macOS and Windows
-// ignore it; there the gen-allowlist success case scans the default platform
-// preset hosts instead, as it did before.
+// ignore it, so there the gen-allowlist success subcase is skipped.
 func genEnv(home, srvPEM string, args []string) []string {
 	env := envWithHome(home)
 	if len(args) > 0 && args[0] == "gen-allowlist" && sslCertFileHonored() {
@@ -289,6 +288,44 @@ func TestExitCodes(t *testing.T) {
 	if len(scenarios) != len(exitContract) {
 		t.Errorf("%d scenario sets for %d commands", len(scenarios), len(exitContract))
 	}
+
+	// Exit 3, "changes pending", from allowlist --check and create --check.
+	// These use the temp certifi store only, so they are hermetic on every
+	// platform.
+	checkOut := out("checked.pem")
+	if res := runCLI(t, bin, home, "create", "--app", "certifi", "--store", store, "--file", allow, "--out", checkOut); res.code != 0 {
+		t.Fatalf("create setup code=%d stderr=%s", res.code, res.stderr)
+	}
+	pendingStore := newCertifi(lots)
+	for name, tc := range map[string]struct {
+		args []string
+		want int
+	}{
+		"allowlist --check, changes pending": {[]string{"allowlist", "--check", "--app", "certifi", "--store", store, "--file", allow}, 3},
+		"create --check, output missing":     {[]string{"create", "--check", "--app", "certifi", "--store", store, "--file", allow, "--out", out("absent.pem")}, 3},
+		"create --check, up to date":         {[]string{"create", "--check", "--app", "certifi", "--store", store, "--file", allow, "--out", checkOut}, 0},
+		"create --check, output differs":     {[]string{"create", "--check", "--app", "certifi", "--store", store, "--file", allow, "--out", example}, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := runCLIWithEnv(t, bin, envWithHome(home), tc.args...)
+			if res.code != tc.want {
+				t.Errorf("%s: exit %d, want %d\nstdout: %s\nstderr: %s", name, res.code, tc.want, res.stdout, res.stderr)
+			}
+		})
+	}
+	// After a real allowlist run, the same --check finds nothing pending.
+	t.Run("allowlist --check, nothing pending", func(t *testing.T) {
+		if res := runCLI(t, bin, home, "backup", "--app", "certifi", "--store", pendingStore); res.code != 0 {
+			t.Fatalf("backup setup code=%d stderr=%s", res.code, res.stderr)
+		}
+		if res := runCLI(t, bin, home, "allowlist", "--app", "certifi", "--store", pendingStore, "--file", allow); res.code != 0 {
+			t.Fatalf("allowlist setup code=%d stderr=%s", res.code, res.stderr)
+		}
+		res := runCLI(t, bin, home, "allowlist", "--check", "--app", "certifi", "--store", pendingStore, "--file", allow)
+		if res.code != 0 {
+			t.Errorf("allowlist --check after allowlist: exit %d, want 0\nstdout: %s\nstderr: %s", res.code, res.stdout, res.stderr)
+		}
+	})
 
 	// The other documented statuses.
 	for name, tc := range map[string]struct {
