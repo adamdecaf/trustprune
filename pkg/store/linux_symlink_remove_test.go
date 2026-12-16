@@ -1,0 +1,82 @@
+// Copyright 2026 Adam Shannon
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//go:build linux
+// +build linux
+
+package store
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/adamdecaf/trustprune/pkg/allowlist"
+	"github.com/adamdecaf/trustprune/pkg/certutil"
+)
+
+// A certificate symlinked from outside the CA directory is not rewritten by
+// Remove: the write would follow the link, and the backup holds only the
+// link. A symlink to a file inside the directory is still rewritten.
+func TestLinuxRemove_LeavesSymlinksToOutsideTargetsAlone(t *testing.T) {
+	s := linuxTestStore(t)
+	installPassthroughSudo(t)
+	certs := distinctStoreCerts(t, 3)
+
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "external.pem")
+	outsideBody := []byte(certPEM(t, certs[1]))
+	if err := os.WriteFile(outside, outsideBody, 0o644); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	outsideLink := filepath.Join(s.ca.dir, "external-link.pem")
+	if err := os.Symlink(outside, outsideLink); err != nil {
+		t.Fatal(err)
+	}
+
+	inside := filepath.Join(s.ca.dir, "inside.pem")
+	if err := os.WriteFile(inside, []byte(certPEM(t, certs[2])), 0o644); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	insideLink := filepath.Join(s.ca.dir, "inside-link.pem")
+	if err := os.Symlink("inside.pem", insideLink); err != nil {
+		t.Fatal(err)
+	}
+
+	// Keep only certs[0]; every other certificate is removed.
+	if err := s.Remove(allowlist.FromCertificates(certs[:1])); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(outsideBody) {
+		t.Fatalf("external target %s was rewritten", outside)
+	}
+	if lst, err := os.Lstat(outsideLink); err != nil || lst.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("link %s changed: %v", outsideLink, err)
+	}
+
+	for _, p := range []string{inside, insideLink} {
+		parsed, err := certutil.FromFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(parsed) != 0 {
+			t.Fatalf("%s still holds %d certificates; a link inside the store should be rewritten", p, len(parsed))
+		}
+	}
+}

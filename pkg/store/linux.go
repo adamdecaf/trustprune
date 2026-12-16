@@ -536,6 +536,14 @@ func (s linuxStore) Remove(al allowlist.Allowlist) error {
 		if (err != nil && !errors.Is(err, filepath.SkipDir)) || info.IsDir() {
 			return nil
 		}
+		if outside, target := s.symlinkOutsideStore(path); outside {
+			// Writing rewrites the file in place, which follows a symlink
+			// and would change its target. Backup copies only the link, so
+			// a target outside the CA directory could not be restored.
+			// Leave the link and its target alone.
+			fmt.Printf("store/linux: leaving symlink %s -> %s unchanged: its target is outside %s and no backup holds it\n", path, target, s.ca.dir)
+			return nil
+		}
 		parsed, err := certutil.FromFileResult(path)
 		if err != nil {
 			return err
@@ -563,6 +571,40 @@ func (s linuxStore) Remove(al allowlist.Allowlist) error {
 		}
 	}
 	return s.rebundleCerts()
+}
+
+// symlinkOutsideStore reports whether path is a symlink (to a file or
+// through directories) whose target is not inside the CA directory. A
+// dangling link counts as outside. target is the resolved target, or the
+// link text when it cannot be resolved.
+func (s linuxStore) symlinkOutsideStore(path string) (outside bool, target string) {
+	lst, err := os.Lstat(path)
+	if err != nil {
+		return false, ""
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		if lst.Mode()&os.ModeSymlink != 0 {
+			link, _ := os.Readlink(path)
+			return true, link
+		}
+		return false, ""
+	}
+	if lst.Mode()&os.ModeSymlink == 0 && samePath(real, path) {
+		return false, ""
+	}
+	dir := resolveExisting(mustAbs(s.ca.dir))
+	if keyWithin(pathKey(real), pathKey(dir)) {
+		return false, ""
+	}
+	return true, real
+}
+
+func mustAbs(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(p)
 }
 
 func (s linuxStore) removeWithBlocklist(al allowlist.Allowlist) error {
