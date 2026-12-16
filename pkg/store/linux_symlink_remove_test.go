@@ -19,6 +19,8 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -191,5 +193,85 @@ func TestLinuxRemove_SkippedSymlinkNoteKeepsJSONStdoutClean(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "leaving symlink") {
 		t.Fatalf("stderr %q", stderr)
+	}
+}
+
+// allowlist --count with a skipped outside symlink: stdout is exactly the
+// removed count (a dry run and a real run), and the skip note is only on
+// stderr. The count is printed the way the CLI prints it, from the stats the
+// store records.
+func TestLinuxRemove_SkippedSymlinkNoteKeepsCountStdoutClean(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		dryRun bool
+		json   bool
+	}{
+		{name: "dry-run"},
+		{name: "dry-run-json", dryRun: true, json: true},
+		{name: "real"},
+		{name: "real-json", json: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := linuxTestStore(t)
+			if err := os.Remove(filepath.Join(s.ca.dir, "extra.crt")); err != nil {
+				t.Fatal(err)
+			}
+			certs := distinctStoreCerts(t, 3)
+			// example.crt holds certs[0] and is kept; removed.pem holds
+			// certs[1] and is removed, so the count is 1.
+			if err := os.WriteFile(filepath.Join(s.ca.dir, "removed.pem"), []byte(certPEM(t, certs[1])), 0o644); err != nil { //nolint:gosec // test fixture
+				t.Fatal(err)
+			}
+			outside := filepath.Join(t.TempDir(), "external.pem")
+			if err := os.WriteFile(outside, []byte(certPEM(t, certs[2])), 0o644); err != nil { //nolint:gosec // test fixture
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(s.ca.dir, "external-link.pem")); err != nil {
+				t.Fatal(err)
+			}
+
+			SetDryRun(tc.dryRun)
+			SetAllowlistCountOnly(true)
+			if tc.json {
+				SetAllowlistFormat("json")
+			}
+			t.Cleanup(func() {
+				SetDryRun(false)
+				SetAllowlistCountOnly(false)
+				SetAllowlistFormat("")
+				SetDryRunOutput(nil)
+			})
+			var rerr error
+			stdout, stderr := captureStdStreams(t, func() {
+				SetDryRunOutput(os.Stdout)
+				rerr = s.Remove(allowlist.FromCertificates(certs[:1]))
+				if rerr != nil {
+					return
+				}
+				stats, ok := LastAllowlistStats()
+				if !ok {
+					rerr = errors.New("no allowlist stats")
+					return
+				}
+				if tc.json {
+					rerr = WriteAllowlistCountJSON(os.Stdout, stats.Removed)
+				} else {
+					fmt.Fprintln(os.Stdout, stats.Removed)
+				}
+			})
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			want := "1\n"
+			if tc.json {
+				want = "{\n  \"count\": 1\n}\n"
+			}
+			if stdout != want {
+				t.Fatalf("stdout = %q, want exactly %q", stdout, want)
+			}
+			if !strings.Contains(stderr, "leaving symlink") {
+				t.Fatalf("stderr %q lacks the skip note", stderr)
+			}
+		})
 	}
 }
