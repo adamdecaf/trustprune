@@ -285,3 +285,34 @@ func mustParse(t *testing.T, pem []byte) []*x509.Certificate {
 	}
 	return certs
 }
+
+// allowlist --app openssl --bundle with a fresh HOME has no backup, and the
+// openssl missing-backup hint is returned even though the bundle exists.
+// --check does not need a backup, so it plans anyway; without --check the
+// run is still refused. A missing bundle is still an error under --check.
+func TestAllowlistCheckCLI_OpenSSLBundleWithoutBackup(t *testing.T) {
+	bin := cliBinary(t)
+	src := readTestFile(t, filepath.Join("testdata", "lots.crt"))
+	home, bundle, before := certifiBundle(t, src)
+	al := writeKeepFirstAllowlist(t, src)
+
+	res := runCLI(t, bin, home, "allowlist", "--app", "openssl", "--bundle", bundle, "--file", al, "--check")
+	if res.code != exitPending {
+		t.Fatalf("check: code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
+	}
+	if !strings.Contains(res.stdout, "no changes made") {
+		t.Fatalf("check stdout is not the dry-run plan:\n%s", res.stdout)
+	}
+	assertSameBytes(t, bundle, before)
+	assertNoBackupRoot(t, home)
+
+	real := runCLI(t, bin, home, "allowlist", "--app", "openssl", "--bundle", bundle, "--file", al)
+	assertRuntimeError(t, real, "")
+	assertSameBytes(t, bundle, before)
+
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	gone := runCLI(t, bin, home, "allowlist", "--app", "openssl", "--bundle", missing, "--file", al, "--check")
+	if gone.code != 1 {
+		t.Fatalf("missing bundle: code=%d stdout=%q stderr=%q", gone.code, gone.stdout, gone.stderr)
+	}
+}

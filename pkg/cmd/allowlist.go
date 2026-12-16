@@ -110,13 +110,10 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 	case check:
 		// --check never writes, so a missing backup is not a reason to
 		// refuse. A store that cannot be found is still an error.
-		if latest == "" {
-			if hint, ok := s.(store.MissingBackupHint); ok {
-				if err := hint.MissingBackupError(); err != nil {
-					return err
-				}
-			}
-		}
+		// The backup-only hint (for example the openssl one, which is
+		// returned even when the bundle exists) is not consulted: --check
+		// does not need a backup. allowlistCheckStore still runs Remove as
+		// a dry run, which validates the live store.
 	case errors.Is(err, store.ErrNoBackupFound):
 		return store.NoBackupError(app)
 	case err != nil:
