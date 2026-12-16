@@ -8,6 +8,7 @@ import (
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"github.com/adamdecaf/trustprune/pkg/file"
 )
 
 // After a real Java allowlist run, a second plan (allowlist --check or
@@ -26,6 +27,11 @@ func TestAllowlistSecondRunPlansNothing_Java(t *testing.T) {
 	}
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	// The temp keystore belongs to the test user, so keytool runs directly.
+	// Without this, a non-root user without sudo would fail on sudo -n.
+	prevNonInteractive, prevNoEscalate := file.NonInteractive(), file.NoEscalate()
+	file.SetPrivilegeMode(prevNonInteractive, true, "allowlist")
+	t.Cleanup(func() { file.SetPrivilegeMode(prevNonInteractive, prevNoEscalate, "") })
 
 	keystore := filepath.Join(t.TempDir(), "cacerts")
 	refuseSystemKeystore(t, keystore)
