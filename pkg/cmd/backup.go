@@ -117,11 +117,10 @@ func RunBackup(s store.Store, app string, opts BackupOptions) error {
 		}
 	}
 
-	store.ResetLastBackupPath()
-	if err := s.Backup(); err != nil {
+	created, err := store.BackupWithPath(s)
+	if err != nil {
 		return err
 	}
-	created := store.LastBackupPath()
 	if !store.DryRun() && hashErr == nil {
 		stampBackup(os.Stderr, s, id, created, hash, count)
 	}
@@ -213,11 +212,10 @@ func ensureBackup(s allowlistTarget, app string, errOut io.Writer) (wouldBackup 
 		fmt.Fprintf(errOut, "dry-run: would back up the %s store first\n", id.Type)
 		return true, nil
 	}
-	store.ResetLastBackupPath()
-	if err := s.Backup(); err != nil {
+	created, err := store.BackupWithPath(s)
+	if err != nil {
 		return false, err
 	}
-	created := store.LastBackupPath()
 	if hashErr == nil {
 		stampBackup(errOut, lister, id, created, hash, count)
 	}

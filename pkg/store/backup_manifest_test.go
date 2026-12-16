@@ -249,9 +249,6 @@ func TestMkdirExclusiveTimestampNeverReusesFreedSuffix(t *testing.T) {
 			t.Fatal(err)
 		}
 		made = append(made, got)
-		if LastBackupPath() != got {
-			t.Fatalf("LastBackupPath %q, want %q", LastBackupPath(), got)
-		}
 	}
 	// --keep 1 removed the two older ones; only -3 is left.
 	for _, p := range made[:2] {

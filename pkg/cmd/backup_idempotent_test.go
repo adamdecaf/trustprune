@@ -369,7 +369,7 @@ func TestBackup_ManifestGoesOnTheCreatedBackup(t *testing.T) {
 	}}
 	captureStdout(t, func() error { return RunBackup(s, "certifi", BackupOptions{}) })
 
-	created := store.LastBackupPath()
+	created := onlyBackupExcept(t, backups, intruder)
 	if created == "" || created == intruder {
 		t.Fatalf("created %q", created)
 	}
@@ -382,7 +382,7 @@ func TestBackup_ManifestGoesOnTheCreatedBackup(t *testing.T) {
 }
 
 func TestBackup_NoManifestWhenStoreChangesDuringCopy(t *testing.T) {
-	bundle, _ := certifiBackupEnv(t)
+	bundle, backups := certifiBackupEnv(t)
 	inner, err := store.ForAppWithStore("certifi", bundle)
 	if err != nil {
 		t.Fatal(err)
@@ -402,7 +402,7 @@ func TestBackup_NoManifestWhenStoreChangesDuringCopy(t *testing.T) {
 		stderr = captureStderr(t, func() { err = RunBackup(s, "certifi", BackupOptions{}) })
 		return err
 	})
-	created := store.LastBackupPath()
+	created := onlyBackupExcept(t, backups, "")
 	if created == "" {
 		t.Fatal("no backup created")
 	}
@@ -440,4 +440,20 @@ func captureStderr(t *testing.T, fn func()) string {
 	out := <-done
 	_ = r.Close()
 	return out
+}
+
+// onlyBackupExcept returns the single trustprune backup under dir other than
+// except.
+func onlyBackupExcept(t *testing.T, dir, except string) string {
+	t.Helper()
+	var got []string
+	for _, p := range trustpruneBackups(t, dir) {
+		if p != except {
+			got = append(got, p)
+		}
+	}
+	if len(got) != 1 {
+		t.Fatalf("backups under %s: %v", dir, got)
+	}
+	return got[0]
 }

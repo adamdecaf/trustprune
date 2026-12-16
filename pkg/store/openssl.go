@@ -1359,7 +1359,7 @@ func (s opensslStore) rehash(dir string, required bool) error {
 // exist it starts above the highest suffix there (-2, -3, ...), so a name
 // freed by --keep is never reused below a retained backup and the new
 // directory always sorts last. An exclusive Mkdir still settles races. The
-// created path is recorded for LastBackupPath.
+// created path is recorded for BackupWithPath.
 func mkdirExclusiveTimestamp(parent string) (string, error) {
 	now := backupNow()
 	start := highestBackupSeq(parent, now) + 1
