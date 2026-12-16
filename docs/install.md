@@ -59,4 +59,6 @@ make test                  # check + Docker-backed integration when available
 MOCKED=true make test      # skip Docker-backed tests
 ```
 
+After installing, see [Usage](usage.md) for every command and flag.
+
 [← Home](index.md)

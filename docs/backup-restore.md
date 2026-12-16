@@ -168,4 +168,6 @@ Foxit is guide only. `backup`, `restore`, and `allowlist` print the pruning guid
 
 On Windows, platform `add`, `backup`, `allowlist`, and `restore` are not implemented. They exit 1 with an error, including under `--dry-run`. Only `list` reads the machine certificate stores. Backup and restore are tracked in [#556](https://github.com/adamdecaf/trustprune/issues/556), and add and allowlist in [#557](https://github.com/adamdecaf/trustprune/issues/557).
 
+The flags of `backup` and `restore` are listed under [backup](usage.md#backup) and [restore](usage.md#restore) in Usage.
+
 [← Home](index.md)
