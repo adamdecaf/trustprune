@@ -595,7 +595,7 @@ func (s nssStore) Remove(al allowlist.Allowlist) error {
 			kept = append(kept, items[i].certs...)
 			continue
 		}
-		if items[i].distrustedForSSL() {
+		if items[i].alreadyDistrusted() {
 			// Already distrusted: nothing to change, so it is neither kept
 			// nor planned again. A second allowlist run plans no work.
 			continue
@@ -614,7 +614,7 @@ func (s nssStore) Remove(al allowlist.Allowlist) error {
 
 	// Remove trust from each cert if needed.
 	for i := range items {
-		if al.MatchesAll(items[i].certs) || items[i].distrustedForSSL() {
+		if al.MatchesAll(items[i].certs) || items[i].alreadyDistrusted() {
 			continue
 		}
 
@@ -969,12 +969,22 @@ func (c certdbItem) trustedForSSL() bool {
 	return !strings.Contains(parts[0], "p")
 }
 
-// distrustedForSSL reports whether the SSL trust flags already contain p
-// (prohibited), the state allowlist sets. Flags that do not parse are not
+// alreadyDistrusted reports whether the item already has the trust flags
+// allowlist sets, p,p,p: prohibited for SSL, email, and object signing. An
+// item prohibited only for SSL, such as p,C,C, is still planned, because
+// allowlist would rewrite it to p,p,p. Flags that do not parse are not
 // treated as distrusted, so allowlist still plans to distrust that item.
-func (c certdbItem) distrustedForSSL() bool {
-	parts := strings.SplitN(c.trustAttrs, ",", 2)
-	return len(parts) == 2 && strings.Contains(parts[0], "p")
+func (c certdbItem) alreadyDistrusted() bool {
+	parts := strings.Split(c.trustAttrs, ",")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, p := range parts {
+		if !strings.Contains(p, "p") {
+			return false
+		}
+	}
+	return true
 }
 
 // certutilRun executes certutil. bin is the resolved executable, or "certutil"

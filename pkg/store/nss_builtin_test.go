@@ -578,14 +578,16 @@ func TestCertdbItemDistrustedForSSL(t *testing.T) {
 		want  bool
 	}{
 		{trustAttrsProhibited, true},
-		{"p,C,C", true},
+		{"p,C,C", false},
+		{"p,p,C", false},
+		{"p,p,p,p", false},
 		{"CT,C,C", false},
 		{"C,p,p", false},
 		{"", false},
 		{"garbage", false},
 	} {
-		if got := (certdbItem{trustAttrs: tc.attrs}).distrustedForSSL(); got != tc.want {
-			t.Errorf("distrustedForSSL(%q) = %v, want %v", tc.attrs, got, tc.want)
+		if got := (certdbItem{trustAttrs: tc.attrs}).alreadyDistrusted(); got != tc.want {
+			t.Errorf("alreadyDistrusted(%q) = %v, want %v", tc.attrs, got, tc.want)
 		}
 	}
 }
