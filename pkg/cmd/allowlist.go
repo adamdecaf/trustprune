@@ -102,6 +102,13 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 		label = runtime.GOOS
 	}
 	check := allowlistChecking()
+	if check && !store.DryRun() {
+		// --check must never write. The CLI turns dry-run on with it, but a
+		// library caller may not, and then Remove would change the store
+		// before the check reports. Plan as a dry run regardless.
+		store.SetDryRun(true)
+		defer store.SetDryRun(false)
+	}
 	latest, err := s.GetLatestBackup()
 	if errors.Is(err, store.ErrWindowsNotImplemented) || errors.Is(err, store.ErrChromeRootStoreReadOnly) {
 		return err

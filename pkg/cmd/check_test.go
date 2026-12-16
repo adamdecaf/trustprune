@@ -232,3 +232,49 @@ func TestCreateCheck_RejectsOtherFormatsAndNoOut(t *testing.T) {
 		t.Fatalf("created %s: %v", out, err)
 	}
 }
+
+// A library caller that turns check mode on without dry-run must still not
+// change the store, even when there is no backup.
+func TestAllowlistCheck_WithoutDryRunWritesNothing(t *testing.T) {
+	resetAllowlistCheckState(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	bundle := writeLotsBundle(t, filepath.Join(t.TempDir(), "cacert.pem"))
+	certs, err := certutil.FromFile(bundle)
+	if err != nil || len(certs) < 2 {
+		t.Fatalf("bundle: %d %v", len(certs), err)
+	}
+	alPath := filepath.Join(t.TempDir(), "allowlist.yaml")
+	// Keep all but the last certificate, so the plan removes something.
+	var fps []string
+	for _, c := range certs[:len(certs)-1] {
+		fps = append(fps, "  - \""+certutil.GetHexSHA256Fingerprint(*c)+"\"")
+	}
+	body := "fingerprints:\n" + strings.Join(fps, "\n") + "\n"
+	if err := os.WriteFile(alPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	SetAllowlistCheck(true)
+	store.SetDryRun(false)
+	var buf bytes.Buffer
+	err = AllowlistForAppWithStore("certifi", bundle, alPath, allowlist.FetchOptions{}, &buf)
+	if !errors.Is(err, ErrChangesPending) {
+		t.Fatalf("err=%v, want ErrChangesPending\n%s", err, buf.String())
+	}
+	after, err := os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("check mode without dry-run changed the bundle")
+	}
+	if store.DryRun() {
+		t.Fatal("dry-run left on after the check")
+	}
+}
