@@ -17,7 +17,9 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"sort"
 	"testing"
 	"time"
 )
@@ -240,5 +242,47 @@ func TestLatestBackupMatches_SourceRecordConflictIsNotAMatch(t *testing.T) {
 	latest, ok, err := LatestBackupMatches(fakeSaver{latest: conflict}, a, hashA)
 	if err != nil || ok || latest != conflict {
 		t.Fatalf("latest=%q ok=%v err=%v, want the conflicting backup to decide with no match", latest, ok, err)
+	}
+}
+
+// After the clock went backward, the backup this run created has an older
+// name and manifest time than an existing one. It still counts as the newest:
+// the real run keeps it, and the dry-run preview removes the same backup the
+// real run does.
+func TestPruneBackupsOpts_ClockWentBackward(t *testing.T) {
+	id := NewBackupIdentity("certifi", "/x/cacert.pem")
+	parent := t.TempDir()
+	noon := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	older := writeTestBackup(t, parent, "trustprune-backup-20261216T100000Z", id, noon.Add(-2*time.Hour))
+	future := writeTestBackup(t, parent, "trustprune-backup-20261216T120000Z", id, noon)
+	s := fakeSaver{latest: future} // newest by name
+
+	// Dry run: the backup it would create is the newest, so --keep 1
+	// lists both existing backups.
+	preview, err := PruneBackupsOpts(s, id, 1, PruneOptions{DryRun: true, NewBackupPending: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(preview)
+	want := []string{older, future}
+	sort.Strings(want)
+	if !reflect.DeepEqual(preview, want) {
+		t.Fatalf("preview %v, want %v", preview, want)
+	}
+
+	// Real run: the clock is now 11:00, so the created backup sorts before
+	// the 12:00 one by name and by manifest time. It is still kept and the
+	// same two are removed.
+	created := writeTestBackup(t, parent, "trustprune-backup-20261216T110000Z", id, noon.Add(-time.Hour))
+	removed, err := PruneBackupsOpts(s, id, 1, PruneOptions{Created: created})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(removed)
+	if !reflect.DeepEqual(removed, want) {
+		t.Fatalf("removed %v, want the preview %v", removed, want)
+	}
+	if _, err := os.Stat(created); err != nil {
+		t.Fatalf("the backup this run created was removed: %v", err)
 	}
 }

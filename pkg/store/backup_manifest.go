@@ -680,6 +680,12 @@ type PruneOptions struct {
 	// counts toward keep and becomes the newest, so the current newest is no
 	// longer protected.
 	NewBackupPending bool
+	// Created is the backup this run just created, if any. It always
+	// counts as the newest and is never removed, whatever the clock said
+	// when it was named: a clock that went backward must not make --keep
+	// delete the backup it was asked to keep. NewBackupPending previews
+	// the same placement for a dry run.
+	Created string
 }
 
 // PruneBackups is PruneBackupsOpts with only DryRun set.
@@ -720,13 +726,27 @@ func PruneBackupsOpts(s Saver, id BackupIdentity, keep int, opts PruneOptions) (
 		}
 		return cands[i].key > cands[j].key
 	})
+	if opts.Created != "" {
+		for i, c := range cands {
+			if samePath(c.path, opts.Created) {
+				cands = append(append([]backupEntry{c}, cands[:i]...), cands[i+1:]...)
+				break
+			}
+		}
+	}
 	retain := keep
 	if opts.NewBackupPending {
 		retain = keep - 1
 	}
 	var removed []string
 	for i, c := range cands {
-		if i < retain || (!opts.NewBackupPending && samePath(c.path, latest)) {
+		// The newest backup by name is protected unless this run made (or
+		// would make) a backup, which then takes that place.
+		protectLatest := !opts.NewBackupPending && opts.Created == ""
+		if i < retain || (protectLatest && samePath(c.path, latest)) {
+			continue
+		}
+		if opts.Created != "" && samePath(c.path, opts.Created) {
 			continue
 		}
 		if !opts.DryRun {

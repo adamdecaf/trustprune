@@ -113,7 +113,7 @@ func RunBackup(s store.Store, app string, opts BackupOptions) error {
 			} else {
 				fmt.Printf("Backup skipped, %s store unchanged since %s\n", label, latest)
 			}
-			return pruneBackups(s, id, opts.Keep, false)
+			return pruneBackups(s, id, opts.Keep, false, "")
 		}
 	}
 
@@ -127,7 +127,7 @@ func RunBackup(s store.Store, app string, opts BackupOptions) error {
 	printBackupSuccess(s, created)
 	// A dry run that would create a manifest-backed backup previews --keep
 	// with that backup counted as the newest.
-	return pruneBackups(s, id, opts.Keep, store.DryRun() && hashErr == nil)
+	return pruneBackups(s, id, opts.Keep, store.DryRun() && hashErr == nil, created)
 }
 
 // backupCheckError wraps a failure to read the newest backup. Stores that
@@ -167,13 +167,14 @@ func stampBackup(w io.Writer, s store.Lister, id store.BackupIdentity, created, 
 }
 
 // pruneBackups applies --keep. keep 0 means unset. pending previews a backup
-// the dry run would create.
-func pruneBackups(s store.Saver, id store.BackupIdentity, keep int, pending bool) error {
+// the dry run would create, and created is the backup this run created; both
+// count as the newest backup.
+func pruneBackups(s store.Saver, id store.BackupIdentity, keep int, pending bool, created string) error {
 	if keep <= 0 {
 		return nil
 	}
 	dry := store.DryRun()
-	removed, err := store.PruneBackupsOpts(s, id, keep, store.PruneOptions{DryRun: dry, NewBackupPending: dry && pending})
+	removed, err := store.PruneBackupsOpts(s, id, keep, store.PruneOptions{DryRun: dry, NewBackupPending: dry && pending, Created: created})
 	for _, p := range removed {
 		if dry {
 			fmt.Printf("dry-run: would remove old backup %s\n", p)
