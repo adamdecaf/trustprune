@@ -425,6 +425,7 @@ Ansible, where the check decides whether the apply reports a change:
 ```yaml
 - name: Check whether the trust store matches the allowlist
   ansible.builtin.command: trustprune allowlist --file /etc/trustprune/allowlist.yaml --check
+  check_mode: false
   register: trustprune_check
   changed_when: trustprune_check.rc == 3
   failed_when: trustprune_check.rc not in [0, 3]
@@ -434,41 +435,34 @@ Ansible, where the check decides whether the apply reports a change:
   when: trustprune_check.rc == 3
 ```
 
-Chef, where one `ruby_block` runs the check once and records its exit status, and the apply reads the recorded status instead of checking again:
+Chef, where one `execute` has a `not_if` guard that exits 0 only when the check exits 0, and a command that checks once and decides from that result:
 
 <!-- chef-allowlist-check:start -->
 ```ruby
-ruby_block "check trustprune allowlist" do
-  block do
-    result = shell_out("trustprune", "allowlist", "--file", "/etc/trustprune/allowlist.yaml", "--check")
-    unless [0, 3].include?(result.exitstatus)
-      raise "trustprune allowlist --check failed with exit status #{result.exitstatus}"
-    end
-    node.run_state["trustprune_check_status"] = result.exitstatus
-  end
-end
-
 execute "trustprune allowlist" do
-  command "trustprune allowlist --file /etc/trustprune/allowlist.yaml"
-  only_if { node.run_state["trustprune_check_status"] == 3 }
+  command "/bin/sh -c 'trustprune=/usr/local/bin/trustprune; file=/etc/trustprune/allowlist.yaml; \"$trustprune\" allowlist --file \"$file\" --check; status=$?; case $status in 0) exit 0 ;; 3) exec \"$trustprune\" allowlist --file \"$file\" ;; *) echo \"trustprune allowlist --check failed with exit status $status\" >&2; exit 1 ;; esac'"
+  not_if "/bin/sh -c 'trustprune=/usr/local/bin/trustprune; file=/etc/trustprune/allowlist.yaml; \"$trustprune\" allowlist --file \"$file\" --check; test $? -eq 0'"
 end
 ```
 <!-- chef-allowlist-check:end -->
 
-Puppet, where one `exec` runs a shell script that checks once and decides from that one result:
+Puppet, with the same guard as `unless` and the same command:
 
 <!-- puppet-allowlist-check:start -->
 ```puppet
 exec { 'trustprune allowlist':
   command => '/bin/sh -c \'trustprune=/usr/local/bin/trustprune; file=/etc/trustprune/allowlist.yaml; "$trustprune" allowlist --file "$file" --check; status=$?; case $status in 0) exit 0 ;; 3) exec "$trustprune" allowlist --file "$file" ;; *) echo "trustprune allowlist --check failed with exit status $status" >&2; exit 1 ;; esac\'',
+  unless  => '/bin/sh -c \'trustprune=/usr/local/bin/trustprune; file=/etc/trustprune/allowlist.yaml; "$trustprune" allowlist --file "$file" --check; test $? -eq 0\'',
   returns => 0,
 }
 ```
 <!-- puppet-allowlist-check:end -->
 
-In all three examples, exit 0 does nothing, exit 3 applies the allowlist, and exit 1 or 2 fails the run without applying. Each example runs `allowlist --check` once and uses that one result for both decisions, so a later change in the store cannot turn a check error into a skipped apply. The Ansible check task registers its result, fails on any status other than 0 or 3, and the apply task runs only when the registered status is 3. The Chef `ruby_block` raises on any status other than 0 or 3, and the apply's `only_if` reads the status it stored in `node.run_state`. The Puppet script exits 0 when the check exits 0, runs the apply and exits with its status when the check exits 3, and prints an error and exits 1 otherwise. Because the script exits 0 when nothing is pending, the Puppet `exec` needs no `unless` guard, but Puppet still reports the `exec` as changed on every run.
+In all three examples, exit 0 does nothing, exit 3 applies the allowlist, and exit 1 or 2 fails the run without applying. The Ansible check task sets `check_mode: false`, so it still runs when the playbook runs with `--check`. It registers its result, fails on any status other than 0 or 3, and the apply task runs only when the registered status is 3.
 
-On Firefox and other NSS stores, a certificate already marked `p,p,p` is not planned again. A certificate prohibited only for SSL, such as `p,C,C`, is still planned, because allowlist sets `p,p,p`. On macOS, a root that already has an unrestricted Never Trust setting for SSL, for that same certificate, in the admin or system trust settings is not planned again. A Never Trust setting that applies only to another use, such as S/MIME, a per-user setting, a setting for a different certificate with the same name, or an `sslClient` setting, does not count. When a certificate has several settings, the first one that applies to SSL decides. If the admin or system trust settings cannot be read, `allowlist` fails with an error instead of planning. Both fixes change the `--dry-run` counts for those stores: the removed count no longer includes certificates that are already distrusted, so a second run reports 0.
+In the Chef and Puppet examples, the guard runs `allowlist --check` and exits 0 only when the check exits 0. When the guard exits 0, the command does not run and the resource reports no change. When the guard exits nonzero, because the check found drift or failed, the command runs. The command runs `allowlist --check` once more and decides from that one result: exit 0 does nothing and exits 0, exit 3 runs the apply and returns its status, and any other status prints an error and exits 1. A check error in the guard therefore leads to the command, which reports the error instead of skipping it.
+
+On Firefox and other NSS stores, a certificate already marked `p,p,p` is not planned again. A certificate prohibited only for SSL, such as `p,C,C`, is still planned, because allowlist sets `p,p,p`. On macOS, a root that already has an unrestricted Never Trust setting for SSL, for that same certificate, in the admin or system trust settings is not planned again. A Never Trust setting that applies only to another use, such as S/MIME, a per-user setting, a setting for a different certificate with the same name, or an `sslClient` setting, does not count. When a certificate has several settings, the first one that applies to SSL decides, even when its result is Unspecified, which neither trusts nor distrusts. If the admin or system trust settings cannot be read, `allowlist` fails with an error instead of planning. Both fixes change the `--dry-run` counts for those stores: the removed count no longer includes certificates that are already distrusted, so a second run reports 0.
 
 
 ```text

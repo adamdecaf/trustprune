@@ -95,19 +95,23 @@ func countLines(dir, name string) int {
 }
 
 type automationCase struct {
-	name     string
-	statuses []int
-	wantFail bool
-	wantRuns int // applies
+	name        string
+	statuses    []int
+	wantFail    bool
+	wantRuns    int // applies
+	wantChecks  int
+	wantCmdRuns bool
 }
 
+// The stub returns the next status for each --check call: the guard first,
+// then the command.
 var automationCases = []automationCase{
-	{"clean", []int{0}, false, 0},
-	{"drift", []int{3}, false, 1},
-	{"runtime error", []int{1}, true, 0},
-	{"usage error", []int{2}, true, 0},
-	{"drift then error", []int{3, 1}, false, 1},
-	{"clean then error", []int{0, 1}, false, 0},
+	{"clean guard skips command", []int{0}, false, 0, 1, false},
+	{"drift then drift applies", []int{3, 3}, false, 1, 2, true},
+	{"drift then error fails", []int{3, 1}, true, 0, 2, true},
+	{"error then error fails", []int{1, 1}, true, 0, 2, true},
+	{"usage error then usage error fails", []int{2, 2}, true, 0, 2, true},
+	{"drift then clean is a no-op", []int{3, 0}, false, 0, 2, true},
 }
 
 func requirePOSIXShell(t *testing.T) {
@@ -120,125 +124,96 @@ func requirePOSIXShell(t *testing.T) {
 	}
 }
 
-// puppetCommand returns the shell command a Puppet exec runs for the documented
-// snippet: the single-quoted command string with Puppet's \' turned into '.
-func puppetCommand(t *testing.T, snippet string) string {
+// quotedAfter returns the string literal that follows key in snippet, with
+// the escapes of its quote style undone.
+func quotedAfter(t *testing.T, snippet, key string, quote byte) string {
 	t.Helper()
-	const key = "command => '"
 	i := strings.Index(snippet, key)
 	if i < 0 {
-		t.Fatalf("puppet snippet has no %s:\n%s", key, snippet)
+		t.Fatalf("snippet has no %s:\n%s", key, snippet)
 	}
 	rest := snippet[i+len(key):]
-	j := strings.Index(rest, "',\n")
-	if j < 0 {
-		t.Fatalf("puppet command string is not closed:\n%s", snippet)
+	var b strings.Builder
+	for j := 0; j < len(rest); j++ {
+		c := rest[j]
+		if c == '\\' && j+1 < len(rest) {
+			n := rest[j+1]
+			if quote == '\'' {
+				// Puppet single-quoted strings only escape \' and \\.
+				if n == '\'' || n == '\\' {
+					b.WriteByte(n)
+					j++
+					continue
+				}
+			} else if n == '"' || n == '\\' {
+				b.WriteByte(n)
+				j++
+				continue
+			}
+		}
+		if c == quote {
+			return strings.ReplaceAll(b.String(), "/usr/local/bin/trustprune", "trustprune")
+		}
+		b.WriteByte(c)
 	}
-	cmd := strings.ReplaceAll(rest[:j], `\'`, `'`)
-	if !strings.Contains(snippet, "returns => 0") {
-		t.Fatalf("puppet exec does not use returns => 0:\n%s", snippet)
-	}
-	return strings.ReplaceAll(cmd, "/usr/local/bin/trustprune", "trustprune")
+	t.Fatalf("unterminated string after %s:\n%s", key, snippet)
+	return ""
 }
 
-func TestAllowlistCheckAutomation__puppetScript(t *testing.T) {
-	requirePOSIXShell(t)
-	cmd := puppetCommand(t, docsSnippet(t, "puppet-allowlist-check"))
-	for _, tc := range automationCases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			stubTrustprune(t, dir, tc.statuses...)
-			c := exec.Command("sh", "-c", cmd)
-			c.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-			out, err := c.CombinedOutput()
-			failed := err != nil
-			if failed != tc.wantFail {
-				t.Errorf("failed=%v, want %v (output %q)", failed, tc.wantFail, out)
-			}
-			if got := countLines(dir, "applies"); got != tc.wantRuns {
-				t.Errorf("apply ran %d times, want %d", got, tc.wantRuns)
-			}
-			if got := countLines(dir, "checks"); got != 1 {
-				t.Errorf("--check ran %d times, want 1", got)
-			}
-		})
+// guardedCommands returns the guard and command shell strings of a documented
+// Chef or Puppet snippet.
+func guardedCommands(t *testing.T, tool string) (guard, command string) {
+	t.Helper()
+	snippet := docsSnippet(t, tool+"-allowlist-check")
+	switch tool {
+	case "chef":
+		guard = quotedAfter(t, snippet, `not_if "`, '"')
+		command = quotedAfter(t, snippet, `command "`, '"')
+	case "puppet":
+		guard = quotedAfter(t, snippet, `unless  => '`, '\'')
+		command = quotedAfter(t, snippet, `command => '`, '\'')
+		if !strings.Contains(snippet, "returns => 0") {
+			t.Fatalf("puppet exec does not use returns => 0:\n%s", snippet)
+		}
 	}
+	return guard, command
 }
 
-// chefDriver runs the documented Chef snippet with small stand-ins for the
-// ruby_block and execute resources, shell_out, and node.run_state.
-const chefDriver = `
-require "open3"
-$resources = []
-$run_state = {}
-Ctx = Struct.new(:r) do
-  def block(&b); r[:block] = b; end
-  def command(c); r[:command] = c; end
-  def only_if(&b); r[:only_if] = b; end
-end
-def ruby_block(name, &b); r = {kind: :ruby_block}; Ctx.new(r).instance_eval(&b); $resources << r; end
-def execute(name, &b); r = {kind: :execute}; Ctx.new(r).instance_eval(&b); $resources << r; end
-def shell_out(*args)
-  out, err, st = Open3.capture3(*args)
-  Struct.new(:exitstatus).new(st.exitstatus)
-end
-def node; Struct.new(:run_state).new($run_state); end
-eval(File.read(ARGV[0]))
-failed = false
-applied = false
-begin
-  $resources.each do |r|
-    case r[:kind]
-    when :ruby_block
-      r[:block].call
-    when :execute
-      next if r[:only_if] && !r[:only_if].call
-      system(r[:command])
-      applied = true
-    end
-  end
-rescue RuntimeError
-  failed = true
-end
-puts "failed=#{failed} applied=#{applied}"
-`
-
-func TestAllowlistCheckAutomation__chefSnippet(t *testing.T) {
+func TestAllowlistCheckAutomation__guardedCommand(t *testing.T) {
 	requirePOSIXShell(t)
-	ruby, err := exec.LookPath("ruby")
-	if err != nil {
-		t.Skip("ruby not found")
-	}
-	snippet := docsSnippet(t, "chef-allowlist-check")
-	for _, tc := range automationCases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			stubTrustprune(t, dir, tc.statuses...)
-			snip := filepath.Join(dir, "snippet.rb")
-			driver := filepath.Join(dir, "driver.rb")
-			if err := os.WriteFile(snip, []byte(snippet), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(driver, []byte(chefDriver), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			c := exec.Command(ruby, driver, snip)
-			c.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-			out, err := c.CombinedOutput()
-			if err != nil {
-				t.Fatalf("driver failed: %v\n%s", err, out)
-			}
-			got := strings.TrimSpace(string(out))
-			want := fmt.Sprintf("failed=%v applied=%v", tc.wantFail, tc.wantRuns == 1)
-			if got != want {
-				t.Errorf("got %q, want %q", got, want)
-			}
-			if got := countLines(dir, "applies"); got != tc.wantRuns {
-				t.Errorf("apply ran %d times, want %d", got, tc.wantRuns)
-			}
-			if got := countLines(dir, "checks"); got != 1 {
-				t.Errorf("--check ran %d times, want 1", got)
-			}
-		})
+	for _, tool := range []string{"chef", "puppet"} {
+		guard, command := guardedCommands(t, tool)
+		for _, tc := range automationCases {
+			t.Run(tool+"/"+tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				stubTrustprune(t, dir, tc.statuses...)
+				env := append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+				run := func(script string) (string, bool) {
+					c := exec.Command("sh", "-c", script)
+					c.Env = env
+					out, err := c.CombinedOutput()
+					return string(out), err != nil
+				}
+				// not_if and unless skip the command only when the guard exits 0.
+				_, guardFailed := run(guard)
+				failed, cmdRan := false, false
+				if guardFailed {
+					cmdRan = true
+					_, failed = run(command)
+				}
+				if failed != tc.wantFail {
+					t.Errorf("failed=%v, want %v", failed, tc.wantFail)
+				}
+				if cmdRan != tc.wantCmdRuns {
+					t.Errorf("command ran=%v, want %v", cmdRan, tc.wantCmdRuns)
+				}
+				if got := countLines(dir, "applies"); got != tc.wantRuns {
+					t.Errorf("apply ran %d times, want %d", got, tc.wantRuns)
+				}
+				if got := countLines(dir, "checks"); got != tc.wantChecks {
+					t.Errorf("--check ran %d times, want %d", got, tc.wantChecks)
+				}
+			})
+		}
 	}
 }
