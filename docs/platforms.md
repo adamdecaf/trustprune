@@ -227,4 +227,6 @@ Researched but not yet supported:
 - iOS live system store and USB inventory (**unverified**). File and profile workflows are in [iOS](#ios).
 - PDF reader document-signing trust other than pdfsig's NSS DB (`--app poppler`), Okular (`--app okular`), and the Acrobat address book backup plus read-only settings report ([Acrobat](#acrobat)): listing or pruning Acrobat address book entries, and poppler/Okular GPG backends (Papers on the NSS backend is covered by `--app poppler`; Evince has no signature validation). See the [research note](research/pdf-readers.md). Foxit install detection and the pruning guide are in [Foxit](#foxit)
 
+Flags for each store are listed in [Usage](usage.md).
+
 [← Home](index.md)
