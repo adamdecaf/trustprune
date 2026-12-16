@@ -95,23 +95,26 @@ func countLines(dir, name string) int {
 }
 
 type automationCase struct {
-	name        string
-	statuses    []int
-	wantFail    bool
-	wantRuns    int // applies
-	wantChecks  int
-	wantCmdRuns bool
+	name     string
+	statuses []int
+	wantFail bool
+	wantRuns int // applies
+	wantCmd  bool
 }
 
-// The stub returns the next status for each --check call: the guard first,
-// then the command.
+// The stub returns the next status for each --check call. Only the first
+// status may decide the run: the later ones are what a second check would
+// return, and they must not change the outcome.
 var automationCases = []automationCase{
-	{"clean guard skips command", []int{0}, false, 0, 1, false},
-	{"drift then drift applies", []int{3, 3}, false, 1, 2, true},
-	{"drift then error fails", []int{3, 1}, true, 0, 2, true},
-	{"error then error fails", []int{1, 1}, true, 0, 2, true},
-	{"usage error then usage error fails", []int{2, 2}, true, 0, 2, true},
-	{"drift then clean is a no-op", []int{3, 0}, false, 0, 2, true},
+	{"guard 0 skips command", []int{0, 3}, false, 0, false},
+	{"guard 3 applies", []int{3, 1}, false, 1, true},
+	{"guard 3 then clean still applies", []int{3, 0}, false, 1, true},
+	{"guard 1 fails", []int{1, 1}, true, 0, true},
+	{"guard 1 then drift fails", []int{1, 3}, true, 0, true},
+	{"guard 1 then clean fails", []int{1, 0}, true, 0, true},
+	{"guard 2 fails", []int{2, 2}, true, 0, true},
+	{"guard 2 then drift fails", []int{2, 3}, true, 0, true},
+	{"guard 2 then clean fails", []int{2, 0}, true, 0, true},
 }
 
 func requirePOSIXShell(t *testing.T) {
@@ -152,7 +155,7 @@ func quotedAfter(t *testing.T, snippet, key string, quote byte) string {
 			}
 		}
 		if c == quote {
-			return strings.ReplaceAll(b.String(), "/usr/local/bin/trustprune", "trustprune")
+			return b.String()
 		}
 		b.WriteByte(c)
 	}
@@ -160,9 +163,12 @@ func quotedAfter(t *testing.T, snippet, key string, quote byte) string {
 	return ""
 }
 
+const docsStateDir = "/var/lib/trustprune"
+
 // guardedCommands returns the guard and command shell strings of a documented
-// Chef or Puppet snippet.
-func guardedCommands(t *testing.T, tool string) (guard, command string) {
+// Chef or Puppet snippet, with the trustprune path and the status directory
+// moved to places the test controls.
+func guardedCommands(t *testing.T, tool, stateDir string) (guard, command string) {
 	t.Helper()
 	snippet := docsSnippet(t, tool+"-allowlist-check")
 	switch tool {
@@ -176,44 +182,98 @@ func guardedCommands(t *testing.T, tool string) (guard, command string) {
 			t.Fatalf("puppet exec does not use returns => 0:\n%s", snippet)
 		}
 	}
+	for _, s := range []*string{&guard, &command} {
+		if !strings.Contains(*s, docsStateDir+"/") {
+			t.Fatalf("%s script does not use %s:\n%s", tool, docsStateDir, *s)
+		}
+		*s = strings.ReplaceAll(*s, "/usr/local/bin/trustprune", "trustprune")
+		*s = strings.ReplaceAll(*s, docsStateDir, stateDir)
+	}
 	return guard, command
+}
+
+// runGuarded runs the guard and, when it exits nonzero, the command, as
+// Chef's not_if and Puppet's unless do. It returns whether the command ran
+// and whether the run failed.
+func runGuarded(t *testing.T, env []string, guard, command string) (cmdRan, failed bool) {
+	t.Helper()
+	run := func(script string) bool {
+		c := exec.Command("sh", "-c", script)
+		c.Env = env
+		return c.Run() != nil
+	}
+	if !run(guard) {
+		return false, false
+	}
+	return true, run(command)
 }
 
 func TestAllowlistCheckAutomation__guardedCommand(t *testing.T) {
 	requirePOSIXShell(t)
 	for _, tool := range []string{"chef", "puppet"} {
-		guard, command := guardedCommands(t, tool)
 		for _, tc := range automationCases {
 			t.Run(tool+"/"+tc.name, func(t *testing.T) {
 				dir := t.TempDir()
+				stateDir := filepath.Join(t.TempDir(), "trustprune")
+				guard, command := guardedCommands(t, tool, stateDir)
 				stubTrustprune(t, dir, tc.statuses...)
 				env := append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-				run := func(script string) (string, bool) {
-					c := exec.Command("sh", "-c", script)
-					c.Env = env
-					out, err := c.CombinedOutput()
-					return string(out), err != nil
-				}
-				// not_if and unless skip the command only when the guard exits 0.
-				_, guardFailed := run(guard)
-				failed, cmdRan := false, false
-				if guardFailed {
-					cmdRan = true
-					_, failed = run(command)
-				}
+				cmdRan, failed := runGuarded(t, env, guard, command)
 				if failed != tc.wantFail {
 					t.Errorf("failed=%v, want %v", failed, tc.wantFail)
 				}
-				if cmdRan != tc.wantCmdRuns {
-					t.Errorf("command ran=%v, want %v", cmdRan, tc.wantCmdRuns)
+				if cmdRan != tc.wantCmd {
+					t.Errorf("command ran=%v, want %v", cmdRan, tc.wantCmd)
 				}
 				if got := countLines(dir, "applies"); got != tc.wantRuns {
 					t.Errorf("apply ran %d times, want %d", got, tc.wantRuns)
 				}
-				if got := countLines(dir, "checks"); got != tc.wantChecks {
-					t.Errorf("--check ran %d times, want %d", got, tc.wantChecks)
+				if got := countLines(dir, "checks"); got != 1 {
+					t.Errorf("--check ran %d times, want exactly 1", got)
 				}
 			})
 		}
+
+		t.Run(tool+"/missing status file fails", func(t *testing.T) {
+			dir := t.TempDir()
+			_, command := guardedCommands(t, tool, filepath.Join(t.TempDir(), "trustprune"))
+			stubTrustprune(t, dir, 3)
+			c := exec.Command("sh", "-c", command)
+			c.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if err := c.Run(); err == nil {
+				t.Error("command succeeded without a recorded status")
+			}
+			if got := countLines(dir, "applies"); got != 0 {
+				t.Errorf("apply ran %d times, want 0", got)
+			}
+		})
+
+		t.Run(tool+"/stale status is not reused", func(t *testing.T) {
+			dir := t.TempDir()
+			stateDir := filepath.Join(t.TempDir(), "trustprune")
+			guard, command := guardedCommands(t, tool, stateDir)
+			env := append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			// An earlier run recorded drift.
+			stubTrustprune(t, dir, 3)
+			if _, failed := runGuarded(t, env, guard, command); failed {
+				t.Fatal("first run failed")
+			}
+			// The next check fails, and the guard cannot record that
+			// because the status directory is not writable.
+			if err := os.Chmod(stateDir, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(stateDir, 0o700) })
+			if os.Geteuid() == 0 {
+				t.Skip("root can write a read-only directory")
+			}
+			stubTrustprune(t, dir, 1)
+			if _, failed := runGuarded(t, env, guard, command); !failed {
+				t.Error("run succeeded, want failure")
+			}
+			if got := countLines(dir, "applies"); got != 1 {
+				t.Errorf("apply ran %d times in total, want only the first run's", got)
+			}
+		})
 	}
 }
