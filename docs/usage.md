@@ -418,7 +418,7 @@ trustprune allowlist --file allowlist.yaml --check --count    # also prints how 
 
 Exit status `0` means no change is pending. Exit status `3` means at least one trusted certificate is not on the allowlist, so a real run would remove or untrust it. Only those certificates count. A certificate the store already distrusts, an unparsable entry that is left in place, and an allowlist fingerprint that matches nothing in the store do not. A store that is missing or cannot be read is an error and exits 1, not 3. After a successful real run, the same `--check` exits 0. Exit status `4` is reserved for a failed rollback and is not used yet.
 
-On Firefox and other NSS stores, a certificate already marked `p,p,p` is not planned again. On macOS, a root that already has a Never Trust setting is not planned again. Both fixes change the `--dry-run` counts for those stores: the removed count no longer includes certificates that are already distrusted, so a second run reports 0.
+On Firefox and other NSS stores, a certificate already marked `p,p,p` is not planned again. On macOS, a root that already has an unrestricted Never Trust setting for SSL, for that same certificate, in the admin or system trust settings is not planned again. A Never Trust setting that applies only to another use, such as S/MIME, a per-user setting, or a setting for a different certificate with the same name does not count. Both fixes change the `--dry-run` counts for those stores: the removed count no longer includes certificates that are already distrusted, so a second run reports 0.
 
 
 ```text

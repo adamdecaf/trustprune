@@ -455,7 +455,7 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 
 	// Roots that already have a Never Trust setting need no change, so a
 	// second run plans nothing.
-	kept, removed := splitDarwinAllowlist(roots, readDarwinTrustSettings(), al)
+	kept, removed := splitDarwinAllowlist(roots, readDarwinSSLDenials(), al)
 	var details []dryRunDetail
 	for i := range removed {
 		details = append(details, dryRunCertLine(fmt.Sprintf("distrust %s", formatCertLine(removed[i])), removed[i]))
@@ -504,15 +504,16 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 
 // splitDarwinAllowlist splits the system roots for allowlist. A root the
 // allowlist matches is kept. A root it does not match is planned for removal
-// unless its trust settings already deny it, which is the state allowlist
+// unless it already has an unrestricted SSL deny in the admin or system
+// trust settings for that same certificate, which is the state allowlist
 // sets, so a second run has nothing to do.
-func splitDarwinAllowlist(roots []*x509.Certificate, trust darwinTrustSettings, al allowlist.Allowlist) (kept, removed []*x509.Certificate) {
+func splitDarwinAllowlist(roots []*x509.Certificate, denied darwinSSLDenials, al allowlist.Allowlist) (kept, removed []*x509.Certificate) {
 	for _, c := range roots {
 		switch {
 		case al.Matches(c):
 			kept = append(kept, c)
-		case trust.certDenied(c):
-			// Already Never Trust.
+		case denied.sslDenied(c):
+			// Already Never Trust for SSL.
 		default:
 			removed = append(removed, c)
 		}
