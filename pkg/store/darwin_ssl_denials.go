@@ -152,12 +152,14 @@ func darwinSettingsDenySSL(settings []any) bool {
 		if n, ok := plistInt(dict["kSecTrustSettingsResult"]); ok {
 			result = n
 		}
-		if result == darwinTrustResultUnspecified {
-			// Neither trusts nor distrusts; evaluation goes on.
-			continue
-		}
 		if !darwinSettingAppliesToSSLServer(dict) {
 			continue
+		}
+		if result == darwinTrustResultUnspecified {
+			// The first matching entry decides, even when it is
+			// Unspecified: that result neither trusts nor distrusts, so
+			// later entries, including a Deny, are not used.
+			return false
 		}
 		if result != darwinTrustResultDeny {
 			return false

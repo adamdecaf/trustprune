@@ -551,6 +551,7 @@ const (
 	darwinAnyDenySetting   = "<dict><key>kSecTrustSettingsResult</key><integer>3</integer></dict>"
 	darwinSSLClientDenySet = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data><key>kSecTrustSettingsPolicyName</key><string>sslClient</string><key>kSecTrustSettingsResult</key><integer>3</integer></dict>"
 	darwinSSLTrustNoResult = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data></dict>"
+	darwinSSLUnspecified   = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data><key>kSecTrustSettingsResult</key><integer>4</integer></dict>"
 	darwinHostSSLDenySet   = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data><key>kSecTrustSettingsPolicyString</key><string>example.com</string><key>kSecTrustSettingsResult</key><integer>3</integer></dict>"
 )
 
@@ -585,6 +586,7 @@ func TestParseDarwinTrustSettingsPlist(t *testing.T) {
 	}
 	sslDeny, smimeDeny, anyDeny, hostDeny, trust := mk(), mk(), mk(), mk(), mk()
 	clientDeny, trustThenDeny, denyThenTrust, clientThenDeny := mk(), mk(), mk(), mk()
+	unspecifiedThenDeny, denyThenUnspecified, smimeThenUnspecifiedDeny := mk(), mk(), mk()
 	m := darwinTrustPlist(
 		darwinTrustEntry(sslDeny, darwinSSLDenySetting),
 		darwinTrustEntry(smimeDeny, darwinSMIMEDenySetting),
@@ -595,6 +597,9 @@ func TestParseDarwinTrustSettingsPlist(t *testing.T) {
 		darwinTrustEntry(trustThenDeny, darwinSSLTrustSetting, darwinAnyDenySetting),
 		darwinTrustEntry(denyThenTrust, darwinSSLDenySetting, darwinSSLTrustSetting),
 		darwinTrustEntry(clientThenDeny, darwinSSLClientDenySet, darwinSSLDenySetting),
+		darwinTrustEntry(unspecifiedThenDeny, darwinSSLUnspecified, darwinAnyDenySetting),
+		darwinTrustEntry(denyThenUnspecified, darwinSSLDenySetting, darwinSSLUnspecified),
+		darwinTrustEntry(smimeThenUnspecifiedDeny, darwinSMIMEDenySetting, darwinSSLUnspecified, darwinAnyDenySetting),
 	)
 	d := darwinSSLDenials{admin: m}
 	for _, tc := range []struct {
@@ -611,6 +616,9 @@ func TestParseDarwinTrustSettingsPlist(t *testing.T) {
 		{"SSL trust before a deny", trustThenDeny, false},
 		{"SSL deny before a trust", denyThenTrust, true},
 		{"sslClient deny before an sslServer deny", clientThenDeny, true},
+		{"SSL Unspecified before a deny", unspecifiedThenDeny, false},
+		{"SSL deny before an Unspecified", denyThenUnspecified, true},
+		{"S/MIME deny, then SSL Unspecified before a deny", smimeThenUnspecifiedDeny, false},
 		{"no entry", mk(), false},
 	} {
 		if got := d.sslDenied(tc.c); got != tc.want {
