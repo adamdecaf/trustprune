@@ -572,6 +572,38 @@ func TestNSSRemove_RealRunSkipsAlreadyDistrusted(t *testing.T) {
 	}
 }
 
+// An installed p,p,p certificate that the allowlist names but
+// --drop-p256-ca rejects is still present, so its fingerprint is not
+// unmatched. It stays out of the kept and removed counts.
+func TestNSSRemove_AlreadyDistrustedAllowlistedCertIsNotUnmatched(t *testing.T) {
+	root := loadStoreCert(t, "negative-serial.pem", 0)
+	const nick = "Distrusted P-256 Root"
+	fake := &fakeCertutil{
+		listInternal: nssListOutput(nssListRow(nick, trustAttrsProhibited)),
+		listAll:      nssListOutput(nssListRow(nick, trustAttrsProhibited)),
+		pemByNick:    map[string]string{nick: certPEM(t, root)},
+	}
+	al := allowlist.FromCertificates([]*x509.Certificate{root}).WithStrict(true)
+	if al.MatchesAll([]*x509.Certificate{root}) {
+		t.Fatal("negative-serial.pem should be rejected by --drop-p256-ca")
+	}
+	enableDryRunCaptureAny(t)
+	ResetAllowlistStats()
+	if err := nssStoreWithCertutil(t, fake.run).Remove(al); err != nil {
+		t.Fatal(err)
+	}
+	stats, ok := LastAllowlistStats()
+	if !ok {
+		t.Fatal("no allowlist stats recorded")
+	}
+	if len(stats.Unmatched) != 0 {
+		t.Errorf("unmatched = %v, want none", stats.Unmatched)
+	}
+	if stats.Kept != 0 || stats.Removed != 0 {
+		t.Errorf("kept %d removed %d, want 0 and 0", stats.Kept, stats.Removed)
+	}
+}
+
 func TestCertdbItemDistrustedForSSL(t *testing.T) {
 	for _, tc := range []struct {
 		attrs string

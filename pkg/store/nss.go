@@ -590,6 +590,10 @@ func (s nssStore) Remove(al allowlist.Allowlist) error {
 	var removed []*x509.Certificate
 	var details []dryRunDetail
 	var extras []string
+	// alreadyDistrusted lists certificates that are not allowlisted and are
+	// already p,p,p. They are present in the store, so an allowlist
+	// fingerprint that names one is not unmatched, but nothing changes.
+	var alreadyDistrusted []*x509.Certificate
 	for i := range items {
 		if al.MatchesAll(items[i].certs) {
 			kept = append(kept, items[i].certs...)
@@ -598,6 +602,7 @@ func (s nssStore) Remove(al allowlist.Allowlist) error {
 		if items[i].alreadyDistrusted() {
 			// Already distrusted: nothing to change, so it is neither kept
 			// nor planned again. A second allowlist run plans no work.
+			alreadyDistrusted = append(alreadyDistrusted, items[i].certs...)
 			continue
 		}
 		if items[i].builtinOnly {
@@ -608,7 +613,7 @@ func (s nssStore) Remove(al allowlist.Allowlist) error {
 			details = append(details, dryRunCertLine(fmt.Sprintf("distrust %s (nick %s)", formatCertLine(items[i].certs[j]), items[i].nick), items[i].certs[j]))
 		}
 	}
-	if finishAllowlist(al, s.nssType, s.foundCertdbLocation, kept, removed, nil, extras, details) {
+	if finishAllowlist(al, s.nssType, s.foundCertdbLocation, kept, removed, nil, extras, details, alreadyDistrusted) {
 		return nil
 	}
 
