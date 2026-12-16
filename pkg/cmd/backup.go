@@ -151,6 +151,11 @@ func stampBackup(w io.Writer, s store.Lister, id store.BackupIdentity, created, 
 		fmt.Fprintf(w, "WARNING: the %s backup did not report its path, so it has no manifest\n", id.Type)
 		return
 	}
+	// A file with the manifest name copied from the store is not ours.
+	if err := store.RemoveBackupManifest(created); err != nil {
+		fmt.Fprintf(w, "WARNING: can't clear a copied manifest name in %s, so it has no manifest: %v\n", created, err)
+		return
+	}
 	after, _, err := store.StoreContentHash(s, id)
 	if err != nil || after != hash {
 		fmt.Fprintf(w, "WARNING: the %s store changed while it was being backed up, so %s has no manifest\n", id.Type, created)

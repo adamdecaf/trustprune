@@ -460,7 +460,12 @@ func isBackupManifestName(name string) bool {
 	return name == BackupManifestName || strings.HasSuffix(name, backupManifestSidecarSuffix)
 }
 
-// WriteBackupManifest writes m for backup (a directory or a file).
+// WriteBackupManifest writes m for backup (a directory or a file). The
+// manifest is written to a new, uniquely named temp file created exclusively
+// in the same directory and renamed into place. The backup may be a copy of
+// a store the operator does not control, so no fixed temp name is opened:
+// a copied symlink there is never followed, and rename replaces a link at
+// the manifest name itself instead of writing through it.
 func WriteBackupManifest(backup string, m BackupManifest) error {
 	path, err := backupManifestPath(backup)
 	if err != nil {
@@ -471,13 +476,39 @@ func WriteBackupManifest(backup string, m BackupManifest) error {
 		return err
 	}
 	data = append(data, '\n')
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(path), ".trustprune-manifest-*.tmp")
+	if err != nil {
 		return fmt.Errorf("write backup manifest %s: %w", path, err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("write backup manifest %s: %w", path, err)
+	}
+	return nil
+}
+
+// RemoveBackupManifest removes the manifest name inside or next to backup
+// (without following a symlink there). A store copied into a backup can carry
+// a file with that name; it must not be read as trustprune's manifest when
+// no manifest is written for the copy.
+func RemoveBackupManifest(backup string) error {
+	path, err := backupManifestPath(backup)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -489,6 +520,13 @@ func ReadBackupManifest(backup string) (BackupManifest, error) {
 	path, err := backupManifestPath(backup)
 	if err != nil {
 		return m, err
+	}
+	// Only a regular file is a manifest. A symlink at the manifest name
+	// came from a copied store, not from WriteBackupManifest.
+	if st, err := os.Lstat(path); err != nil {
+		return m, err
+	} else if !st.Mode().IsRegular() {
+		return m, fmt.Errorf("backup manifest %s is not a regular file", path)
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // path is a trustprune backup manifest
 	if err != nil {
