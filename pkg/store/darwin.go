@@ -453,16 +453,12 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 		return fmt.Errorf("remove: error reading certs from %s, err=%w", systemRootCertificates, err)
 	}
 
-	var kept []*x509.Certificate
-	var removed []*x509.Certificate
+	// Roots that already have a Never Trust setting need no change, so a
+	// second run plans nothing.
+	kept, removed := splitDarwinAllowlist(roots, readDarwinTrustSettings(), al)
 	var details []dryRunDetail
-	for i := range roots {
-		if al.Matches(roots[i]) {
-			kept = append(kept, roots[i])
-			continue
-		}
-		removed = append(removed, roots[i])
-		details = append(details, dryRunCertLine(fmt.Sprintf("distrust %s", formatCertLine(roots[i])), roots[i]))
+	for i := range removed {
+		details = append(details, dryRunCertLine(fmt.Sprintf("distrust %s", formatCertLine(removed[i])), removed[i]))
 	}
 	if finishAllowlist(al, "darwin", systemRootCertificates, kept, removed, nil, nil, details) {
 		return nil
@@ -475,37 +471,53 @@ func (s darwinStore) Remove(al allowlist.Allowlist) error {
 	}
 	defer os.Remove(tmp.Name())
 
-	for i := range roots {
-		if !al.Matches(roots[i]) {
-			// Root CA isn't part of our allowlist, so we need to remove trust for
-			// it in the system keychain
-			err = certutil.ToFile(tmp.Name(), roots[i:i+1]) // avoid new slice
-			if err != nil {
-				return fmt.Errorf("error writing to temp file %s, err=%v", tmp.Name(), err)
-			}
+	for i := range removed {
+		// Root CA isn't part of our allowlist, so we need to remove trust for
+		// it in the system keychain
+		err = certutil.ToFile(tmp.Name(), removed[i:i+1]) // avoid new slice
+		if err != nil {
+			return fmt.Errorf("error writing to temp file %s, err=%v", tmp.Name(), err)
+		}
 
-			// mark the certificate as 'Never Trust' in the system keychain
-			cmd, serr := file.SudoCommand("/usr/bin/security", "add-trusted-cert", "-d", "-r", "deny", "-p", "ssl", "-k", systemKeychain, tmp.Name())
-			if serr != nil {
-				return serr
+		// mark the certificate as 'Never Trust' in the system keychain
+		cmd, serr := file.SudoCommand("/usr/bin/security", "add-trusted-cert", "-d", "-r", "deny", "-p", "ssl", "-k", systemKeychain, tmp.Name())
+		if serr != nil {
+			return serr
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			if debug {
+				output := string(out)
+				fmt.Fprintf(os.Stderr, "ERROR: during removing darwin certs, error=%v\n", err)
+				fmt.Printf("  Command ran: %q\n", strings.Join(cmd.Args, " "))
+				fmt.Printf("  Output was: %s\n", output)
 			}
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				if debug {
-					output := string(out)
-					fmt.Fprintf(os.Stderr, "ERROR: during removing darwin certs, error=%v\n", err)
-					fmt.Printf("  Command ran: %q\n", strings.Join(cmd.Args, " "))
-					fmt.Printf("  Output was: %s\n", output)
-				}
-				if perr := darwinPrivilegeError(cmd, err, out); perr != err {
-					return perr
-				}
-				return fmt.Errorf("error marking cert %s as 'Never Trust' in system keychain, err=%w", roots[i].Subject, err)
+			if perr := darwinPrivilegeError(cmd, err, out); perr != err {
+				return perr
 			}
+			return fmt.Errorf("error marking cert %s as 'Never Trust' in system keychain, err=%w", removed[i].Subject, err)
 		}
 	}
 
 	return nil
+}
+
+// splitDarwinAllowlist splits the system roots for allowlist. A root the
+// allowlist matches is kept. A root it does not match is planned for removal
+// unless its trust settings already deny it, which is the state allowlist
+// sets, so a second run has nothing to do.
+func splitDarwinAllowlist(roots []*x509.Certificate, trust darwinTrustSettings, al allowlist.Allowlist) (kept, removed []*x509.Certificate) {
+	for _, c := range roots {
+		switch {
+		case al.Matches(c):
+			kept = append(kept, c)
+		case trust.certDenied(c):
+			// Already Never Trust.
+		default:
+			removed = append(removed, c)
+		}
+	}
+	return kept, removed
 }
 
 // defaultCertTrustPolicy removes any extra trust policies from a cert and

@@ -595,6 +595,11 @@ func (s nssStore) Remove(al allowlist.Allowlist) error {
 			kept = append(kept, items[i].certs...)
 			continue
 		}
+		if items[i].distrustedForSSL() {
+			// Already distrusted: nothing to change, so it is neither kept
+			// nor planned again. A second allowlist run plans no work.
+			continue
+		}
 		if items[i].builtinOnly {
 			extras = append(extras, fmt.Sprintf("add built-in root %q to the internal token with trust %s", items[i].nick, trustAttrsProhibited))
 		}
@@ -609,7 +614,7 @@ func (s nssStore) Remove(al allowlist.Allowlist) error {
 
 	// Remove trust from each cert if needed.
 	for i := range items {
-		if al.MatchesAll(items[i].certs) {
+		if al.MatchesAll(items[i].certs) || items[i].distrustedForSSL() {
 			continue
 		}
 
@@ -962,6 +967,14 @@ func (c certdbItem) trustedForSSL() bool {
 	// or other attributes which may limit, but not explicitly remove trust
 	// in regards to SSL/TLS communication.
 	return !strings.Contains(parts[0], "p")
+}
+
+// distrustedForSSL reports whether the SSL trust flags already contain p
+// (prohibited), the state allowlist sets. Flags that do not parse are not
+// treated as distrusted, so allowlist still plans to distrust that item.
+func (c certdbItem) distrustedForSSL() bool {
+	parts := strings.SplitN(c.trustAttrs, ",", 2)
+	return len(parts) == 2 && strings.Contains(parts[0], "p")
 }
 
 // certutilRun executes certutil. bin is the resolved executable, or "certutil"

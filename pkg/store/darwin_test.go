@@ -35,6 +35,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 )
 
@@ -445,5 +446,47 @@ func TestDarwinStore_AddDryRunDoesNotRunSecurity(t *testing.T) {
 	}
 	if strings.Contains(out, "already present") {
 		t.Fatalf("dry-run should stay a would-add plan, got %q", out)
+	}
+}
+
+func TestSplitDarwinAllowlist_SkipsDeniedRoots(t *testing.T) {
+	mk := func(cn string) *x509.Certificate {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(1),
+			Subject:      pkix.Name{CommonName: cn},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     time.Now().Add(24 * time.Hour),
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	keep, trusted, denied := mk("Keep CA"), mk("Trusted CA"), mk("Denied CA")
+	ts := darwinTrustSettings{}
+	parseDarwinTrustSettings(`Number of trusted certs = 1
+Cert 0: Denied CA
+   Number of trust settings : 1
+   Trust Setting 0:
+      Policy OID            : SSL
+      Result Type           : kSecTrustSettingsResultDeny
+`, &ts)
+
+	al := allowlist.FromCertificates([]*x509.Certificate{keep})
+	kept, removed := splitDarwinAllowlist([]*x509.Certificate{keep, trusted, denied}, ts, al)
+	if len(kept) != 1 || kept[0] != keep {
+		t.Fatalf("kept = %d certs, want the allowlisted root", len(kept))
+	}
+	if len(removed) != 1 || removed[0] != trusted {
+		t.Fatalf("removed = %d certs, want only the root without a Never Trust setting", len(removed))
 	}
 }

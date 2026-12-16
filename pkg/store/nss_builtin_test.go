@@ -498,3 +498,94 @@ func TestNSSList_BuiltinNickMatchIgnoresDifferentFingerprint(t *testing.T) {
 		}
 	}
 }
+
+func TestNSSRemove_SecondRunPlansNothing(t *testing.T) {
+	root := loadStoreCert(t, "example.crt", 0)
+	const nick = "Internal Root"
+	pem := map[string]string{nick: certPEM(t, root)}
+
+	// First run: trusted for SSL, so one pending removal.
+	first := &fakeCertutil{
+		listInternal: nssListOutput(nssListRow(nick, "CT,C,C")),
+		listAll:      nssListOutput(nssListRow(nick, "CT,C,C")),
+		pemByNick:    pem,
+	}
+	enableDryRunCaptureAny(t)
+	ResetAllowlistStats()
+	if err := nssStoreWithCertutil(t, first.run).Remove(allowlist.Allowlist{}); err != nil {
+		t.Fatal(err)
+	}
+	stats, ok := LastAllowlistStats()
+	if !ok || stats.Removed != 1 {
+		t.Fatalf("first run stats = %+v (ok=%v), want 1 removed", stats, ok)
+	}
+
+	// Second run: the item now carries p,p,p, which is what allowlist sets.
+	second := &fakeCertutil{
+		listInternal: nssListOutput(nssListRow(nick, trustAttrsProhibited)),
+		listAll:      nssListOutput(nssListRow(nick, trustAttrsProhibited)),
+		pemByNick:    pem,
+	}
+	ResetAllowlistStats()
+	if err := nssStoreWithCertutil(t, second.run).Remove(allowlist.Allowlist{}); err != nil {
+		t.Fatal(err)
+	}
+	stats, ok = LastAllowlistStats()
+	if !ok || stats.Removed != 0 {
+		t.Fatalf("second run stats = %+v (ok=%v), want 0 removed", stats, ok)
+	}
+}
+
+func TestNSSRemove_BuiltinRootAlreadyDistrustedPlansNothing(t *testing.T) {
+	root := loadStoreCert(t, "example.crt", 0)
+	const nick = "Example Builtin Root"
+	full := nssBuiltinTokenPrefix + nick
+	fake := &fakeCertutil{
+		listInternal: nssListOutput(nssListRow(nick, trustAttrsProhibited)),
+		listAll:      nssListOutput(nssListRow(full, "C,C,C")),
+		pemByNick:    map[string]string{nick: certPEM(t, root), full: certPEM(t, root)},
+	}
+	enableDryRunCaptureAny(t)
+	ResetAllowlistStats()
+	if err := nssStoreWithCertutil(t, fake.run).Remove(allowlist.Allowlist{}); err != nil {
+		t.Fatal(err)
+	}
+	stats, ok := LastAllowlistStats()
+	if !ok || stats.Removed != 0 {
+		t.Fatalf("stats = %+v (ok=%v), want 0 removed", stats, ok)
+	}
+}
+
+func TestNSSRemove_RealRunSkipsAlreadyDistrusted(t *testing.T) {
+	root := loadStoreCert(t, "example.crt", 0)
+	const nick = "Internal Root"
+	fake := &fakeCertutil{
+		listInternal: nssListOutput(nssListRow(nick, trustAttrsProhibited)),
+		listAll:      nssListOutput(nssListRow(nick, trustAttrsProhibited)),
+		pemByNick:    map[string]string{nick: certPEM(t, root)},
+	}
+	if err := nssStoreWithCertutil(t, fake.run).Remove(allowlist.Allowlist{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, args := findCertutilFlag(fake.cmds, "-M"); args != nil {
+		t.Fatalf("already distrusted item was modified again: %q", args)
+	}
+}
+
+func TestCertdbItemDistrustedForSSL(t *testing.T) {
+	for _, tc := range []struct {
+		attrs string
+		want  bool
+	}{
+		{trustAttrsProhibited, true},
+		{"p,C,C", true},
+		{"CT,C,C", false},
+		{"C,p,p", false},
+		{"", false},
+		{"garbage", false},
+	} {
+		if got := (certdbItem{trustAttrs: tc.attrs}).distrustedForSSL(); got != tc.want {
+			t.Errorf("distrustedForSSL(%q) = %v, want %v", tc.attrs, got, tc.want)
+		}
+	}
+}
