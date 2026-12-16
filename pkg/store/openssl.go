@@ -1355,14 +1355,19 @@ func (s opensslStore) rehash(dir string, required bool) error {
 }
 
 // mkdirExclusiveTimestamp creates parent/trustprune-backup-YYYYMMDDTHHMMSSZ
-// (UTC) with exclusive Mkdir. When that name exists it tries -2, -3, ... so
-// two backups in the same second never share a directory.
+// (UTC) with exclusive Mkdir. When backups from the same second already
+// exist it starts above the highest suffix there (-2, -3, ...), so a name
+// freed by --keep is never reused below a retained backup and the new
+// directory always sorts last. An exclusive Mkdir still settles races. The
+// created path is recorded for LastBackupPath.
 func mkdirExclusiveTimestamp(parent string) (string, error) {
 	now := backupNow()
-	for seq := 1; seq <= maxBackupNameSeq; seq++ {
+	start := highestBackupSeq(parent, now) + 1
+	for seq := start; seq <= maxBackupNameSeq; seq++ {
 		candidate := filepath.Join(parent, backupDirName(now, seq))
 		err := os.Mkdir(candidate, os.ModeDir|backupDirPerms)
 		if err == nil {
+			recordBackupPath(candidate)
 			return candidate, nil
 		}
 		if os.IsExist(err) {

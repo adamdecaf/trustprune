@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -61,6 +62,34 @@ var ToolVersion = "dev"
 // backupNow is the clock for backup names and manifests. Tests swap it.
 var backupNow = time.Now
 
+var (
+	lastBackupMu   sync.Mutex
+	lastBackupPath string
+)
+
+// recordBackupPath notes the backup a Backup call just created.
+func recordBackupPath(p string) {
+	lastBackupMu.Lock()
+	defer lastBackupMu.Unlock()
+	lastBackupPath = p
+}
+
+// ResetLastBackupPath clears the path recorded by the previous Backup.
+// Call it before Backup so LastBackupPath names only that call's backup.
+func ResetLastBackupPath() {
+	recordBackupPath("")
+}
+
+// LastBackupPath is the backup directory (or Java .bck file) created by the
+// latest Backup call since ResetLastBackupPath, or "" when that call did not
+// create one (dry-run, a store that cannot report it, or no call yet). The
+// manifest is written to exactly this path, never to a later lookup.
+func LastBackupPath() string {
+	lastBackupMu.Lock()
+	defer lastBackupMu.Unlock()
+	return lastBackupPath
+}
+
 // backupDirName returns the backup directory name for t and seq. seq 1 has no
 // suffix, seq 2 and later add "-<seq>".
 func backupDirName(t time.Time, seq int) string {
@@ -95,6 +124,25 @@ func parseBackupDirName(name string) (t time.Time, seq int, ok bool) {
 		return time.Time{}, 0, false
 	}
 	return t, n, true
+}
+
+// highestBackupSeq returns the highest collision suffix among backup names in
+// parent for the same UTC second as t (1 for an unsuffixed name), or 0 when
+// there is none. An unreadable parent returns 0; Mkdir reports the real error.
+func highestBackupSeq(parent string, t time.Time) int {
+	ents, err := os.ReadDir(parent)
+	if err != nil {
+		return 0
+	}
+	want := t.UTC().Truncate(time.Second)
+	high := 0
+	for _, e := range ents {
+		bt, seq, ok := parseBackupDirName(e.Name())
+		if ok && bt.Equal(want) && seq > high {
+			high = seq
+		}
+	}
+	return high
 }
 
 // backupNameKey is an ordering key for backup basenames: the parsed unix

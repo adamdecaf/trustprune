@@ -235,6 +235,50 @@ func TestMkdirExclusiveTimestampCollisions(t *testing.T) {
 	}
 }
 
+func TestMkdirExclusiveTimestampNeverReusesFreedSuffix(t *testing.T) {
+	fixed := time.Date(2026, 12, 16, 5, 30, 5, 0, time.UTC)
+	orig := backupNow
+	backupNow = func() time.Time { return fixed }
+	t.Cleanup(func() { backupNow = orig })
+
+	parent := t.TempDir()
+	var made []string
+	for i := 0; i < 3; i++ {
+		got, err := mkdirExclusiveTimestamp(parent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, got)
+		if LastBackupPath() != got {
+			t.Fatalf("LastBackupPath %q, want %q", LastBackupPath(), got)
+		}
+	}
+	// --keep 1 removed the two older ones; only -3 is left.
+	for _, p := range made[:2] {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := mkdirExclusiveTimestamp(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(got) != "trustprune-backup-20261216T053005Z-4" {
+		t.Fatalf("got %s, want -4 above the retained -3", filepath.Base(got))
+	}
+	latest, err := getLatestBackupAmong(parent, "")
+	if err != nil || latest != got {
+		t.Fatalf("latest %q err=%v, want the new backup %q", latest, err, got)
+	}
+
+	// Another second starts at no suffix again.
+	backupNow = func() time.Time { return fixed.Add(time.Second) }
+	got, err = mkdirExclusiveTimestamp(parent)
+	if err != nil || filepath.Base(got) != "trustprune-backup-20261216T053006Z" {
+		t.Fatalf("next second: %q err=%v", got, err)
+	}
+}
+
 type fakeSaver struct {
 	latest string
 }

@@ -246,8 +246,12 @@ func (s javaStore) Backup() error {
 	// The backup is published together with a record of which keystore it
 	// came from, so restore never copies it over a different keystore
 	// (-store backups share the java/ directory).
-	_, err = createJavaBackupFile(dir, filename, time.Now().Unix(), kpath)
-	return err
+	path, err := createJavaBackupFile(dir, filename, time.Now().Unix(), kpath)
+	if err != nil {
+		return err
+	}
+	recordBackupPath(path)
+	return nil
 }
 
 // javaBackupBeforePublish is a test hook run after the temp copy and .source
