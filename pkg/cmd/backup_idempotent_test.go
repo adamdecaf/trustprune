@@ -457,3 +457,40 @@ func onlyBackupExcept(t *testing.T, dir, except string) string {
 	}
 	return got[0]
 }
+
+// The copy captured a state the live store no longer has (a change that was
+// copied and then reverted): the live store reads the same before and after,
+// but the saved backup differs, so it gets no manifest.
+func TestBackup_NoManifestWhenSavedCopyDiffers(t *testing.T) {
+	bundle, backups := certifiBackupEnv(t)
+	certs, err := certutil.FromFile(bundle)
+	if err != nil || len(certs) < 2 {
+		t.Fatalf("bundle: %d %v", len(certs), err)
+	}
+	store.SetAfterBackupHook(func(created string) {
+		if err := certutil.ToFile(filepath.Join(created, "cacert.pem"), certs[1:]); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Cleanup(func() { store.SetAfterBackupHook(nil) })
+	var stderr string
+	captureStdout(t, func() error {
+		var err error
+		stderr = captureStderr(t, func() { err = BackupForAppWithFile("certifi", bundle) })
+		return err
+	})
+	created := onlyBackupExcept(t, backups, "")
+	if _, err := store.ReadBackupManifest(created); err == nil {
+		t.Fatal("manifest written for a copy that differs from the store it names")
+	}
+	if !strings.Contains(stderr, "saved copy differs") {
+		t.Fatalf("stderr %q", stderr)
+	}
+	store.SetAfterBackupHook(nil)
+	out := captureStdout(t, func() error {
+		return BackupForAppWithFileOpts("certifi", bundle, BackupOptions{IfChanged: true})
+	})
+	if strings.Contains(out, "skipped") {
+		t.Fatalf("--if-changed reused the differing copy: %q", out)
+	}
+}

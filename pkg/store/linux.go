@@ -464,6 +464,25 @@ func underDir(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
 }
 
+// backupContentEntries hashes a backup Backup made, which mirrors ca.dir, with
+// the same rules as backupTrustEntries.
+func (s linuxStore) backupContentEntries(backup string) ([]backupTrustEntry, error) {
+	blocklist := ""
+	if s.ca.blocklist != "" {
+		rel, err := filepath.Rel(s.ca.dir, s.ca.blocklist)
+		if err != nil {
+			return nil, err
+		}
+		blocklist = filepath.Join(backup, rel)
+	}
+	return treeTrustEntries(backup, "", false, false, func(path string) string {
+		if underDir(path, blocklist) {
+			return "distrusted"
+		}
+		return "trusted"
+	})
+}
+
 func (s linuxStore) GetLatestBackup() (string, error) {
 	dir, err := getLatestStoreBackup(linuxBackupDir)
 	if err != nil {

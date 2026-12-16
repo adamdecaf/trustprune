@@ -141,11 +141,15 @@ func backupCheckError(label string, err error) error {
 }
 
 // stampBackup writes the manifest for the backup Backup just created at
-// created. It hashes the store again after the copy and writes nothing when
-// the hash changed, so a manifest never names content its copy may not hold.
-// A store that did not report the backup it created gets no manifest rather
-// than one guessed from a later lookup. Problems are warnings: the backup
-// itself succeeded.
+// created. The manifest must describe the bytes that were saved, so for
+// stores that can, the saved copy itself is hashed and must equal hash, the
+// reading taken before the copy. A change that was copied and then reverted
+// before a later reading of the live store is caught this way. Stores whose
+// copies cannot be hashed (macOS, NSS) fall back to hashing the live store
+// again after the copy. Either way, nothing is written on a mismatch. A store
+// that did not report the backup it created gets no manifest rather than one
+// guessed from a later lookup. Problems are warnings: the backup itself
+// succeeded.
 func stampBackup(w io.Writer, s store.Lister, id store.BackupIdentity, created, hash string, count int) {
 	if created == "" {
 		fmt.Fprintf(w, "WARNING: the %s backup did not report its path, so it has no manifest\n", id.Type)
@@ -156,9 +160,19 @@ func stampBackup(w io.Writer, s store.Lister, id store.BackupIdentity, created, 
 		fmt.Fprintf(w, "WARNING: can't clear a copied manifest name in %s, so it has no manifest: %v\n", created, err)
 		return
 	}
-	after, _, err := store.StoreContentHash(s, id)
-	if err != nil || after != hash {
-		fmt.Fprintf(w, "WARNING: the %s store changed while it was being backed up, so %s has no manifest\n", id.Type, created)
+	saved, _, err := store.BackupContentHash(s, id, created)
+	switch {
+	case errors.Is(err, store.ErrBackupNotHashable):
+		after, _, aerr := store.StoreContentHash(s, id)
+		if aerr != nil || after != hash {
+			fmt.Fprintf(w, "WARNING: the %s store changed while it was being backed up, so %s has no manifest\n", id.Type, created)
+			return
+		}
+	case err != nil:
+		fmt.Fprintf(w, "WARNING: can't hash the saved %s backup, so %s has no manifest: %v\n", id.Type, created, err)
+		return
+	case saved != hash:
+		fmt.Fprintf(w, "WARNING: the %s store changed while it was being backed up (the saved copy differs), so %s has no manifest\n", id.Type, created)
 		return
 	}
 	if err := store.WriteBackupManifest(created, store.NewBackupManifest(id, hash, count)); err != nil {

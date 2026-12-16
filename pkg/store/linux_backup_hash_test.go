@@ -151,3 +151,37 @@ func TestLinuxBackupHashCoversPathsAndBytes(t *testing.T) {
 		t.Fatalf("count %d, want 3", n)
 	}
 }
+
+// A fresh backup of the Linux store (with a blocklist) hashes the same as
+// the live store, and a change to the copy is seen.
+func TestLinuxBackupContentHash_EqualsLiveHash(t *testing.T) {
+	s := linuxTestStore(t)
+	s.ca.blocklist = filepath.Join(s.ca.dir, "blocklist")
+	c := distinctStoreCerts(t, 2)[1]
+	if err := os.MkdirAll(s.ca.blocklist, 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.ca.blocklist, "x.pem"), []byte(certPEM(t, c)), 0o644); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	SetDryRun(false)
+	id := NewBackupIdentity("linux", s.ca.dir)
+	live, _, err := StoreContentHash(s, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := BackupWithPath(s)
+	if err != nil || created == "" {
+		t.Fatalf("created %q err=%v", created, err)
+	}
+	saved, _, err := BackupContentHash(s, id, created)
+	if err != nil || saved != live {
+		t.Fatalf("saved %s live %s err=%v", saved, live, err)
+	}
+	if err := os.Remove(filepath.Join(created, "blocklist", "x.pem")); err != nil {
+		t.Fatal(err)
+	}
+	if changed, _, _ := BackupContentHash(s, id, created); changed == live {
+		t.Fatal("a change to the copy did not change its hash")
+	}
+}

@@ -92,7 +92,21 @@ func BackupWithPath(s Saver) (created string, err error) {
 	if err != nil {
 		return "", err
 	}
+	if afterBackupHook != nil && created != "" {
+		afterBackupHook(created)
+	}
 	return created, nil
+}
+
+// afterBackupHook runs after a Backup made through BackupWithPath created a
+// backup. Tests use it to stand in for a store that changed during the copy.
+var afterBackupHook func(created string)
+
+// SetAfterBackupHook sets a function run with the created path after each
+// backup made through BackupWithPath. Pass nil to clear it. Intended for
+// tests.
+func SetAfterBackupHook(fn func(created string)) {
+	afterBackupHook = fn
 }
 
 // backupDirName returns the backup directory name for t and seq. seq 1 has no
@@ -324,13 +338,20 @@ func StoreContentHash(s Lister, id BackupIdentity) (string, int, error) {
 			})
 		}
 	}
+	h, n := hashEntries(id, entries)
+	return h, n, nil
+}
+
+// hashEntries returns the content hash of entries for id and the number of
+// counted certificates.
+func hashEntries(id BackupIdentity, entries []backupTrustEntry) (string, int) {
 	count := 0
 	for _, e := range entries {
 		if !e.uncounted {
 			count++
 		}
 	}
-	return contentHash(id, entries), count, nil
+	return contentHash(id, entries), count
 }
 
 // Entry states for backed-up files that hold no certificate.
