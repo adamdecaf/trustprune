@@ -275,5 +275,43 @@ func TestAllowlistCheckAutomation__guardedCommand(t *testing.T) {
 				t.Errorf("apply ran %d times in total, want only the first run's", got)
 			}
 		})
+
+		// An interrupted run left a recorded 3, and the status directory
+		// and the status file then became read-only, so the guard can
+		// neither remove nor empty the file. The command must not apply
+		// from that stale status.
+		for _, check := range []int{0, 3} {
+			t.Run(fmt.Sprintf("%s/stale 3 in read-only dir, guard check %d", tool, check), func(t *testing.T) {
+				if os.Geteuid() == 0 {
+					t.Skip("root ignores read-only modes")
+				}
+				dir := t.TempDir()
+				stateDir := filepath.Join(t.TempDir(), "trustprune")
+				if err := os.Mkdir(stateDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				state := filepath.Join(stateDir, "allowlist-check.status")
+				if err := os.WriteFile(state, []byte("3\n"), 0o444); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(stateDir, 0o555); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					_ = os.Chmod(stateDir, 0o700)
+					_ = os.Chmod(state, 0o600)
+				})
+				guard, command := guardedCommands(t, tool, stateDir)
+				stubTrustprune(t, dir, check)
+				env := append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+				cmdRan, failed := runGuarded(t, env, guard, command)
+				if cmdRan && !failed {
+					t.Error("command ran and succeeded, want failure")
+				}
+				if got := countLines(dir, "applies"); got != 0 {
+					t.Errorf("apply ran %d times, want 0", got)
+				}
+			})
+		}
 	}
 }
