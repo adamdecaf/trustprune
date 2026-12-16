@@ -250,12 +250,17 @@ func (s darwinStore) List(opts *ListOptions) ([]*x509.Certificate, error) {
 
 // backupTrustEntries returns every installed certificate with its trust
 // setting (denied, trusted, or default) for the backup content hash.
+// Every copy is an entry, so a duplicate added to or removed from a second
+// keychain changes the hash, and a trust dump that fails fails the hash.
 func (s darwinStore) backupTrustEntries() ([]backupTrustEntry, error) {
-	installed, err := readInstalledCerts(darwinKeychainPaths()...)
+	installed, err := readInstalledCertsAll(darwinKeychainPaths()...)
 	if err != nil {
 		return nil, err
 	}
-	trust := readDarwinTrustSettings()
+	trust, err := readDarwinTrustSettingsChecked(true)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]backupTrustEntry, 0, len(installed))
 	for _, c := range installed {
 		if c == nil {
@@ -340,21 +345,37 @@ func darwinCertNames(c *x509.Certificate) []string {
 }
 
 func readDarwinTrustSettings() darwinTrustSettings {
+	t, _ := readDarwinTrustSettingsChecked(false)
+	return t
+}
+
+// readDarwinTrustSettingsChecked reads the system, admin, and user trust
+// domains. With strict, a dump that fails for any reason other than the
+// domain having no settings is returned as an error.
+func readDarwinTrustSettingsChecked(strict bool) (darwinTrustSettings, error) {
 	t := darwinTrustSettings{
 		trusted: make(map[string]struct{}),
 		denied:  make(map[string]struct{}),
 	}
-	flags := [][]string{
-		{"-s"},
-		{"-d"},
-		nil, // user domain
+	domains := []struct {
+		name  string
+		flags []string
+	}{
+		{"system", []string{"-s"}},
+		{"admin", []string{"-d"}},
+		{"user", nil},
 	}
-	for _, extra := range flags {
-		args := append([]string{"dump-trust-settings"}, extra...)
-		out, _ := exec.Command("/usr/bin/security", args...).CombinedOutput()
+	for _, d := range domains {
+		args := append([]string{"dump-trust-settings"}, d.flags...)
+		out, err := exec.Command("/usr/bin/security", args...).CombinedOutput()
+		if strict {
+			if derr := dumpTrustSettingsErr(d.name, out, err); derr != nil {
+				return t, derr
+			}
+		}
 		parseDarwinTrustSettings(string(out), &t)
 	}
-	return t
+	return t, nil
 }
 
 func parseDarwinTrustSettings(out string, t *darwinTrustSettings) {
@@ -433,7 +454,18 @@ func certTrustedWithSystem(cert *x509.Certificate) bool {
 
 // readInstalledCerts pulls certificates from the `security` cli tool that's
 // installed. This will return certificates, but not their trust status.
+// A certificate in more than one keychain is returned once.
 func readInstalledCerts(paths ...string) ([]*x509.Certificate, error) {
+	certs, err := readInstalledCertsAll(paths...)
+	if err != nil {
+		return nil, err
+	}
+	return dedupeCertsByFingerprint(certs), nil
+}
+
+// readInstalledCertsAll is readInstalledCerts without removing repeats, so a
+// copy added to or removed from a second keychain is visible.
+func readInstalledCertsAll(paths ...string) ([]*x509.Certificate, error) {
 	args := []string{"find-certificate", "-a", "-p"}
 	args = append(args, paths...)
 	cmd := exec.Command("/usr/bin/security", args...)
@@ -446,34 +478,7 @@ func readInstalledCerts(paths ...string) ([]*x509.Certificate, error) {
 		}
 		return nil, err
 	}
-
-	certs, err := certutil.ParsePEM(out)
-	if err != nil {
-		return nil, err
-	}
-
-	var res []*x509.Certificate
-	for _, c := range certs {
-		if c == nil {
-			continue
-		}
-		add := true
-		sig := certutil.GetHexSHA256Fingerprint(*c)
-		for i := range res {
-			if res[i] == nil {
-				continue
-			}
-			if sig == certutil.GetHexSHA256Fingerprint(*res[i]) {
-				add = false
-				break
-			}
-		}
-		if add {
-			res = append(res, c)
-		}
-	}
-
-	return res, nil
+	return certutil.ParsePEM(out)
 }
 
 // Remove works to mark certificates not allowlisted as 'Never Trust' in the System keychain.

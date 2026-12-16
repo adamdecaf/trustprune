@@ -228,6 +228,9 @@ func CanonicalStorePath(p string) string {
 type backupTrustEntry struct {
 	fingerprint string
 	state       string
+	// uncounted entries (non-certificate files, links, and copies of files
+	// already counted another way) change the hash but not CertCount.
+	uncounted bool
 }
 
 // backupTrustLister is implemented by stores that keep per-certificate trust
@@ -262,7 +265,106 @@ func StoreContentHash(s Lister, id BackupIdentity) (string, int, error) {
 			})
 		}
 	}
-	return contentHash(id, entries), len(entries), nil
+	count := 0
+	for _, e := range entries {
+		if !e.uncounted {
+			count++
+		}
+	}
+	return contentHash(id, entries), count, nil
+}
+
+// Entry states for backed-up files that hold no certificate.
+const (
+	stateFile = "file"
+	stateLink = "link"
+)
+
+// markUncounted sets uncounted on every entry and returns entries.
+func markUncounted(entries []backupTrustEntry) []backupTrustEntry {
+	for i := range entries {
+		entries[i].uncounted = true
+	}
+	return entries
+}
+
+// treeTrustEntries hashes the files under dir the way a backup copies them.
+// Each certificate in a regular file is one entry with the state stateFor
+// returns for that file. A file with no certificate is one "file" entry keyed
+// by the SHA-256 of its bytes, so any change to what the backup copies changes
+// the hash. With followLinks a symlink is read through (the backup copies the
+// target's bytes); without it the link itself is an entry keyed by its target
+// (the backup copies the link). A missing dir is an error unless missingOK.
+func treeTrustEntries(dir string, followLinks, missingOK bool, stateFor func(path string) string) ([]backupTrustEntry, error) {
+	if _, err := os.Stat(dir); err != nil {
+		if missingOK && errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []backupTrustEntry
+	visited := map[string]struct{}{}
+	var walk func(d string) error
+	walk = func(d string) error {
+		real, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			return err
+		}
+		if _, ok := visited[real]; ok {
+			return nil
+		}
+		visited[real] = struct{}{}
+		ents, err := os.ReadDir(d)
+		if err != nil {
+			return err
+		}
+		for _, e := range ents {
+			p := filepath.Join(d, e.Name())
+			if e.Type()&os.ModeSymlink != 0 && !followLinks {
+				target, err := os.Readlink(p)
+				if err != nil {
+					return err
+				}
+				sum := sha256.Sum256([]byte(e.Name() + "\x00" + target))
+				out = append(out, backupTrustEntry{fingerprint: hex.EncodeToString(sum[:]), state: stateLink, uncounted: true})
+				continue
+			}
+			st, err := os.Stat(p)
+			if err != nil {
+				return err
+			}
+			if st.IsDir() {
+				if err := walk(p); err != nil {
+					return err
+				}
+				continue
+			}
+			if !st.Mode().IsRegular() {
+				continue
+			}
+			data, err := os.ReadFile(p) //nolint:gosec // a file inside the store directory being backed up
+			if err != nil {
+				return err
+			}
+			certs, _ := certutil.Decode(data)
+			if len(certs) == 0 {
+				sum := sha256.Sum256(data)
+				out = append(out, backupTrustEntry{fingerprint: hex.EncodeToString(sum[:]), state: stateFile, uncounted: true})
+				continue
+			}
+			state := stateFor(p)
+			for _, c := range certs {
+				if c != nil {
+					out = append(out, backupTrustEntry{fingerprint: certutil.GetHexSHA256Fingerprint(*c), state: state})
+				}
+			}
+		}
+		return nil
+	}
+	if err := walk(dir); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // contentHash is "v1:" plus the hex SHA-256 of a canonical text: the store

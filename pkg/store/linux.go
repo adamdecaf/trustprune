@@ -439,6 +439,31 @@ func (s linuxStore) Backup() error {
 	return nil
 }
 
+// backupTrustEntries describes what Backup copies: every file under ca.dir,
+// including local anchors and, on p11-kit layouts, the blocklist. List reads
+// the generated bundle instead, which misses a blocklist change until the
+// bundle is regenerated and anything else in ca.dir that is not in it.
+func (s linuxStore) backupTrustEntries() ([]backupTrustEntry, error) {
+	if s.ca.empty() {
+		return nil, nil
+	}
+	return treeTrustEntries(s.ca.dir, false, false, func(path string) string {
+		if underDir(path, s.ca.blocklist) {
+			return "distrusted"
+		}
+		return "trusted"
+	})
+}
+
+// underDir reports whether p is dir or inside it, lexically.
+func underDir(p, dir string) bool {
+	if dir == "" {
+		return false
+	}
+	p, dir = filepath.Clean(p), filepath.Clean(dir)
+	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
+}
+
 func (s linuxStore) GetLatestBackup() (string, error) {
 	dir, err := getLatestStoreBackup(linuxBackupDir)
 	if err != nil {
