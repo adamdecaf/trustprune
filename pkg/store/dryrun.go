@@ -94,6 +94,9 @@ func SetDryRun(v bool) {
 
 // DryRun reports whether store mutations are currently in dry-run mode.
 func DryRun() bool {
+	if currentCheckScope() != nil {
+		return true
+	}
 	dryRunMu.Lock()
 	defer dryRunMu.Unlock()
 	return dryRun
@@ -167,6 +170,12 @@ func AllowlistCountOnly() bool {
 
 // ResetAllowlistStats drops the classification recorded by the previous Remove.
 func ResetAllowlistStats() {
+	if scope := currentCheckScope(); scope != nil {
+		checkScopesMu.Lock()
+		scope.stats = nil
+		checkScopesMu.Unlock()
+		return
+	}
 	dryRunMu.Lock()
 	defer dryRunMu.Unlock()
 	allowlistStats = nil
@@ -177,10 +186,16 @@ func ResetAllowlistStats() {
 func LastAllowlistStats() (AllowlistStats, bool) {
 	dryRunMu.Lock()
 	defer dryRunMu.Unlock()
-	if allowlistStats == nil {
+	stats := allowlistStats
+	if scope := currentCheckScope(); scope != nil {
+		checkScopesMu.Lock()
+		stats = scope.stats
+		checkScopesMu.Unlock()
+	}
+	if stats == nil {
 		return AllowlistStats{}, false
 	}
-	out := *allowlistStats
+	out := *stats
 	if len(out.Unmatched) > 0 {
 		out.Unmatched = append([]string(nil), out.Unmatched...)
 	}
@@ -198,6 +213,18 @@ func recordAllowlistStats(kept, removed int, unmatched []string, blocked int, bl
 	}
 	if len(blockedSources) > 0 {
 		sources = append([]SourceHit(nil), blockedSources...)
+	}
+	if scope := currentCheckScope(); scope != nil {
+		checkScopesMu.Lock()
+		scope.stats = &AllowlistStats{
+			Kept:           kept,
+			Removed:        removed,
+			Unmatched:      copied,
+			Blocked:        blocked,
+			BlockedSources: sources,
+		}
+		checkScopesMu.Unlock()
+		return
 	}
 	dryRunMu.Lock()
 	allowlistStats = &AllowlistStats{
@@ -475,8 +502,12 @@ func unmatchedAllowlistFingerprints(fingerprints []string, groups ...[]*x509.Cer
 // finishAllowlist records kept and removed counts and the unmatched
 // fingerprints. On a dry-run that is not count-only, it prints the plan.
 // It returns true when the caller must not write.
-func finishAllowlist(al allowlist.Allowlist, storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras []string, details []dryRunDetail) bool {
-	unmatched := unmatchedAllowlistFingerprints(al.Fingerprints, kept, removed)
+// present lists certificates that are in the store but in neither kept nor
+// removed, such as macOS roots that are already denied. They count as
+// present when deciding which allowlist fingerprints are unmatched, and do
+// not change the kept or removed counts.
+func finishAllowlist(al allowlist.Allowlist, storeName, path string, kept, removed []*x509.Certificate, rawKeep, extras []string, details []dryRunDetail, present ...[]*x509.Certificate) bool {
+	unmatched := unmatchedAllowlistFingerprints(al.Fingerprints, append([][]*x509.Certificate{kept, removed}, present...)...)
 	blocked, blockedSources := AllowlistedButBlocked(al, removed)
 	recordAllowlistStats(len(kept), len(removed), unmatched, blocked, blockedSources)
 	if !DryRun() {

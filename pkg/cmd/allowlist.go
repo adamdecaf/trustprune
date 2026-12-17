@@ -21,10 +21,37 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/store"
 )
+
+// ErrChangesPending is returned by allowlist --check and create --check when
+// the store (or the output file) does not match what the allowlist would
+// produce. The report is already on stdout. The CLI maps it to exit status 3.
+var ErrChangesPending = errors.New("changes pending")
+
+var (
+	allowlistCheckMu sync.Mutex
+	allowlistCheck   bool
+)
+
+// SetAllowlistCheck turns allowlist --check on or off. With it on, allowlist
+// plans exactly like --dry-run (the caller sets dry-run as well), does not
+// need a backup, and returns ErrChangesPending when the plan removes
+// anything.
+func SetAllowlistCheck(v bool) {
+	allowlistCheckMu.Lock()
+	defer allowlistCheckMu.Unlock()
+	allowlistCheck = v
+}
+
+func allowlistChecking() bool {
+	allowlistCheckMu.Lock()
+	defer allowlistCheckMu.Unlock()
+	return allowlistCheck
+}
 
 func AllowlistForApp(app, path string, opts allowlist.FetchOptions, stdout io.Writer) error {
 	s, err := store.ForApp(app)
@@ -74,23 +101,40 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 	if label == "" {
 		label = runtime.GOOS
 	}
+	check := allowlistChecking()
+	if check {
+		// --check must never write. The CLI turns dry-run on with it, but a
+		// library caller may not, and then Remove would change the store
+		// before the check reports. Plan as a dry run on this goroutine
+		// only, so concurrent calls do not see or undo the setting.
+		defer store.BeginAllowlistCheck()()
+	}
 	latest, err := s.GetLatestBackup()
 	if errors.Is(err, store.ErrWindowsNotImplemented) || errors.Is(err, store.ErrChromeRootStoreReadOnly) {
 		return err
 	}
-	if errors.Is(err, store.ErrNoBackupFound) {
+	switch {
+	case check:
+		// --check never writes, so a missing backup is not a reason to
+		// refuse. A store that cannot be found is still an error.
+		// The backup-only hint (for example the openssl one, which is
+		// returned even when the bundle exists) is not consulted: --check
+		// does not need a backup. allowlistCheckStore still runs Remove as
+		// a dry run, which validates the live store.
+	case errors.Is(err, store.ErrNoBackupFound):
 		return store.NoBackupError(app)
-	}
-	if err != nil {
+	case err != nil:
 		return fmt.Errorf("can't check for a %s backup: %w", label, err)
-	}
-	if latest == "" {
+	case latest == "":
 		if hint, ok := s.(store.MissingBackupHint); ok {
 			if err := hint.MissingBackupError(); err != nil {
 				return err
 			}
 		}
 		return store.NoBackupError(app)
+	}
+	if check {
+		return allowlistCheckStore(s, al, stdout)
 	}
 	// An NSS backup recorded for a different directory does not authorize
 	// changes here unless this directory has a backup of its own. --force
@@ -106,6 +150,29 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 		return err
 	}
 	return printAllowlistOutcome(stdout)
+}
+
+// allowlistCheckStore plans the allowlist like a dry run and reports
+// ErrChangesPending when it would remove or distrust a certificate. Only
+// trusted certificates the allowlist does not match count. Certificates the
+// store already distrusts, unparsable entries, and allowlist entries that
+// match nothing do not.
+func allowlistCheckStore(s allowlistTarget, al allowlist.Allowlist, stdout io.Writer) error {
+	store.ResetAllowlistStats()
+	if err := s.Remove(al); err != nil {
+		return err
+	}
+	stats, ok := store.LastAllowlistStats()
+	if !ok {
+		return errors.New("allowlist --check: this store does not report what allowlist would change")
+	}
+	if err := printAllowlistOutcome(stdout); err != nil {
+		return err
+	}
+	if stats.Removed > 0 {
+		return ErrChangesPending
+	}
+	return nil
 }
 
 // AllowlistFormats is the allowlist --format list, in help text and errors.

@@ -328,6 +328,17 @@ func flagAllowlistCount() *cli.BoolFlag {
 	}
 }
 
+// flagCheck is --check on allowlist and create: change nothing and exit 3
+// when changes are pending.
+func flagCheck(usage string) *cli.BoolFlag {
+	return &cli.BoolFlag{
+		Name:        "check",
+		Usage:       usage,
+		HideDefault: true,
+		Local:       true,
+	}
+}
+
 // flagAllowlistFormat is allowlist --format table (default) or json.
 // Do not use ui.DefaultFormat here: that is the list table format.
 func flagAllowlistFormat() *cli.StringFlag {

@@ -37,17 +37,17 @@ Unexpected positional arguments are rejected with exit status 2 before any write
 
 ## Exit codes
 
-Every command uses the same three statuses: `0` for success, `1` for a runtime error, and `2` for a usage error. A runtime error goes to stderr as one `ERROR:` line. A usage error does the same and adds a hint to run `--help`. trustprune itself uses no other status.
+Every command uses the same statuses: `0` for success, `1` for a runtime error, and `2` for a usage error. A runtime error goes to stderr as one `ERROR:` line. A usage error does the same and adds a hint to run `--help`. One more status is used for "changes pending": `3` from `allowlist --check` and `create --check`. `4` is reserved for a failed rollback and is not used yet. trustprune itself uses no other status.
 
 | Command | Success | Usage error | Runtime error | Store not found | Notes |
 |---------|---------|-------------|---------------|-----------------|-------|
 | `add` | 0 | 2 | 1 | 1 | |
-| `allowlist` | 0 | 2 | 1 | 1 | With no backup of the store it exits 1 before it looks further |
+| `allowlist` | 0 | 2 | 1 | 1 | With no backup of the store it exits 1 before it looks further. With `--check` it needs no backup and exits 3 when changes are pending |
 | `apps` | 0 | 2 | 1 | - | An unknown `--format` is a runtime error here (1), unlike the other commands |
 | `backup` | 0 | 2 | 1 | 1 | |
 | `chain` | 0 | 2 | 1 | 1 | Exits 1 when the chain is incomplete; that is not an `ERROR:` line |
 | `connect` | 0 | 2 | 1 | 1 | Exits 1 when verification fails, including an unknown authority |
-| `create` | 0 | 2 | 1 | 1 | |
+| `create` | 0 | 2 | 1 | 1 | With `--check` it exits 3 when the output file is missing or differs |
 | `diff` | 0 | 2 | 1 | - | Exits 1 when the certificates differ; that is not an `ERROR:` line |
 | `gen-allowlist` | 0 | 2 | 1 | - | A host that cannot be read is skipped and does not fail a scan that collects at least one CA. If no CA is collected at all, for example `--no-presets --hosts 127.0.0.1:1`, that is a runtime error and it exits 1. With `--out` but no source, it prints help and exits 0 |
 | `list` | 0 | 2 | 1 | 1 | |
@@ -407,6 +407,66 @@ Fingerprints in the allowlist that equal no certificate in the store are counted
 
 `--count` prints only `N`, one integer on stdout. It does not print the plan, the unmatched list, or the success line. The allowlist is still applied unless `--dry-run` is set. Exit codes are unchanged. `--format table` (the default) is the text plan. `--format json` writes a pretty-printed dry-run plan with `store`, `path`, `dry_run`, `kept`, `removed`, and (when present) `blocked`, `unmatched`, `unparsable_kept`, `extras`, `blocked_sources`, and `blocked_counts` (source name to how many allowlisted certificates it blocked). Each certificate object has `sha256` and `subject`; removed and blocked objects also have `reason` and, when applicable, `blocklists` (built-in blocklist hits) and `policies` (the enabled key policies, `p256-ca` and `rsa2048-ca`, that apply to the certificate). `blocklists` and `policies` are omitted when they are empty, for example for an unlisted P-384 certificate removed without strict flags. Reasons are always included in JSON; `-v` has no effect with `--format json`. `--count --format json` prints `{"count": N}`. A real run with `--format json` writes a compact object with `dry_run`, `removed`, `kept`, and the unmatched/blocked fields when they apply. An unknown format is a usage error.
 
+### Checking for pending changes
+
+`allowlist --check` answers "would allowlist change this store?" with the exit status, so a scheduled job or configuration-management tool can detect drift without touching the store. It plans exactly like `--dry-run` (the plan, `--format json`, and `--count` print the same way, and `--check` wins if both flags are given), writes nothing, and needs no backup.
+
+```bash
+trustprune allowlist --file allowlist.yaml --check            # 0: nothing pending, 3: changes pending
+trustprune allowlist --file allowlist.yaml --check --count    # also prints how many
+```
+
+Exit status `0` means no change is pending. Exit status `3` means at least one trusted certificate is not on the allowlist, so a real run would remove or untrust it. Only those certificates count. A certificate the store already distrusts, an unparsable entry that is left in place, and an allowlist fingerprint that matches nothing in the store do not. A store that is missing or cannot be read is an error and exits 1, not 3. After a successful real run, the same `--check` exits 0. Exit status `4` is reserved for a failed rollback and is not used yet.
+
+Configuration-management tools can use the status to decide whether to apply the allowlist. Treat `0` as clean and `3` as drift, and treat `1` and `2` as errors that must stop the run instead of applying changes.
+
+Ansible, where the check decides whether the apply reports a change:
+
+```yaml
+- name: Check whether the trust store matches the allowlist
+  ansible.builtin.command: trustprune allowlist --file /etc/trustprune/allowlist.yaml --check
+  check_mode: false
+  register: trustprune_check
+  changed_when: trustprune_check.rc == 3
+  failed_when: trustprune_check.rc not in [0, 3]
+
+- name: Apply the allowlist
+  ansible.builtin.command: trustprune allowlist --file /etc/trustprune/allowlist.yaml
+  when: trustprune_check.rc == 3
+```
+
+Chef, where one `execute` has a `not_if` guard that runs `allowlist --check` once and records its exit status, and a command that reads the recorded status instead of checking again:
+
+<!-- chef-allowlist-check:start -->
+```ruby
+execute "trustprune allowlist" do
+  command "/bin/sh -c 'trustprune=/usr/local/bin/trustprune; file=/etc/trustprune/allowlist.yaml; state=/var/lib/trustprune/allowlist-check.status; status=$(cat \"$state\" 2>/dev/null); if ! rm -f \"$state\" || [ -e \"$state\" ]; then echo \"trustprune: cannot remove $state, so the recorded check status is not used\" >&2; exit 1; fi; case $status in 3) exec \"$trustprune\" allowlist --file \"$file\" ;; *) echo \"trustprune allowlist --check did not report pending changes (recorded status: ${status:-none})\" >&2; exit 1 ;; esac'"
+  not_if "/bin/sh -c 'trustprune=/usr/local/bin/trustprune; file=/etc/trustprune/allowlist.yaml; state=/var/lib/trustprune/allowlist-check.status; mkdir -p /var/lib/trustprune && { rm -f \"$state\" || : > \"$state\"; } || exit 1; \"$trustprune\" allowlist --file \"$file\" --check; status=$?; tmp=$(mktemp \"$state.XXXXXX\") && echo \"$status\" > \"$tmp\" && mv -f \"$tmp\" \"$state\" || exit 1; test \"$status\" -eq 0'"
+end
+```
+<!-- chef-allowlist-check:end -->
+
+Puppet, with the same guard as `unless` and the same command:
+
+<!-- puppet-allowlist-check:start -->
+```puppet
+exec { 'trustprune allowlist':
+  command => '/bin/sh -c \'trustprune=/usr/local/bin/trustprune; file=/etc/trustprune/allowlist.yaml; state=/var/lib/trustprune/allowlist-check.status; status=$(cat "$state" 2>/dev/null); if ! rm -f "$state" || [ -e "$state" ]; then echo "trustprune: cannot remove $state, so the recorded check status is not used" >&2; exit 1; fi; case $status in 3) exec "$trustprune" allowlist --file "$file" ;; *) echo "trustprune allowlist --check did not report pending changes (recorded status: ${status:-none})" >&2; exit 1 ;; esac\'',
+  unless  => '/bin/sh -c \'trustprune=/usr/local/bin/trustprune; file=/etc/trustprune/allowlist.yaml; state=/var/lib/trustprune/allowlist-check.status; mkdir -p /var/lib/trustprune && { rm -f "$state" || : > "$state"; } || exit 1; "$trustprune" allowlist --file "$file" --check; status=$?; tmp=$(mktemp "$state.XXXXXX") && echo "$status" > "$tmp" && mv -f "$tmp" "$state" || exit 1; test "$status" -eq 0\'',
+  returns => 0,
+}
+```
+<!-- puppet-allowlist-check:end -->
+
+In all three examples, exit 0 does nothing, exit 3 applies the allowlist, and exit 1 or 2 fails the run without applying. The Ansible check task sets `check_mode: false`, so it still runs when the playbook runs with `--check`. It registers its result, fails on any status other than 0 or 3, and the apply task runs only when the registered status is 3.
+
+In the Chef and Puppet examples, `allowlist --check` runs exactly once per run, in the guard. The guard first removes any status file left by an earlier run, or empties it if it cannot be removed, and stops recording if it can do neither. It then runs the check and writes its exit status to `/var/lib/trustprune/allowlist-check.status`, creating the directory if needed and writing a temporary file that it renames into place. The guard exits 0 only when the check exits 0. In that case the command does not run, and the resource reports no change.
+
+When the guard exits nonzero, the command runs and reads the recorded status without running the check again, then removes the status file, and if it cannot remove the file or the file is still there, it prints an error and exits 1 without applying, so a stale status left in a directory that has become read-only cannot cause an apply. If the status is 3, the command runs the apply and exits with the apply's status, so the resource reports a change only when the apply ran. For any other recorded status, or when the status file is missing, the command prints an error and exits 1. A check that exits 1 or 2 therefore fails the run, and a later change in the store cannot turn that error into an apply or a success. These examples run as root, because writing `/var/lib/trustprune` needs root and the apply changes a system store.
+
+On Firefox and other NSS stores, a certificate already marked `p,p,p` is not planned again. A certificate prohibited only for SSL, such as `p,C,C`, is still planned, because allowlist sets `p,p,p`. On macOS, a root that already has an unrestricted Never Trust setting for SSL, for that same certificate, in the admin or system trust settings is not planned again. A Never Trust setting that applies only to another use, such as S/MIME, a per-user setting, a setting for a different certificate with the same name, or an `sslClient` setting, does not count. When a certificate has several settings, the first one that applies to SSL decides, even when its result is Unspecified, which neither trusts nor distrusts. If the admin or system trust settings cannot be read, `allowlist` fails with an error instead of planning. Both fixes change the `--dry-run` counts for those stores: the removed count no longer includes certificates that are already distrusted, so a second run reports 0.
+
+
 ```text
 dry-run: would remove certificates from certifi at /tmp/cacert.pem
 Kept:
@@ -440,6 +500,7 @@ dry-run: 2 kept, 3 removed, 1 unmatched
 | `--drop-rsa2048-ca` | Drop CA certificates that use an RSA-2048 key, even when the allowlist names them. A leaf (site) certificate with an RSA-2048 key is not dropped for this reason. Default is off. This is a fire drill only; Chrome has not scheduled distrust of RSA-2048 CA keys. `--strict-keys` is an alias |
 | `--count` | Print only the number of certificates removed or untrusted. With `--format json`, prints `{"count": N}` |
 | `--format` | `table` (default) or `json`. `json` writes a pretty-printed dry-run plan, a compact real-run summary, or `{"count": N}` with `--count`. An unknown format is a usage error |
+| `--check` | Plan like `--dry-run`, change nothing, and exit 3 when a real run would remove or untrust a certificate (exit 0 when nothing is pending). Needs no backup. Wins over `--dry-run`; honors `--format` and `--count`. See [Checking for pending changes](#checking-for-pending-changes) |
 | `--force` | Allow an NSS allowlist when the latest backup was taken from a different directory and this directory has no backup of its own |
 | `-v`, `--verbose` | With `--dry-run`, print kept and removed certificates in one ACTION SUBJECT SHA256 REASON table instead of the Kept table, with the reason for each removed certificate in REASON (`not in allowlist`, `blocklist:mozilla`, `deny`, and `p256-ca` or `rsa2048-ca` only when `--drop-p256-ca` or `--drop-rsa2048-ca` is set), and list unmatched fingerprints under `Unmatched allowlist entries:`. A real run lists unmatched fingerprints the same way. No effect with `--count` or `--format json` |
 
@@ -518,6 +579,8 @@ Write the trusted certificates that match an allowlist. The platform store is th
 
 The truststore password defaults to Java's `changeit`. Set `TRUSTPRUNE_JAVA_STOREPASS` to override it (trimmed; whitespace-only falls back to `changeit`). A custom password is passed to `keytool` with `-storepass:env`, not argv, and it is not logged. There is no password flag. `keytool` is non-interactive (`-noprompt`, no stdin) and each call has a timeout.
 
+`--check` makes `create` a drift test for a generated bundle. It reads the store and the existing `--out` file, prints one line (`up to date`, `does not exist`, or `differs` with how many certificates would be added and removed), and never writes. It supports `--format pem` with `--out` only, because Java truststores and configuration profiles are not byte-stable and stdout has nothing to compare with.
+
 An allowlist that matches no trusted certificate fails with exit 1 (`no certificates matched the allowlist; refusing to write an empty output`) and creates no output file. That matches `allowlist` refusing to leave a bundle empty. `--out` set to the store path, or to a file inside a directory store, is refused before any write.
 
 ```bash
@@ -546,6 +609,7 @@ trustprune create --app openssl --file allowlist.yaml --bundle /path/to/ca-bundl
 | `--bundle <path>` | With `--app openssl`: read that PEM CA bundle. The file is left unchanged |
 | `--format <name>` | Output format: `pem` (default), `jks`, `pkcs12`, or `mobileconfig`. `jks` and `pkcs12` write a Java truststore through `keytool`. `mobileconfig` writes an unsigned Apple configuration profile that adds matching roots (it does not remove preinstalled iOS roots). Another name is a usage error (exit 2) |
 | `--out <path>` | Write the PEM bundle, Java truststore, or unsigned configuration profile to this path (mode `0644`). Stdout stays empty. **Required** for `jks` and `pkcs12`. Omit it with `pem` or `mobileconfig` to write to stdout |
+| `--check` | Write nothing. With `--format pem` and `--out`, compare the SHA-256 fingerprints of the certificates `create` would write with the ones in the existing file (order, comments, and duplicates are ignored). Exit 0 when they match, exit 3 when the file is missing, has no certificates, or differs. Other formats, or no `--out`, are a usage error (exit 2). An `--out` that cannot be read exits 1 |
 
 ## chain
 

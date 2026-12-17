@@ -97,7 +97,7 @@ func allowlistCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "allowlist",
 		Usage: "Remove trust from certificates which do not match the allowlist in <path>",
-		UsageText: `trustprune allowlist --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--dry-run] [--drop-p256-ca] [--drop-rsa2048-ca] [--force] [--count] [--format table|json] [-v]
+		UsageText: `trustprune allowlist --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--dry-run] [--drop-p256-ca] [--drop-rsa2048-ca] [--force] [--count] [--check] [--format table|json] [-v]
 
   Remove untrusted certificates from a store for the platform
     trustprune allowlist --file allowlist.json
@@ -148,6 +148,17 @@ func allowlistCommand(st *runState) *cli.Command {
     trustprune allowlist --file allowlist.yaml --dry-run --format json
     trustprune allowlist --file allowlist.yaml --count --format json
 
+  --check changes nothing and answers "would allowlist change this store?"
+  with the exit status. It plans exactly like --dry-run (and wins if both
+  are set), honors --format and --count, and needs no backup. Exit 0: no
+  change pending. Exit 3: at least one trusted certificate is not on the
+  allowlist, so a real run would remove or untrust it. Certificates the
+  store already distrusts, unparsable entries, and allowlist fingerprints
+  that match nothing do not count. A store that is missing or unreadable is
+  an error (exit 1), not 3.
+    trustprune allowlist --file allowlist.yaml --check
+    trustprune allowlist --file allowlist.yaml --check --count
+
   --drop-p256-ca drops CA certificates that use an ECDSA P-256 key, even
   when this allowlist names them. A leaf (site) certificate with a P-256
   key is not dropped for this reason. The default is off. This is ahead
@@ -181,6 +192,7 @@ APPS
 			flagAllowlistStrictKeys(),
 			flagAllowlistCount(),
 			flagAllowlistFormat(),
+			flagCheck("plan like --dry-run, change nothing, and exit 3 when certificates would be removed or untrusted (needs no backup)"),
 		},
 		ArgValidator: rejectPositionalArgs,
 		Before:       allowlistBefore,
@@ -206,6 +218,13 @@ func allowlistBefore(ctx context.Context, c *cli.Command) (context.Context, erro
 
 func allowlistAction(_ context.Context, c *cli.Command) error {
 	applyDryRun(c)
+	// --check plans exactly like --dry-run and takes precedence over it.
+	check := c.Bool("check")
+	if check {
+		store.SetDryRun(true)
+	}
+	cmd.SetAllowlistCheck(check)
+	defer cmd.SetAllowlistCheck(false)
 	store.SetDryRunVerbose(isVerbose(c))
 	store.SetForceRestore(c.Bool("force"))
 	store.SetAllowlistCountOnly(c.Bool("count"))
@@ -222,16 +241,17 @@ func allowlistAction(_ context.Context, c *cli.Command) error {
 	bundle := flagString(c, "bundle")
 	path := storePath(c)
 	out := c.Root().Writer
-	if app == "" {
-		return cmd.AllowlistForPlatform(file, opts, out)
+	switch {
+	case app == "":
+		err = cmd.AllowlistForPlatform(file, opts, out)
+	case bundle != "":
+		err = cmd.AllowlistForBundle(app, file, bundle, opts, out)
+	case path != "":
+		err = cmd.AllowlistForAppWithStore(app, path, file, opts, out)
+	default:
+		err = cmd.AllowlistForApp(app, file, opts, out)
 	}
-	if bundle != "" {
-		return cmd.AllowlistForBundle(app, file, bundle, opts, out)
-	}
-	if path != "" {
-		return cmd.AllowlistForAppWithStore(app, path, file, opts, out)
-	}
-	return cmd.AllowlistForApp(app, file, opts, out)
+	return pendingOrErr(err)
 }
 
 // checkAllowlistSource rejects a non-https allowlist URL, a bad --sha256,
@@ -604,7 +624,7 @@ func createCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "create",
 		Usage: "Write a PEM bundle, Java truststore, or unsigned Apple configuration profile of allowlisted certificates without changing the store",
-		UsageText: `trustprune create --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--format pem|jks|pkcs12|mobileconfig] [--out <path>]
+		UsageText: `trustprune create --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--format pem|jks|pkcs12|mobileconfig] [--out <path>] [--check]
 
   Write trusted certificates that match an allowlist.
   pem (the default) is a PEM bundle. jks and pkcs12 are Java truststores.
@@ -651,6 +671,13 @@ func createCommand(st *runState) *cli.Command {
   sha256-<fingerprint>. The truststore is written to a temp file in the
   destination directory and renamed into place.
 
+  --check writes nothing. With --format pem and --out, it compares the
+  SHA-256 fingerprints of the certificates create would write with the ones
+  in the existing file. Exit 0: the file is up to date. Exit 3: the file is
+  missing or its set of certificates differs. Any other format, or no --out,
+  is a usage error (exit 2).
+    trustprune create --file allowlist.yaml --out ca-bundle.pem --check
+
   An allowlist that matches no trusted certificate fails before any output file is created.
   --out equal to the store path, or a path inside a directory store, is refused.
 
@@ -665,6 +692,7 @@ APPS
 			flagStore(),
 			flagBundle(),
 			flagCreateFormat(),
+			flagCheck("write nothing; exit 3 when --out is missing or its certificates differ from what create would write (--format pem with --out only)"),
 			flagOut("write the PEM bundle, Java truststore, or unsigned configuration profile to this path (mode 0644). Required for jks and pkcs12; pem and mobileconfig default to stdout", false),
 		},
 		ArgValidator: rejectPositionalArgs,
@@ -684,6 +712,11 @@ func createBefore(ctx context.Context, c *cli.Command) (context.Context, error) 
 	if cmd.CreateFormatRequiresOut(format) && flagString(c, "out") == "" {
 		return ctx, usageExit(c, cmd.CreateOutRequiredError(format).Error())
 	}
+	if c.Bool("check") {
+		if err := cmd.ValidateCreateCheck(format, flagString(c, "out")); err != nil {
+			return ctx, usageExit(c, err.Error())
+		}
+	}
 	if err := checkBundleFlag(c); err != nil {
 		return ctx, err
 	}
@@ -701,22 +734,25 @@ func createAction(_ context.Context, c *cli.Command) error {
 		PubKey:        flagString(c, "pubkey"),
 		Format:        c.String("format"),
 		Out:           flagString(c, "out"),
+		Check:         c.Bool("check"),
 		Stdout:        c.Root().Writer,
 		Stderr:        c.Root().ErrWriter,
 	}
 	app := flagString(c, "app")
 	bundle := flagString(c, "bundle")
 	path := storePath(c)
-	if app == "" {
-		return cmd.CreateForPlatform(opts)
+	var err error
+	switch {
+	case app == "":
+		err = cmd.CreateForPlatform(opts)
+	case bundle != "":
+		err = cmd.CreateForBundle(app, bundle, opts)
+	case path != "":
+		err = cmd.CreateForAppWithStore(app, path, opts)
+	default:
+		err = cmd.CreateForApp(app, opts)
 	}
-	if bundle != "" {
-		return cmd.CreateForBundle(app, bundle, opts)
-	}
-	if path != "" {
-		return cmd.CreateForAppWithStore(app, path, opts)
-	}
-	return cmd.CreateForApp(app, opts)
+	return pendingOrErr(err)
 }
 
 func diffCommand(st *runState) *cli.Command {

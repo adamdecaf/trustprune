@@ -216,6 +216,26 @@ func SetPrivilegeMode(nonInteractiveFlag, noEscalateFlag bool, command string) {
 	privilegePath = ""
 }
 
+// PrivilegeState is a snapshot of the privilege settings, for tests that
+// change them and restore them exactly afterwards.
+type PrivilegeState struct {
+	nonInteractive bool
+	noEscalate     bool
+	cmd            string
+	path           string
+}
+
+// SavePrivilegeState returns the current privilege settings.
+func SavePrivilegeState() PrivilegeState {
+	return PrivilegeState{nonInteractive, noEscalate, privilegeCmd, privilegePath}
+}
+
+// RestorePrivilegeState sets the privilege settings back to a snapshot from
+// SavePrivilegeState, without reading the environment again.
+func RestorePrivilegeState(s PrivilegeState) {
+	nonInteractive, noEscalate, privilegeCmd, privilegePath = s.nonInteractive, s.noEscalate, s.cmd, s.path
+}
+
 // SetPrivilegePath records the store path named in privilege errors.
 func SetPrivilegePath(path string) { privilegePath = path }
 

@@ -35,6 +35,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 )
 
@@ -445,5 +446,186 @@ func TestDarwinStore_AddDryRunDoesNotRunSecurity(t *testing.T) {
 	}
 	if strings.Contains(out, "already present") {
 		t.Fatalf("dry-run should stay a would-add plan, got %q", out)
+	}
+}
+
+func TestSplitDarwinAllowlist_SkipsDeniedRoots(t *testing.T) {
+	mk := func(cn string) *x509.Certificate {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(1),
+			Subject:      pkix.Name{CommonName: cn},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     time.Now().Add(24 * time.Hour),
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	keep, trusted, denied := mk("Keep CA"), mk("Trusted CA"), mk("Denied CA")
+	admin := darwinTrustPlist(darwinTrustEntry(denied, darwinSSLDenySetting))
+
+	al := allowlist.FromCertificates([]*x509.Certificate{keep})
+	kept, removed, _ := splitDarwinAllowlist([]*x509.Certificate{keep, trusted, denied}, darwinSSLDenials{admin: admin}, al)
+	if len(kept) != 1 || kept[0] != keep {
+		t.Fatalf("kept = %d certs, want the allowlisted root", len(kept))
+	}
+	if len(removed) != 1 || removed[0] != trusted {
+		t.Fatalf("removed = %d certs, want only the root without a Never Trust setting", len(removed))
+	}
+
+	t.Run("S/MIME-only deny is still planned", func(t *testing.T) {
+		admin := darwinTrustPlist(darwinTrustEntry(denied, darwinSMIMEDenySetting))
+		_, removed, _ := splitDarwinAllowlist([]*x509.Certificate{keep, trusted, denied}, darwinSSLDenials{admin: admin}, al)
+		if !containsCert(removed, denied) {
+			t.Fatal("a root denied only for S/MIME must still be planned for the SSL deny")
+		}
+	})
+
+	t.Run("same Common Name, different certificate", func(t *testing.T) {
+		other := mk("Trusted CA")
+		admin := darwinTrustPlist(darwinTrustEntry(other, darwinSSLDenySetting))
+		_, removed, _ := splitDarwinAllowlist([]*x509.Certificate{keep, trusted}, darwinSSLDenials{admin: admin}, al)
+		if !containsCert(removed, trusted) {
+			t.Fatal("a deny for a different certificate with the same Common Name must not skip this root")
+		}
+	})
+
+	t.Run("system deny counts, user-only deny does not", func(t *testing.T) {
+		system := darwinTrustPlist(darwinTrustEntry(denied, darwinSSLDenySetting))
+		_, removed, _ := splitDarwinAllowlist([]*x509.Certificate{denied}, darwinSSLDenials{system: system}, al)
+		if len(removed) != 0 {
+			t.Fatal("a system-domain SSL deny should be skipped")
+		}
+		// The user domain is never read, so a root with no admin or system
+		// entry is planned.
+		_, removed, _ = splitDarwinAllowlist([]*x509.Certificate{denied}, darwinSSLDenials{}, al)
+		if len(removed) != 1 {
+			t.Fatal("a root without an admin or system deny must be planned")
+		}
+	})
+
+	t.Run("already denied roots are listed separately", func(t *testing.T) {
+		admin := darwinTrustPlist(darwinTrustEntry(denied, darwinSSLDenySetting))
+		_, removed, already := splitDarwinAllowlist([]*x509.Certificate{keep, trusted, denied}, darwinSSLDenials{admin: admin}, al)
+		if len(already) != 1 || already[0] != denied || containsCert(removed, denied) {
+			t.Fatalf("already denied = %d, removed = %d; want the denied root only in already denied", len(already), len(removed))
+		}
+	})
+
+	t.Run("admin trust overrides a system deny", func(t *testing.T) {
+		admin := darwinTrustPlist(darwinTrustEntry(denied, darwinSSLTrustSetting))
+		system := darwinTrustPlist(darwinTrustEntry(denied, darwinSSLDenySetting))
+		_, removed, _ := splitDarwinAllowlist([]*x509.Certificate{denied}, darwinSSLDenials{admin: admin, system: system}, al)
+		if len(removed) != 1 {
+			t.Fatal("an admin trust setting overrides the system deny, so the root must be planned")
+		}
+	})
+}
+
+func containsCert(certs []*x509.Certificate, c *x509.Certificate) bool {
+	for _, x := range certs {
+		if x == c {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	darwinSSLPolicyData   = "KoZIhvdjZAED" // 1.2.840.113635.100.1.3
+	darwinSMIMEPolicyData = "KoZIhvdjZAEI" // 1.2.840.113635.100.1.8
+
+	darwinSSLDenySetting   = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data><key>kSecTrustSettingsPolicyName</key><string>sslServer</string><key>kSecTrustSettingsResult</key><integer>3</integer></dict>"
+	darwinSMIMEDenySetting = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSMIMEPolicyData + "</data><key>kSecTrustSettingsPolicyName</key><string>smime</string><key>kSecTrustSettingsResult</key><integer>3</integer></dict>"
+	darwinSSLTrustSetting  = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data><key>kSecTrustSettingsResult</key><integer>1</integer></dict>"
+	darwinAnyDenySetting   = "<dict><key>kSecTrustSettingsResult</key><integer>3</integer></dict>"
+	darwinSSLClientDenySet = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data><key>kSecTrustSettingsPolicyName</key><string>sslClient</string><key>kSecTrustSettingsResult</key><integer>3</integer></dict>"
+	darwinSSLTrustNoResult = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data></dict>"
+	darwinSSLUnspecified   = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data><key>kSecTrustSettingsResult</key><integer>4</integer></dict>"
+	darwinHostSSLDenySet   = "<dict><key>kSecTrustSettingsPolicy</key><data>" + darwinSSLPolicyData + "</data><key>kSecTrustSettingsPolicyString</key><string>example.com</string><key>kSecTrustSettingsResult</key><integer>3</integer></dict>"
+)
+
+func darwinTrustEntry(c *x509.Certificate, settings ...string) string {
+	return "<key>" + strings.ToUpper(certutil.GetHexSHA1Fingerprint(*c)) + "</key><dict><key>trustSettings</key><array>" + strings.Join(settings, "") + "</array></dict>"
+}
+
+func darwinTrustPlist(entries ...string) map[string]bool {
+	body := `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>trustList</key><dict>` + strings.Join(entries, "") + `</dict><key>trustVersion</key><integer>1</integer></dict></plist>`
+	m, err := parseDarwinTrustSettingsPlist([]byte(body))
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
+func TestParseDarwinTrustSettingsPlist(t *testing.T) {
+	mk := func() *x509.Certificate {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpl := &x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "Plist CA"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _ := x509.ParseCertificate(der)
+		return c
+	}
+	sslDeny, smimeDeny, anyDeny, hostDeny, trust := mk(), mk(), mk(), mk(), mk()
+	clientDeny, trustThenDeny, denyThenTrust, clientThenDeny := mk(), mk(), mk(), mk()
+	unspecifiedThenDeny, denyThenUnspecified, smimeThenUnspecifiedDeny := mk(), mk(), mk()
+	m := darwinTrustPlist(
+		darwinTrustEntry(sslDeny, darwinSSLDenySetting),
+		darwinTrustEntry(smimeDeny, darwinSMIMEDenySetting),
+		darwinTrustEntry(anyDeny, darwinAnyDenySetting),
+		darwinTrustEntry(hostDeny, darwinHostSSLDenySet),
+		darwinTrustEntry(trust, darwinSSLTrustSetting),
+		darwinTrustEntry(clientDeny, darwinSSLClientDenySet),
+		darwinTrustEntry(trustThenDeny, darwinSSLTrustSetting, darwinAnyDenySetting),
+		darwinTrustEntry(denyThenTrust, darwinSSLDenySetting, darwinSSLTrustSetting),
+		darwinTrustEntry(clientThenDeny, darwinSSLClientDenySet, darwinSSLDenySetting),
+		darwinTrustEntry(unspecifiedThenDeny, darwinSSLUnspecified, darwinAnyDenySetting),
+		darwinTrustEntry(denyThenUnspecified, darwinSSLDenySetting, darwinSSLUnspecified),
+		darwinTrustEntry(smimeThenUnspecifiedDeny, darwinSMIMEDenySetting, darwinSSLUnspecified, darwinAnyDenySetting),
+	)
+	d := darwinSSLDenials{admin: m}
+	for _, tc := range []struct {
+		name string
+		c    *x509.Certificate
+		want bool
+	}{
+		{"ssl deny", sslDeny, true},
+		{"smime deny", smimeDeny, false},
+		{"deny for every policy", anyDeny, true},
+		{"ssl deny limited to a host", hostDeny, false},
+		{"ssl trust", trust, false},
+		{"sslClient deny", clientDeny, false},
+		{"SSL trust before a deny", trustThenDeny, false},
+		{"SSL deny before a trust", denyThenTrust, true},
+		{"sslClient deny before an sslServer deny", clientThenDeny, true},
+		{"SSL Unspecified before a deny", unspecifiedThenDeny, false},
+		{"SSL deny before an Unspecified", denyThenUnspecified, true},
+		{"S/MIME deny, then SSL Unspecified before a deny", smimeThenUnspecifiedDeny, false},
+		{"no entry", mk(), false},
+	} {
+		if got := d.sslDenied(tc.c); got != tc.want {
+			t.Errorf("%s: sslDenied = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if _, err := parseDarwinTrustSettingsPlist([]byte("not a plist")); err == nil {
+		t.Error("garbage should not parse")
 	}
 }

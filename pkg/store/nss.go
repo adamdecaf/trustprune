@@ -590,9 +590,19 @@ func (s nssStore) Remove(al allowlist.Allowlist) error {
 	var removed []*x509.Certificate
 	var details []dryRunDetail
 	var extras []string
+	// alreadyDistrusted lists certificates that are not allowlisted and are
+	// already p,p,p. They are present in the store, so an allowlist
+	// fingerprint that names one is not unmatched, but nothing changes.
+	var alreadyDistrusted []*x509.Certificate
 	for i := range items {
 		if al.MatchesAll(items[i].certs) {
 			kept = append(kept, items[i].certs...)
+			continue
+		}
+		if items[i].alreadyDistrusted() {
+			// Already distrusted: nothing to change, so it is neither kept
+			// nor planned again. A second allowlist run plans no work.
+			alreadyDistrusted = append(alreadyDistrusted, items[i].certs...)
 			continue
 		}
 		if items[i].builtinOnly {
@@ -603,13 +613,13 @@ func (s nssStore) Remove(al allowlist.Allowlist) error {
 			details = append(details, dryRunCertLine(fmt.Sprintf("distrust %s (nick %s)", formatCertLine(items[i].certs[j]), items[i].nick), items[i].certs[j]))
 		}
 	}
-	if finishAllowlist(al, s.nssType, s.foundCertdbLocation, kept, removed, nil, extras, details) {
+	if finishAllowlist(al, s.nssType, s.foundCertdbLocation, kept, removed, nil, extras, details, alreadyDistrusted) {
 		return nil
 	}
 
 	// Remove trust from each cert if needed.
 	for i := range items {
-		if al.MatchesAll(items[i].certs) {
+		if al.MatchesAll(items[i].certs) || items[i].alreadyDistrusted() {
 			continue
 		}
 
@@ -962,6 +972,24 @@ func (c certdbItem) trustedForSSL() bool {
 	// or other attributes which may limit, but not explicitly remove trust
 	// in regards to SSL/TLS communication.
 	return !strings.Contains(parts[0], "p")
+}
+
+// alreadyDistrusted reports whether the item already has the trust flags
+// allowlist sets, p,p,p: prohibited for SSL, email, and object signing. An
+// item prohibited only for SSL, such as p,C,C, is still planned, because
+// allowlist would rewrite it to p,p,p. Flags that do not parse are not
+// treated as distrusted, so allowlist still plans to distrust that item.
+func (c certdbItem) alreadyDistrusted() bool {
+	parts := strings.Split(c.trustAttrs, ",")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, p := range parts {
+		if !strings.Contains(p, "p") {
+			return false
+		}
+	}
+	return true
 }
 
 // certutilRun executes certutil. bin is the resolved executable, or "certutil"

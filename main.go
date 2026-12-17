@@ -36,6 +36,10 @@ const Version = "1.1.0"
 
 const usageExitCode = 2
 
+// pendingExitCode is the status of allowlist --check and create --check when
+// changes are pending. 4 is reserved for a failed rollback.
+const pendingExitCode = 3
+
 // runMu serializes in-process run() calls because urfave v3's HelpPrinter
 // and OsExiter are package globals. CLI tests exec a binary, so they do not
 // contend; this keeps a future in-process parallel test from racing.
@@ -657,6 +661,27 @@ type differExit struct{}
 
 func (differExit) Error() string { return "" }
 func (differExit) ExitCode() int { return 1 }
+
+// pendingExit is the "changes pending" status of allowlist --check and
+// create --check. The report is already on stdout, so the message is empty
+// and finishRun adds no ERROR: line.
+type pendingExit struct{}
+
+func (pendingExit) Error() string { return "" }
+func (pendingExit) ExitCode() int { return pendingExitCode }
+
+// pendingOrErr maps cmd.ErrChangesPending to pendingExit and
+// cmd.CheckUsageError to a usage error. Other errors pass through.
+func pendingOrErr(err error) error {
+	if errors.Is(err, cmd.ErrChangesPending) {
+		return pendingExit{}
+	}
+	var cu cmd.CheckUsageError
+	if errors.As(err, &cu) {
+		return errUsage(cu.Error())
+	}
+	return err
+}
 
 type usageErr struct {
 	msg string
