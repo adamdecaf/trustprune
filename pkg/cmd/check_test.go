@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -325,7 +326,9 @@ func TestAllowlistCheck_ConcurrentChecksWithoutDryRunWriteNothing(t *testing.T) 
 			<-start
 			for range 5 {
 				if err := AllowlistForAppWithStore("certifi", bundles[i], alPaths[i], allowlist.FetchOptions{}, io.Discard); !errors.Is(err, ErrChangesPending) {
-					errs[i] = err
+					// Always record a non-nil error, so an unexpected nil
+					// result is reported too.
+					errs[i] = fmt.Errorf("check %d: err=%v, want ErrChangesPending", i, err) //nolint:errorlint // diagnostic text, not a wrapped error
 					return
 				}
 			}

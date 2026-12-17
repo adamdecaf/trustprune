@@ -38,14 +38,21 @@ var (
 // that goroutine, and the allowlist stats recorded there are kept apart from
 // other goroutines. The process-wide dry-run setting is not changed. Store
 // code runs on the calling goroutine, so the scope covers the whole call.
+// Scopes can nest: ending an inner scope restores the outer one.
 func BeginAllowlistCheck() func() {
 	id := goroutineID()
 	checkScopesMu.Lock()
+	prev := checkScopes[id]
 	checkScopes[id] = &checkScope{}
 	checkScopesMu.Unlock()
 	return func() {
 		checkScopesMu.Lock()
-		delete(checkScopes, id)
+		if prev != nil {
+			// A nested check ends: the outer scope and its stats stay.
+			checkScopes[id] = prev
+		} else {
+			delete(checkScopes, id)
+		}
 		checkScopesMu.Unlock()
 	}
 }
