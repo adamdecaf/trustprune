@@ -15,6 +15,7 @@
 package store
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,26 +23,23 @@ import (
 	"testing"
 )
 
-// A backup is a copy of a store the operator may not control. Symlinks at
-// the old fixed temp name or at the manifest name must not redirect the
-// manifest write, and a copied manifest name must not be read as ours.
-func TestWriteBackupManifest_DoesNotFollowCopiedSymlinks(t *testing.T) {
+// The manifest is written beside the backup, never inside the copied store
+// data. A symlink planted at the manifest name must not redirect the write,
+// and a copied store file with the manifest name is never read as ours.
+func TestWriteBackupManifest_DoesNotFollowSymlinks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks need extra privileges on Windows")
 	}
 	victims := t.TempDir()
-	victimTmp := filepath.Join(victims, "tmp-victim")
 	victimManifest := filepath.Join(victims, "manifest-victim")
-	for _, v := range []string{victimTmp, victimManifest} {
-		if err := os.WriteFile(v, []byte("keep me\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	backup := t.TempDir()
-	if err := os.Symlink(victimTmp, filepath.Join(backup, BackupManifestName+".tmp")); err != nil {
+	if err := os.WriteFile(victimManifest, []byte("keep me\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(victimManifest, filepath.Join(backup, BackupManifestName)); err != nil {
+	backup := filepath.Join(t.TempDir(), "trustprune-backup-20261216T053005Z")
+	if err := os.Mkdir(backup, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victimManifest, dirManifestPath(backup)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -54,19 +52,17 @@ func TestWriteBackupManifest_DoesNotFollowCopiedSymlinks(t *testing.T) {
 	if err := WriteBackupManifest(backup, NewBackupManifest(id, contentHash(id, nil), 0)); err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []string{victimTmp, victimManifest} {
-		if b, err := os.ReadFile(v); err != nil || string(b) != "keep me\n" {
-			t.Fatalf("%s changed: %q %v", v, b, err)
-		}
+	if b, err := os.ReadFile(victimManifest); err != nil || string(b) != "keep me\n" {
+		t.Fatalf("%s changed: %q %v", victimManifest, b, err)
 	}
-	st, err := os.Lstat(filepath.Join(backup, BackupManifestName))
+	st, err := os.Lstat(dirManifestPath(backup))
 	if err != nil || !st.Mode().IsRegular() {
 		t.Fatalf("manifest is not a regular file: %v", err)
 	}
 	if _, err := ReadBackupManifest(backup); err != nil {
 		t.Fatal(err)
 	}
-	ents, err := os.ReadDir(backup)
+	ents, err := os.ReadDir(filepath.Dir(backup))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,20 +71,65 @@ func TestWriteBackupManifest_DoesNotFollowCopiedSymlinks(t *testing.T) {
 			t.Fatalf("temp file left behind: %s", e.Name())
 		}
 	}
+	if ents, _ := os.ReadDir(backup); len(ents) != 0 {
+		t.Fatalf("manifest write added files to the backup payload: %v", ents)
+	}
+}
+
+// A store can hold a file named trustprune-backup.json. Copied into a
+// backup, it is store data: it is neither read as the manifest nor removed
+// or replaced when the real manifest is written.
+func TestReadBackupManifest_IgnoresCopiedPayloadFile(t *testing.T) {
+	backup := filepath.Join(t.TempDir(), "trustprune-backup-20261216T053005Z")
+	if err := os.Mkdir(backup, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	id := NewBackupIdentity("openssl", t.TempDir())
+	forged, err := json.Marshal(NewBackupManifest(id, contentHash(id, nil), 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(backup, BackupManifestName)
+	if err := os.WriteFile(copied, forged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := ReadBackupManifest(backup); !os.IsNotExist(err) {
+		t.Fatalf("copied store file read as a manifest: %+v %v", m, err)
+	}
+	other := NewBackupIdentity("openssl", t.TempDir())
+	if err := WriteBackupManifest(backup, NewBackupManifest(other, contentHash(other, nil), 0)); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(copied); err != nil || string(b) != string(forged) {
+		t.Fatalf("copied store file changed: %v", err)
+	}
+	m, err := ReadBackupManifest(backup)
+	if err != nil || !other.matches(m) {
+		t.Fatalf("manifest %+v %v", m, err)
+	}
+	if err := RemoveBackupManifest(backup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(copied); err != nil {
+		t.Fatalf("removing the manifest removed store data: %v", err)
+	}
 }
 
 func TestRemoveBackupManifest(t *testing.T) {
-	backup := t.TempDir()
+	backup := filepath.Join(t.TempDir(), "trustprune-backup-20261216T053005Z")
+	if err := os.Mkdir(backup, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := RemoveBackupManifest(backup); err != nil {
 		t.Fatalf("no manifest: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(backup, BackupManifestName), []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(dirManifestPath(backup), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := RemoveBackupManifest(backup); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(filepath.Join(backup, BackupManifestName)); !os.IsNotExist(err) {
-		t.Fatalf("copied manifest name left: %v", err)
+	if _, err := os.Lstat(dirManifestPath(backup)); !os.IsNotExist(err) {
+		t.Fatalf("manifest left: %v", err)
 	}
 }

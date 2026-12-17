@@ -785,7 +785,7 @@ func linuxBackupHasFiles(dir, dst string) error {
 		if info.IsDir() {
 			return nil
 		}
-		if isBackupSourceSidecar(info.Name()) {
+		if isBackupSourceRecordName(info.Name()) {
 			return nil
 		}
 		found = true
@@ -850,10 +850,6 @@ func (s linuxStore) Restore(where string) error {
 	}
 	err = linuxMirrorDir(dir, tmp)
 	if err != nil {
-		_ = os.RemoveAll(tmp)
-		return err
-	}
-	if err := dropBackupManifest(tmp); err != nil {
 		_ = os.RemoveAll(tmp)
 		return err
 	}

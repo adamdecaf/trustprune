@@ -15,6 +15,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -166,12 +167,21 @@ func TestPruneBackups_JavaRemovesBckBeforeItsRecord(t *testing.T) {
 	}
 	old := mk("1765000000", 0)
 	newest := mk("1765000100", 1)
-	// The old backup's .source cannot be removed (a non-empty directory
-	// stands in for an I/O failure). The .bck must already be gone, so no
-	// restorable file is left without its record.
-	if err := os.MkdirAll(filepath.Join(old+nssBackupSourceSuffix, "stuck"), 0o700); err != nil {
+	// The old backup's .source cannot be removed (an injected I/O failure).
+	// The .bck must already be gone, so no restorable file is left without
+	// its record.
+	if err := os.WriteFile(old+nssBackupSourceSuffix, []byte(id.Path+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	stuck := true
+	orig := javaSidecarRemove
+	javaSidecarRemove = func(p string) error {
+		if stuck && p == old+nssBackupSourceSuffix {
+			return errors.New("injected removal failure")
+		}
+		return orig(p)
+	}
+	t.Cleanup(func() { javaSidecarRemove = orig })
 	if _, err := PruneBackups(fakeSaver{latest: newest}, id, 1, false); err == nil {
 		t.Fatal("expected the stuck .source to fail removal")
 	}
@@ -188,12 +198,7 @@ func TestPruneBackups_JavaRemovesBckBeforeItsRecord(t *testing.T) {
 		t.Fatal("name of a half-removed backup must stay taken")
 	}
 
-	if err := os.RemoveAll(old + nssBackupSourceSuffix); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(old+nssBackupSourceSuffix, []byte(id.Path+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	stuck = false
 	// While the marker is fresh another run leaves the sidecars alone: the
 	// cleanup that holds it may still be working.
 	if _, err := PruneBackups(fakeSaver{latest: newest}, id, 1, false); err != nil {

@@ -156,21 +156,23 @@ func backupCheckError(label string, err error) error {
 // copies cannot be hashed (macOS, NSS) fall back to hashing the live store
 // again after the copy. Either way, nothing is written on a mismatch. A store
 // that did not report the backup it created gets no manifest rather than one
-// guessed from a later lookup. Problems are warnings: the backup itself
-// succeeded.
+// guessed from a later lookup. Problems are printed as warnings, since the
+// backup itself was written. The returned error is non-nil when the backup
+// could not be verified as a copy of the store before the copy;
+// allowlist --backup then stops before changing the store.
 func stampBackup(w io.Writer, s store.Lister, id store.BackupIdentity, created, hash string, count int) error {
 	if created == "" {
 		fmt.Fprintf(w, "WARNING: the %s backup did not report its path, so it has no manifest\n", id.Type)
 		return nil
 	}
-	// A file with the manifest name copied from the store is store data,
-	// and may hold certificates, so it is kept and no manifest is written.
-	if occupied, err := store.BackupManifestNameTaken(created); err != nil {
-		fmt.Fprintf(w, "WARNING: can't check the manifest name in %s, so it has no manifest: %v\n", created, err)
-		return nil
-	} else if occupied {
-		fmt.Fprintf(w, "WARNING: %s contains a copied %s, which is kept, so the backup has no manifest\n", created, store.BackupManifestName)
-		return nil
+	// The manifest sits next to the backup, never inside it, so a copied
+	// store file of any name is kept as store data. A manifest left at
+	// that place by an earlier backup of the same name never describes
+	// this one, so it goes first: on a mismatch below the backup then has
+	// no manifest at all.
+	if err := store.RemoveBackupManifest(created); err != nil {
+		fmt.Fprintf(w, "WARNING: can't clear an old manifest for %s, so it has no manifest: %v\n", created, err)
+		return fmt.Errorf("can't clear an old manifest for %s: %w", created, err)
 	}
 	saved, _, err := store.BackupContentHash(s, id, created)
 	switch {
@@ -182,7 +184,7 @@ func stampBackup(w io.Writer, s store.Lister, id store.BackupIdentity, created, 
 		}
 	case err != nil:
 		fmt.Fprintf(w, "WARNING: can't hash the saved %s backup, so %s has no manifest: %v\n", id.Type, created, err)
-		return nil
+		return fmt.Errorf("can't verify the saved %s backup %s: %w", id.Type, created, err)
 	case saved != hash:
 		fmt.Fprintf(w, "WARNING: the %s store changed while it was being backed up (the saved copy differs), so %s has no manifest\n", id.Type, created)
 		return fmt.Errorf("the saved %s backup %s differs from the store before the copy, so it is not a verified copy of it", id.Type, created)

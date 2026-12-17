@@ -440,7 +440,7 @@ func readJavaBackupSource(backup string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(b)), nil
+	return sourceRecordPath(b), nil
 }
 
 // checkJavaBackupSource refuses a restore whose backup was taken from a

@@ -9,44 +9,39 @@ import (
 )
 
 // javaCleanupLockName is the lock file in a Java backup folder. Cleanup,
-// recovery of a stale removal, and Java backup name allocation take an
-// exclusive lock on it, held until the operation finishes or the process
-// exits. The OS releases it when the process ends, so a crashed cleanup
+// recovery of a stale removal, --keep removal of a .bck, and Java backup name
+// allocation take an exclusive lock on it, held until the operation
+// finishes. The OS releases it when the process ends, so a crashed cleanup
 // never blocks recovery. The file is never removed, because removing it
 // would let two runs lock different files.
 const javaCleanupLockName = ".trustprune-java-cleanup.lock"
 
-// javaCleanupLocks lets one process take the lock again while it holds it.
-// flock and LockFileEx belong to the open file, so a second open in the same
-// process would otherwise wait on itself.
-var javaCleanupLocks = struct {
-	mu   sync.Mutex
-	held map[string]int
-}{held: map[string]int{}}
+// javaCleanupLockWait bounds how long a run waits for another process to
+// release the lock.
+var javaCleanupLockWait = 30 * time.Second
 
-// lockJavaCleanup takes the Java cleanup lock for the backup folder dir and
-// returns the function that releases it.
+// javaCleanupMutexes holds one mutex per Java backup folder. The OS lock
+// (flock, LockFileEx) belongs to an open file, so on its own it would not
+// keep two goroutines of one process apart; the mutex does, and only its
+// holder takes the OS lock. The lock is not reentrant: code that already
+// holds it calls the *Locked helpers.
+var javaCleanupMutexes sync.Map // map[string]*sync.Mutex
+
+// lockJavaCleanup takes the Java cleanup lock for the backup folder dir: the
+// folder's mutex, then the OS lock on its lock file. It returns the function
+// that releases both. Calling that function more than once is harmless.
 func lockJavaCleanup(dir string) (func(), error) {
-	key, err := filepath.Abs(dir)
-	if err != nil {
-		key = dir
-	}
-	javaCleanupLocks.mu.Lock()
-	if javaCleanupLocks.held[key] > 0 {
-		javaCleanupLocks.held[key]++
-		javaCleanupLocks.mu.Unlock()
-		return func() {
-			javaCleanupLocks.mu.Lock()
-			javaCleanupLocks.held[key]--
-			javaCleanupLocks.mu.Unlock()
-		}, nil
-	}
+	key := pathKey(dir)
+	mv, _ := javaCleanupMutexes.LoadOrStore(key, &sync.Mutex{})
+	mu := mv.(*sync.Mutex)
+	mu.Lock()
+
 	f, err := os.OpenFile(filepath.Join(dir, javaCleanupLockName), os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // a fixed name in a trustprune backup directory
 	if err != nil {
-		javaCleanupLocks.mu.Unlock()
+		mu.Unlock()
 		return nil, err
 	}
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(javaCleanupLockWait)
 	for {
 		err = tryLockFile(f)
 		if err == nil {
@@ -54,21 +49,17 @@ func lockJavaCleanup(dir string) (func(), error) {
 		}
 		if time.Now().After(deadline) {
 			_ = f.Close()
-			javaCleanupLocks.mu.Unlock()
+			mu.Unlock()
 			return nil, errors.New("timed out waiting for another trustprune run to finish cleaning Java backups in " + dir)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	javaCleanupLocks.held[key] = 1
-	javaCleanupLocks.mu.Unlock()
+	var once sync.Once
 	return func() {
-		javaCleanupLocks.mu.Lock()
-		defer javaCleanupLocks.mu.Unlock()
-		javaCleanupLocks.held[key]--
-		if javaCleanupLocks.held[key] == 0 {
-			delete(javaCleanupLocks.held, key)
+		once.Do(func() {
 			unlockFile(f)
 			_ = f.Close()
-		}
+			mu.Unlock()
+		})
 	}, nil
 }

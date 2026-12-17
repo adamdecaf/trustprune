@@ -12,7 +12,8 @@ import (
 
 // A store directory can hold a file named trustprune-backup.json, which the
 // backup copies. Stamping the backup must keep that copy, because it may
-// hold certificates. The backup then gets no manifest of its own.
+// hold certificates. The manifest is written beside the backup, so the
+// backup is still stamped and can satisfy --if-changed and --keep.
 func TestBackup_KeepsCopiedManifestName(t *testing.T) {
 	_, backups := certifiBackupEnv(t)
 	pem, err := os.ReadFile(filepath.Join("..", "..", "testdata", "example.crt"))
@@ -48,10 +49,22 @@ func TestBackup_KeepsCopiedManifestName(t *testing.T) {
 	if !bytes.Equal(got, pem) {
 		t.Fatalf("copied %s was replaced or removed:\n%s", store.BackupManifestName, got)
 	}
-	if !strings.Contains(stderr, "which is kept") {
+	if strings.Contains(stderr, "warning") {
 		t.Fatalf("stderr %q", stderr)
 	}
-	if n := len(trustpruneBackups(t, backups)); n != 1 {
-		t.Fatalf("backups: %d", n)
+	all := trustpruneBackups(t, backups)
+	if len(all) != 1 {
+		t.Fatalf("backups: %v", all)
+	}
+	if _, err := store.ReadBackupManifest(all[0]); err != nil {
+		t.Fatalf("backup holding a copied %s has no manifest: %v", store.BackupManifestName, err)
+	}
+	// The stamped backup matches the store, so --if-changed adds nothing.
+	store.SetAfterBackupHook(nil)
+	captureStdout(t, func() error {
+		return BackupForAppWithFileOpts("certifi", bundle, BackupOptions{IfChanged: true})
+	})
+	if got := trustpruneBackups(t, backups); len(got) != 1 {
+		t.Fatalf("--if-changed made another backup: %v", got)
 	}
 }

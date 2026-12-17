@@ -356,7 +356,7 @@ func readNSSBackupSource(src string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(b)), nil
+	return sourceRecordPath(b), nil
 }
 
 // checkNSSBackupSource refuses a restore whose backup was taken from a
@@ -542,8 +542,8 @@ func nssAllowlistTarget(s Informer, app string) (nssType, storePath string, ok b
 	if info == nil {
 		return "", "", false
 	}
-	storePath = strings.TrimSpace(info.Path)
-	return app, storePath, storePath != ""
+	storePath = info.Path
+	return app, storePath, strings.TrimSpace(storePath) != ""
 }
 
 func (s nssStore) GetInfo() *Info {

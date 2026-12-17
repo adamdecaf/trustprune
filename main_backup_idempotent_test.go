@@ -61,7 +61,8 @@ func TestCLI_BackupIfChangedAndKeep(t *testing.T) {
 	if len(backups) != 1 {
 		t.Fatalf("backups after 10 runs: %v", backups)
 	}
-	if _, err := os.Stat(filepath.Join(dir, backups[0], "trustprune-backup.json")); err != nil {
+	// The manifest sits beside the backup directory, not inside it.
+	if _, err := os.Stat(filepath.Join(dir, "."+backups[0]+".trustprune-backup.json")); err != nil {
 		t.Fatal(err)
 	}
 

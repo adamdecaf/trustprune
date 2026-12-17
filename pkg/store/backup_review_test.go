@@ -1,0 +1,281 @@
+// Copyright 2026 Adam Shannon
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package store
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A newer backup whose manifest names another store but whose source record
+// names this one is of unknown ownership. It decides with no match instead
+// of being passed over for an older matching backup.
+func TestLatestBackupMatches_ManifestAndRecordConflictIsUnknown(t *testing.T) {
+	profA := t.TempDir()
+	profB := t.TempDir()
+	a := NewBackupIdentity("poppler", profA)
+	b := NewBackupIdentity("poppler", profB)
+	t0 := time.Date(2026, 12, 16, 5, 0, 0, 0, time.UTC)
+	parent := t.TempDir()
+
+	older := writeTestBackup(t, parent, "trustprune-backup-20261216T050000Z", a, t0)
+	writeSourceRecord(t, older, profA)
+	conflict := writeTestBackup(t, parent, "trustprune-backup-20261216T050100Z", b, t0.Add(time.Minute))
+	writeSourceRecord(t, conflict, profA)
+
+	latest, ok, err := LatestBackupMatches(fakeSaver{latest: conflict}, a, contentHash(a, nil))
+	if err != nil || ok || latest != conflict {
+		t.Fatalf("latest=%q ok=%v err=%v, want the conflicting backup to decide with no match", latest, ok, err)
+	}
+}
+
+// A source record that exists but cannot be read does not establish
+// ownership, so --keep never removes that backup.
+func TestPruneBackups_UnreadableSourceRecordIsNotOwned(t *testing.T) {
+	id := NewBackupIdentity("certifi", "/x/cacert.pem")
+	parent := t.TempDir()
+	t0 := time.Date(2026, 12, 16, 5, 0, 0, 0, time.UTC)
+	old := writeTestBackup(t, parent, "trustprune-backup-20261216T050000Z", id, t0)
+	// A directory where the record should be cannot be read as one.
+	if err := os.Mkdir(filepath.Join(old, nssBackupSourceName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	newest := writeTestBackup(t, parent, "trustprune-backup-20261216T050100Z", id, t0.Add(time.Minute))
+	if sourceRecordFor(old, id.Path) != recordUnreadable {
+		t.Fatal("expected an unreadable source record")
+	}
+	removed, err := PruneBackups(fakeSaver{latest: newest}, id, 1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) != 0 {
+		t.Fatalf("removed %v", removed)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("backup with an unreadable record was removed: %v", err)
+	}
+}
+
+// When the newest backup is in the read-only legacy tree (for example a
+// future-dated one), --keep prunes the primary tree, where new backups are
+// written, and leaves the legacy tree alone.
+func TestPruneBackupsOpts_LegacyNewestPrunesPrimaryTree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", t.TempDir())
+	} else {
+		t.Setenv("HOME", t.TempDir())
+	}
+	home := os.Getenv("HOME")
+	if runtime.GOOS == "windows" {
+		home = os.Getenv("USERPROFILE")
+	}
+	legacy := filepath.Join(legacyBackupParent(home), "certifi")
+	primary := filepath.Join(primaryBackupParent(home), "certifi")
+	id := NewBackupIdentity("certifi", "/x/cacert.pem")
+	t0 := time.Date(2026, 12, 16, 5, 0, 0, 0, time.UTC)
+	future := writeTestBackup(t, legacy, "trustprune-backup-20991231T000000Z", id, t0.Add(24*time.Hour))
+	p1 := writeTestBackup(t, primary, "trustprune-backup-20261216T050000Z", id, t0)
+	p2 := writeTestBackup(t, primary, "trustprune-backup-20261216T050100Z", id, t0.Add(time.Minute))
+	p3 := writeTestBackup(t, primary, "trustprune-backup-20261216T050200Z", id, t0.Add(2*time.Minute))
+
+	s := fakeSaver{latest: future}
+	preview, err := PruneBackupsOpts(s, id, 1, PruneOptions{DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, err := PruneBackupsOpts(s, id, 1, PruneOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(preview, ",") != strings.Join(removed, ",") {
+		t.Fatalf("preview %v, removed %v", preview, removed)
+	}
+	if len(removed) != 2 {
+		t.Fatalf("removed %v, want the two older primary backups", removed)
+	}
+	for _, p := range []string{p1, p2} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s not pruned: %v", p, err)
+		}
+	}
+	for _, p := range []string{p3, future} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s removed: %v", p, err)
+		}
+	}
+}
+
+// Store paths may end in spaces. Source records and path keys keep them, so
+// "/x/path " and "/x/path" are different stores.
+func TestSourceRecordPath_KeepsTrailingSpaces(t *testing.T) {
+	if got := sourceRecordPath([]byte("/x/path \n")); got != "/x/path " {
+		t.Fatalf("record %q", got)
+	}
+	if got := sourceRecordPath([]byte("/x/path\r\n")); got != "/x/path" {
+		t.Fatalf("record %q", got)
+	}
+	if got := sourceRecordPath([]byte(" \n")); got != "" {
+		t.Fatalf("blank record %q", got)
+	}
+	if runtime.GOOS == "windows" {
+		return // Windows drops trailing spaces from names itself.
+	}
+	if got := CanonicalStorePath("/x/path "); !strings.HasSuffix(got, "path ") {
+		t.Fatalf("canonical %q lost its trailing space", got)
+	}
+	if samePath("/x/path ", "/x/path") {
+		t.Fatal("paths differing by a trailing space compared equal")
+	}
+	backup := t.TempDir()
+	writeSourceRecord(t, backup, "/x/path ")
+	if got := sourceRecordFor(backup, "/x/path"); got != recordDisagrees {
+		t.Fatalf("record for another path: %v", got)
+	}
+	if got := sourceRecordFor(backup, "/x/path "); got != recordAgrees {
+		t.Fatalf("record for the same path: %v", got)
+	}
+}
+
+// When links are followed (as on FreeBSD), a symlink to a directory is
+// refused with a clear error rather than failing to read it as a file.
+func TestTreeTrustEntries_RefusesDirectorySymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	dir := t.TempDir()
+	target := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(dir, "certs")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := treeTrustEntries(dir, "store", true, false, nil)
+	if err == nil || !strings.Contains(err.Error(), "refusing to follow directory symlink") {
+		t.Fatalf("err %v", err)
+	}
+	// Without following links it is hashed as a link.
+	if _, err := treeTrustEntries(dir, "store", false, false, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A cleanup that stopped after renaming its marker to "recovering" is
+// finished by the next run: the leftover record, manifest, and marker of a
+// .bck that is already gone are removed.
+func TestRemoveOrphanSidecars_FinishesRecoveringMarker(t *testing.T) {
+	id := NewBackupIdentity("java", "/jdk/lib/security/cacerts")
+	dir := t.TempDir()
+	bck := filepath.Join(dir, "cacerts-1700000000.bck")
+	leftovers := []string{bck + javaRecoveringSuffix, bck + nssBackupSourceSuffix, bck + backupManifestSidecarSuffix}
+	for _, p := range leftovers {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := removeOrphanSidecars(dir, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range leftovers {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s left behind: %v", p, err)
+		}
+	}
+	if javaBackupNameTaken(bck) {
+		t.Fatal("name still taken after recovery finished")
+	}
+}
+
+// Two callers in one process are kept apart: the second waits for the first
+// to release the lock instead of being treated as nested.
+func TestJavaCleanupLock_ExcludesGoroutines(t *testing.T) {
+	dir := t.TempDir()
+	unlockA, err := lockJavaCleanup(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan func(), 1)
+	go func() {
+		unlockB, err := lockJavaCleanup(dir)
+		if err != nil {
+			t.Error(err)
+			got <- func() {}
+			return
+		}
+		got <- unlockB
+	}()
+	select {
+	case unlockB := <-got:
+		unlockB()
+		unlockA()
+		t.Fatal("second caller took the lock while the first held it")
+	case <-time.After(200 * time.Millisecond):
+	}
+	unlockA()
+	select {
+	case unlockB := <-got:
+		unlockB()
+	case <-time.After(5 * time.Second):
+		t.Fatal("second caller did not get the lock after release")
+	}
+}
+
+// Releasing the lock frees the OS file lock, whatever order callers release
+// in, and a repeated release is harmless.
+func TestJavaCleanupLock_ReleaseFreesFileLock(t *testing.T) {
+	old := javaCleanupLockWait
+	javaCleanupLockWait = 500 * time.Millisecond
+	t.Cleanup(func() { javaCleanupLockWait = old })
+
+	dir := t.TempDir()
+	unlockA, err := lockJavaCleanup(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan func(), 1)
+	go func() {
+		u, err := lockJavaCleanup(dir)
+		if err != nil {
+			t.Error(err)
+			u = func() {}
+		}
+		done <- u
+	}()
+	unlockA()
+	unlockA()
+	unlockB := <-done
+	unlockB()
+	unlockB()
+
+	// Another open file description (as another process would have) can
+	// take the OS lock right away.
+	f, err := os.OpenFile(filepath.Join(dir, javaCleanupLockName), os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := tryLockFile(f); err != nil {
+		t.Fatalf("file lock still held after every caller released: %v", err)
+	}
+	unlockFile(f)
+
+	// And the lock can be taken again in this process.
+	u, err := lockJavaCleanup(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u()
+}

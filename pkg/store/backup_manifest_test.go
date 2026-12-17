@@ -18,6 +18,7 @@ import (
 	"crypto/x509"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -195,12 +196,22 @@ func TestBackupNameKeyOrder(t *testing.T) {
 		t.Fatal("collision suffixes are not ordered numerically")
 	}
 	// The legacy unix name for the same second sorts before the new name.
-	legacy := "1765863005"
+	legacy := strconv.FormatInt(time.Date(2026, 12, 16, 5, 30, 5, 0, time.UTC).Unix(), 10)
+	if legacy != "1797399005" {
+		t.Fatalf("legacy fixture %s is not the same second as %s", legacy, base)
+	}
 	if k(base) <= k(legacy) {
 		t.Fatal("new name did not sort after the legacy name for the same second")
 	}
 	if k("trustprune-backup-20261216T053006Z") <= k(base+"-999") {
 		t.Fatal("a later second did not sort after every earlier suffix")
+	}
+	// Suffixes above the allocator's limit are not backup names, so a
+	// hand-made name never outranks a backup from a later second.
+	for _, bad := range []string{base + "-1000", base + "-1002"} {
+		if _, ok := backupNameKey(bad); ok {
+			t.Fatalf("%s parsed as a backup name", bad)
+		}
 	}
 	got := pickLatestBackupName([]string{base, base + "-10", base + "-9", legacy})
 	if got != base+"-10" {
@@ -318,7 +329,7 @@ func TestBackupManifestRoundTrip(t *testing.T) {
 		t.Fatalf("manifest %+v", m)
 	}
 	// A manifest from a future schema is not trusted.
-	if err := os.WriteFile(filepath.Join(dir, BackupManifestName), []byte(`{"manifest_version":2}`), 0o600); err != nil {
+	if err := os.WriteFile(dirManifestPath(dir), []byte(`{"manifest_version":2}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ReadBackupManifest(dir); err == nil {
@@ -335,8 +346,12 @@ func TestBackupManifestRoundTrip(t *testing.T) {
 	if _, err := os.Stat(f + ".trustprune-backup.json"); err != nil {
 		t.Fatal(err)
 	}
-	if !isBackupSourceSidecar(filepath.Base(f)+".trustprune-backup.json") || !isBackupSourceSidecar(BackupManifestName) {
+	if !isBackupSourceSidecar(filepath.Base(f) + ".trustprune-backup.json") {
 		t.Fatal("manifests must not be picked as backups")
+	}
+	// A store file that merely has the manifest name is store data.
+	if isBackupSourceSidecar(BackupManifestName) {
+		t.Fatal("a copied store file named like a manifest was treated as a sidecar")
 	}
 }
 
@@ -396,7 +411,7 @@ func TestPruneBackupsKeepAndDryRun(t *testing.T) {
 	if err := os.MkdirAll(badManifest, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(badManifest, BackupManifestName), []byte("{not json"), 0o600); err != nil {
+	if err := os.WriteFile(dirManifestPath(badManifest), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	strayFile := filepath.Join(parent, "trustprune-backup-20261101T000003Z")
@@ -516,9 +531,15 @@ func TestPruneBackupsJavaFiles(t *testing.T) {
 	}
 }
 
-func TestOpenSSLDirRestoreSkipsManifest(t *testing.T) {
+// The manifest lives beside the backup, so restore copies every payload
+// file back, including a store file that happens to have the manifest name.
+func TestOpenSSLDirRestoreKeepsPayloadManifestName(t *testing.T) {
 	s, dir, _ := opensslDirEnv(t)
 	SetDryRun(false)
+	payload := filepath.Join(dir, BackupManifestName)
+	if err := os.WriteFile(payload, []byte("store data\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Backup(); err != nil {
 		t.Fatal(err)
 	}
@@ -530,10 +551,19 @@ func TestOpenSSLDirRestoreSkipsManifest(t *testing.T) {
 	if err := WriteBackupManifest(latest, NewBackupManifest(id, contentHash(id, nil), 3)); err != nil {
 		t.Fatal(err)
 	}
+	if b, err := os.ReadFile(filepath.Join(latest, BackupManifestName)); err != nil || string(b) != "store data\n" {
+		t.Fatalf("manifest write touched the copied store file: %q %v", b, err)
+	}
+	if err := os.Remove(payload); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Restore(""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, BackupManifestName)); !os.IsNotExist(err) {
+	if b, err := os.ReadFile(payload); err != nil || string(b) != "store data\n" {
+		t.Fatalf("restore dropped the store file named %s: %q %v", BackupManifestName, b, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "."+filepath.Base(latest)+".trustprune-backup.json")); !os.IsNotExist(err) {
 		t.Fatalf("manifest copied into the live store: %v", err)
 	}
 }

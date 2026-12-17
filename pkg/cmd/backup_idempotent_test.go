@@ -114,7 +114,7 @@ func TestBackupIfChanged_LegacyBackupNeverMatches(t *testing.T) {
 	if len(first) != 1 {
 		t.Fatalf("backups %v", first)
 	}
-	if err := os.Remove(filepath.Join(first[0], store.BackupManifestName)); err != nil {
+	if err := store.RemoveBackupManifest(first[0]); err != nil {
 		t.Fatal(err)
 	}
 	captureStdout(t, func() error {
@@ -154,7 +154,7 @@ func TestBackupKeep(t *testing.T) {
 		t.Fatalf("backups %v", all)
 	}
 	// An older backup without a manifest is left alone.
-	if err := os.Remove(filepath.Join(all[0], store.BackupManifestName)); err != nil {
+	if err := store.RemoveBackupManifest(all[0]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -376,7 +376,7 @@ func TestBackup_ManifestGoesOnTheCreatedBackup(t *testing.T) {
 	if _, err := store.ReadBackupManifest(created); err != nil {
 		t.Fatalf("created backup has no manifest: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(intruder, store.BackupManifestName)); !os.IsNotExist(err) {
+	if _, err := store.ReadBackupManifest(intruder); !os.IsNotExist(err) {
 		t.Fatalf("manifest stamped on the newer backup: %v", err)
 	}
 }

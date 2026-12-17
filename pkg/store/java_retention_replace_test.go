@@ -48,8 +48,8 @@ func TestRemoveBackup_JavaLeavesSuccessorThatReusedName(t *testing.T) {
 	}
 	write(other, "successor keystore")
 
-	if err := removeBackup(scanned, id); err != nil {
-		t.Fatal(err)
+	if gone, err := removeBackup(scanned, id); err != nil || gone {
+		t.Fatalf("removeBackup of a replaced backup: removed=%v err=%v", gone, err)
 	}
 	for _, p := range []string{f, f + nssBackupSourceSuffix, f + backupManifestSidecarSuffix} {
 		if _, err := os.Stat(p); err != nil {
@@ -64,8 +64,8 @@ func TestRemoveBackup_JavaLeavesSuccessorThatReusedName(t *testing.T) {
 	// The unchanged backup is still removed.
 	fi, _ = os.Lstat(f)
 	m, _ = ReadBackupManifest(f)
-	if err := removeBackup(backupEntry{path: f, file: true, manifest: &m, info: fi}, other); err != nil {
-		t.Fatal(err)
+	if gone, err := removeBackup(backupEntry{path: f, file: true, manifest: &m, info: fi}, other); err != nil || !gone {
+		t.Fatalf("removeBackup: removed=%v err=%v", gone, err)
 	}
 	if _, err := os.Stat(f); !os.IsNotExist(err) {
 		t.Fatalf("unchanged backup not removed: %v", err)

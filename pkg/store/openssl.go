@@ -604,10 +604,6 @@ func (s opensslStore) restoreDir(src, dst string) error {
 		_ = os.RemoveAll(tmp)
 		return err
 	}
-	if err := dropBackupManifest(tmp); err != nil {
-		_ = os.RemoveAll(tmp)
-		return err
-	}
 
 	aside := dst + ".restore-old"
 	liveExists := file.Exists(dst)
@@ -737,7 +733,7 @@ func readOpenSSLBackupSource(src string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(b)), nil
+	return sourceRecordPath(b), nil
 }
 
 // checkOpenSSLBackupSource refuses a restore whose backup was taken from a

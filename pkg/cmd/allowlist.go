@@ -125,6 +125,10 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 		}
 		if wouldBackup {
 			// Dry-run with --backup: the backup would exist before Remove.
+			// --check still reports pending changes through its exit code.
+			if check {
+				return allowlistCheckStore(s, al, stdout)
+			}
 			store.ResetAllowlistStats()
 			if err := s.Remove(al); err != nil {
 				return err

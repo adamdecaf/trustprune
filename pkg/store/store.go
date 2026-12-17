@@ -497,8 +497,28 @@ func getLatestStoreBackup(name string) (string, error) {
 // isBackupSourceSidecar reports names that record where a backup came from
 // and are not backups. Directory backups keep a file named "source". File
 // backups keep a sibling whose name ends in ".source".
+// Manifest files next to a backup ("*.trustprune-backup.json") are not
+// backups either.
 func isBackupSourceSidecar(name string) bool {
-	return name == nssBackupSourceName || strings.HasSuffix(name, nssBackupSourceSuffix) || isBackupManifestName(name)
+	return isBackupSourceRecordName(name) || isBackupManifestName(name)
+}
+
+// sourceRecordPath is the path a source record holds: the file contents
+// without the one newline the writers add. Spaces are part of a path and are
+// kept; a record of only whitespace is empty.
+func sourceRecordPath(b []byte) string {
+	p := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+	if strings.TrimSpace(p) == "" {
+		return ""
+	}
+	return p
+}
+
+// isBackupSourceRecordName reports the source record names a backup keeps:
+// "source" inside a directory backup, "<file>.source" next to a file backup.
+// Inside a directory backup, only these are trustprune's own files.
+func isBackupSourceRecordName(name string) bool {
+	return name == nssBackupSourceName || strings.HasSuffix(name, nssBackupSourceSuffix)
 }
 
 // backupBasenameUnix extracts a comparable unix timestamp from a backup

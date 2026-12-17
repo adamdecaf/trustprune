@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"github.com/adamdecaf/trustprune/pkg/file"
 )
 
 const (
@@ -37,11 +38,15 @@ const (
 	// collision.
 	BackupDirPrefix = "trustprune-backup-"
 
-	// BackupManifestName is the manifest written inside a backup directory.
+	// BackupManifestName ends the name of every backup manifest. Manifests
+	// are never stored inside a backup: a directory backup's manifest is
+	// ".<dir>.trustprune-backup.json" next to it, and a file backup's (Java
+	// .bck) is "<file>.trustprune-backup.json" next to it. A file with this
+	// name inside a mirrored directory is store data and is backed up and
+	// restored like any other file.
 	BackupManifestName = "trustprune-backup.json"
 
-	// backupManifestSidecarSuffix is appended to a file backup (Java .bck)
-	// to name its manifest, which sits next to it.
+	// backupManifestSidecarSuffix ends every manifest file name.
 	backupManifestSidecarSuffix = "." + BackupManifestName
 
 	// BackupManifestVersion is the manifest schema version.
@@ -120,7 +125,9 @@ func backupDirName(t time.Time, seq int) string {
 }
 
 // parseBackupDirName parses trustprune-backup-YYYYMMDDTHHMMSSZ[-N]. seq is 1
-// when there is no suffix. A suffix must be 2 or more with no leading zero.
+// when there is no suffix. A suffix must be 2 through maxBackupNameSeq with
+// no leading zero, the range the allocator uses, so a hand-made name with a
+// larger suffix never outranks a backup from a later second.
 func parseBackupDirName(name string) (t time.Time, seq int, ok bool) {
 	rest, found := strings.CutPrefix(name, BackupDirPrefix)
 	if !found || len(rest) < len(backupDirTimeLayout) {
@@ -139,7 +146,7 @@ func parseBackupDirName(name string) (t time.Time, seq int, ok bool) {
 		return time.Time{}, 0, false
 	}
 	n, err := strconv.Atoi(digits)
-	if err != nil || n < 2 || strconv.Itoa(n) != digits {
+	if err != nil || n < 2 || n > maxBackupNameSeq || strconv.Itoa(n) != digits {
 		return time.Time{}, 0, false
 	}
 	return t, n, true
@@ -232,12 +239,12 @@ func NewBackupIdentity(storeType, storePath string) BackupIdentity {
 }
 
 // CanonicalStorePath returns an absolute, cleaned path with symlinks resolved
-// when it can. Values that are not filesystem paths (Windows Cert:\ stores,
-// descriptive Info paths) and empty values are returned trimmed.
+// when it can. Leading and trailing spaces are part of a file name and are
+// kept. Windows Cert:\ stores are returned trimmed, and a value of only
+// spaces is returned as "".
 func CanonicalStorePath(p string) string {
-	p = strings.TrimSpace(p)
-	if p == "" || strings.HasPrefix(p, `Cert:\`) {
-		return p
+	if t := strings.TrimSpace(p); t == "" || strings.HasPrefix(t, `Cert:\`) {
+		return t
 	}
 	if !filepath.IsAbs(p) {
 		if _, err := os.Lstat(p); err != nil { //nolint:gosec // only checks whether a user-supplied store path exists
@@ -282,9 +289,8 @@ func resolveExisting(abs string) string {
 // Windows 8.3 short names expanded and case folded. It is only for
 // comparison; stored and printed paths keep their own spelling.
 func pathKey(p string) string {
-	p = strings.TrimSpace(p)
-	if p == "" || strings.HasPrefix(p, `Cert:\`) {
-		return p
+	if t := strings.TrimSpace(p); t == "" || strings.HasPrefix(t, `Cert:\`) {
+		return t
 	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
@@ -382,9 +388,10 @@ func markUncounted(entries []backupTrustEntry) []backupTrustEntry {
 // file, moving it between subdirectories (or, with label, between managed
 // directories), or changing any byte changes the hash. On top of that, each
 // certificate in a file is a counted entry with the state stateFor returns
-// for that file. With followLinks a symlink is read through (the backup
-// copies the target's bytes); without it the link itself is an entry keyed
-// by its relative path and target (the backup copies the link). A missing
+// for that file. With followLinks a symlink to a file is read through (the
+// backup copies the target's bytes) and a symlink to a directory is an error
+// (the backup refuses it); without followLinks the link itself is an entry
+// keyed by its relative path and target (the backup copies the link). A missing
 // dir is an error unless missingOK.
 func treeTrustEntries(dir, label string, followLinks, missingOK bool, stateFor func(path string) string) ([]backupTrustEntry, error) {
 	if _, err := os.Stat(dir); err != nil {
@@ -433,6 +440,12 @@ func treeTrustEntries(dir, label string, followLinks, missingOK bool, stateFor f
 			st, err := os.Stat(p)
 			if err != nil {
 				return err
+			}
+			if st.IsDir() && e.Type()&os.ModeSymlink != 0 {
+				// The backup copy refuses a directory symlink, so hashing
+				// refuses it too rather than reading the tree twice or
+				// skipping it as already visited.
+				return fmt.Errorf("refusing to follow directory symlink %s; replace it with a real directory", p)
 			}
 			if st.IsDir() {
 				if err := walk(p); err != nil {
@@ -486,28 +499,52 @@ func contentHash(id BackupIdentity, entries []backupTrustEntry) string {
 }
 
 // backupManifestPath is the manifest location for a backup directory or file.
+// Both sit next to the backup, outside anything copied from the store.
 func backupManifestPath(backup string) (string, error) {
+	backup = filepath.Clean(backup)
 	st, err := os.Stat(backup) //nolint:gosec // a trustprune backup path reported by the store
 	if err != nil {
 		return "", err
 	}
 	if st.IsDir() {
-		return filepath.Join(backup, BackupManifestName), nil
+		return dirManifestPath(backup), nil
 	}
 	return backup + backupManifestSidecarSuffix, nil
 }
 
-// isBackupManifestName reports names that are backup manifests, not backups.
-func isBackupManifestName(name string) bool {
-	return name == BackupManifestName || strings.HasSuffix(name, backupManifestSidecarSuffix)
+// dirManifestPath is the manifest of the directory backup dir:
+// ".<name>.trustprune-backup.json" in the same parent. The leading dot keeps
+// older trustprune releases, which pick the last name in sorted order when
+// no backup name parses, choosing a backup directory over a manifest.
+func dirManifestPath(dir string) string {
+	return filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+backupManifestSidecarSuffix)
 }
 
-// WriteBackupManifest writes m for backup (a directory or a file). The
-// manifest is written to a new, uniquely named temp file created exclusively
-// in the same directory and renamed into place. The backup may be a copy of
-// a store the operator does not control, so no fixed temp name is opened:
-// a copied symlink there is never followed, and rename replaces a link at
-// the manifest name itself instead of writing through it.
+// dirBackupForManifest returns the directory backup name a directory
+// manifest name belongs to, or "" when name is not one.
+func dirBackupForManifest(name string) string {
+	rest, ok := strings.CutPrefix(name, ".")
+	if !ok {
+		return ""
+	}
+	dir, ok := strings.CutSuffix(rest, backupManifestSidecarSuffix)
+	if !ok || dir == "" {
+		return ""
+	}
+	return dir
+}
+
+// isBackupManifestName reports names in a backup folder that are backup
+// manifests, not backups.
+func isBackupManifestName(name string) bool {
+	return strings.HasSuffix(name, backupManifestSidecarSuffix)
+}
+
+// WriteBackupManifest writes m for backup (a directory or a file) next to
+// it, in the backup folder, never inside the copied store data. The manifest
+// is written to a new, uniquely named temp file created exclusively in that
+// folder and renamed into place, so a link at the manifest name is replaced
+// rather than written through.
 func WriteBackupManifest(backup string, m BackupManifest) error {
 	path, err := backupManifestPath(backup)
 	if err != nil {
@@ -540,27 +577,9 @@ func WriteBackupManifest(backup string, m BackupManifest) error {
 	return nil
 }
 
-// BackupManifestNameTaken reports whether something already exists at the
-// manifest location of backup. In a backup just created, that can only be a
-// file copied from the store, which is store data and must be kept.
-func BackupManifestNameTaken(backup string) (bool, error) {
-	path, err := backupManifestPath(backup)
-	if err != nil {
-		return false, err
-	}
-	if _, err := os.Lstat(path); err != nil { //nolint:gosec // path is the manifest location of a trustprune backup
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		return false, err
-	}
-	return true, nil
-}
-
-// RemoveBackupManifest removes the manifest name inside or next to backup
-// (without following a symlink there). A store copied into a backup can carry
-// a file with that name; it must not be read as trustprune's manifest when
-// no manifest is written for the copy.
+// RemoveBackupManifest removes the manifest next to backup (without
+// following a symlink there). A new backup calls it before stamping, so a
+// manifest left by an earlier backup of the same name never describes it.
 func RemoveBackupManifest(backup string) error {
 	path, err := backupManifestPath(backup)
 	if err != nil {
@@ -580,8 +599,8 @@ func ReadBackupManifest(backup string) (BackupManifest, error) {
 	if err != nil {
 		return m, err
 	}
-	// Only a regular file is a manifest. A symlink at the manifest name
-	// came from a copied store, not from WriteBackupManifest.
+	// Only a regular file is a manifest; WriteBackupManifest never writes a
+	// link.
 	if st, err := os.Lstat(path); err != nil {
 		return m, err
 	} else if !st.Mode().IsRegular() {
@@ -646,12 +665,23 @@ func scanBackups(s Saver) (parent, latest string, entries []backupEntry, err err
 		latest = abs
 	}
 	parent = filepath.Dir(latest)
+	entries, err = scanBackupDir(parent)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return parent, latest, entries, nil
+}
+
+// scanBackupDir lists the backups in parent the way scanBackups does,
+// newest first by name.
+func scanBackupDir(parent string) ([]backupEntry, error) {
 	// Entries keep the spelling of the path GetLatestBackup reported.
 	// Comparisons resolve both sides with pathKey instead.
 	ents, err := os.ReadDir(parent)
 	if err != nil {
-		return "", "", nil, err
+		return nil, err
 	}
+	var entries []backupEntry
 	for _, ent := range ents {
 		name := ent.Name()
 		if isBackupSourceSidecar(name) {
@@ -679,36 +709,89 @@ func scanBackups(s Saver) (parent, latest string, entries []backupEntry, err err
 		entries = append(entries, e)
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].key > entries[j].key })
-	return parent, latest, entries, nil
+	return entries, nil
 }
 
-// foreign reports whether e is known to belong to a different store than id:
-// its manifest names another store, or it has no manifest and its source
-// record (NSS profile, certifi bundle, Java keystore) names another path.
-func (e backupEntry) foreign(id BackupIdentity) bool {
-	if e.manifest != nil {
-		return !id.matches(*e.manifest)
+// writableBackupParent is the folder --keep prunes: the folder of the backup
+// this run created, or else the folder of the newest backup. When that
+// newest backup is in the read-only legacy tree (~/.cert-manage), the
+// matching folder of the primary tree is used instead, so new backups are
+// still pruned and nothing in the legacy tree is touched. ok is false when
+// there is no writable folder to prune.
+func writableBackupParent(parent, created string) (string, bool) {
+	if created != "" {
+		if abs, err := filepath.Abs(created); err == nil {
+			created = abs
+		}
+		return filepath.Dir(created), true
 	}
-	return sourceRecordDisagrees(e.path, id.Path)
+	uhome := file.HomeDir()
+	if uhome == "" {
+		return parent, true
+	}
+	legacy, primary := legacyBackupParent(uhome), primaryBackupParent(uhome)
+	if legacy == "" || !keyWithin(pathKey(parent), pathKey(legacy)) {
+		return parent, true
+	}
+	rel, err := filepath.Rel(resolveExisting(legacy), resolveExisting(parent))
+	if err != nil || primary == "" || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.Join(primary, rel), true
+}
+
+// foreign reports whether e is known to belong to a different store than id,
+// with no record saying otherwise: its manifest names another store and its
+// source record (NSS profile, certifi bundle, Java keystore) is absent or
+// names another path too, or it has no manifest and its source record names
+// another path. A backup whose manifest and source record conflict, or whose
+// source record cannot be read, is of unknown ownership, not foreign.
+func (e backupEntry) foreign(id BackupIdentity) bool {
+	rec := sourceRecordFor(e.path, id.Path)
+	if e.manifest != nil {
+		return !id.matches(*e.manifest) && (rec == recordNone || rec == recordDisagrees)
+	}
+	return rec == recordDisagrees
 }
 
 // owned reports whether e is a backup of id that --keep may count and remove:
-// its manifest names id and its source record, when there is one, agrees.
+// its manifest names id and its source record is absent or agrees. A source
+// record that exists but cannot be read does not establish ownership.
 func (e backupEntry) owned(id BackupIdentity) bool {
-	return e.manifest != nil && id.matches(*e.manifest) && !sourceRecordDisagrees(e.path, id.Path)
+	if e.manifest == nil || !id.matches(*e.manifest) {
+		return false
+	}
+	rec := sourceRecordFor(e.path, id.Path)
+	return rec == recordNone || rec == recordAgrees
 }
 
-// sourceRecordDisagrees reports whether backup has a source record that names
-// a store other than storePath. No record, or no store path, never disagrees.
-func sourceRecordDisagrees(backup, storePath string) bool {
+// sourceRecord is what a backup's source record says about one store path.
+type sourceRecord int
+
+const (
+	recordNone       sourceRecord = iota // no record, or no store path to compare
+	recordAgrees                         // the record names the store path
+	recordDisagrees                      // the record names another path
+	recordUnreadable                     // a record exists but cannot be read
+)
+
+// sourceRecordFor reads backup's source record and compares it with
+// storePath.
+func sourceRecordFor(backup, storePath string) sourceRecord {
 	if storePath == "" {
-		return false
+		return recordNone
 	}
 	recorded, err := readNSSBackupSource(backup)
-	if err != nil || recorded == "" {
-		return false
+	if err != nil {
+		return recordUnreadable
 	}
-	return !samePath(recorded, storePath)
+	if recorded == "" {
+		return recordNone
+	}
+	if samePath(recorded, storePath) {
+		return recordAgrees
+	}
+	return recordDisagrees
 }
 
 // LatestBackupMatches reports whether the newest backup of the store id names
@@ -760,11 +843,12 @@ func PruneBackups(s Saver, id BackupIdentity, keep int, dryRun bool) ([]string, 
 
 // PruneBackupsOpts removes all but the newest keep backups of the store s
 // identifies as id. Only trustprune-backup-* directories (and Java .bck
-// files) in the same directory as the newest backup, whose manifest names id
-// and whose source record (if any) agrees, are candidates. The newest
-// backup, anything without a matching manifest, and anything at or around
-// the live store path are never removed. It returns the paths removed (or
-// that would be).
+// files) in the writable backup folder (see writableBackupParent), whose
+// manifest names id and whose source record (if any) agrees, are
+// candidates. The newest backup, anything without a matching manifest, and
+// anything at or around the live store path are never removed. It returns
+// the paths this call removed (or, with DryRun, would remove); a backup
+// another run removed or replaced first is not listed.
 func PruneBackupsOpts(s Saver, id BackupIdentity, keep int, opts PruneOptions) ([]string, error) {
 	if keep < 1 {
 		return nil, fmt.Errorf("--keep must be 1 or more, got %d", keep)
@@ -772,6 +856,20 @@ func PruneBackupsOpts(s Saver, id BackupIdentity, keep int, opts PruneOptions) (
 	parent, latest, entries, err := scanBackups(s)
 	if err != nil || parent == "" {
 		return nil, err
+	}
+	if wp, ok := writableBackupParent(parent, opts.Created); !ok {
+		return nil, nil
+	} else if !samePath(wp, parent) {
+		parent = wp
+		entries, err = scanBackupDir(parent)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		// The newest backup is elsewhere, so protect the newest one here.
+		latest = ""
 	}
 	var cands []backupEntry
 	for _, e := range entries {
@@ -803,6 +901,9 @@ func PruneBackupsOpts(s Saver, id BackupIdentity, keep int, opts PruneOptions) (
 	if opts.NewBackupPending {
 		retain = keep - 1
 	}
+	if latest == "" && len(cands) > 0 {
+		latest = cands[0].path
+	}
 	var removed []string
 	for i, c := range cands {
 		// The newest backup by name is protected unless this run made (or
@@ -814,12 +915,17 @@ func PruneBackupsOpts(s Saver, id BackupIdentity, keep int, opts PruneOptions) (
 		if opts.Created != "" && samePath(c.path, opts.Created) {
 			continue
 		}
-		if !opts.DryRun {
-			if err := removeBackup(c, id); err != nil {
-				return removed, err
-			}
+		if opts.DryRun {
+			removed = append(removed, c.path)
+			continue
 		}
-		removed = append(removed, c.path)
+		gone, err := removeBackup(c, id)
+		if gone {
+			removed = append(removed, c.path)
+		}
+		if err != nil {
+			return removed, err
+		}
 	}
 	if !opts.DryRun {
 		if err := removeOrphanSidecars(parent, id); err != nil {
@@ -839,15 +945,26 @@ func overlapsStore(backup, storePath string) bool {
 	return keyWithin(b, sp) || keyWithin(sp, b)
 }
 
-// removeBackup deletes one backup. A Java .bck is removed before its
-// sidecars, so an interrupted removal can leave only sidecars (which no
-// restore reads), never a .bck whose origin record is gone.
-func removeBackup(c backupEntry, id BackupIdentity) error {
+// removeBackup deletes one backup and reports whether this call removed it.
+// A directory backup loses its manifest first, so an interrupted removal
+// leaves an unmanaged directory that --keep leaves alone, never a manifest
+// that a later directory of the same name could inherit. A Java .bck is
+// removed before its sidecars, so an interrupted removal can leave only
+// sidecars (which no restore reads), never a .bck whose origin record is
+// gone. A backup that was removed or replaced since the scan is left alone
+// and reported as not removed.
+func removeBackup(c backupEntry, id BackupIdentity) (removed bool, err error) {
 	if !c.file {
-		if !sameBackupAsScanned(c) {
-			return nil
+		if !sameBackupAsScanned(c) || !c.owned(id) {
+			return false, nil
 		}
-		return os.RemoveAll(c.path)
+		if err := RemoveBackupManifest(c.path); err != nil {
+			return false, err
+		}
+		if err := os.RemoveAll(c.path); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	// Hold the cleanup lock from before the payload is removed until its
 	// sidecars are gone, and check under it that the path still names the
@@ -855,16 +972,19 @@ func removeBackup(c backupEntry, id BackupIdentity) error {
 	// and a new backup may have taken the name since.
 	unlock, err := lockJavaCleanup(filepath.Dir(c.path))
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer unlock()
 	if !sameBackupAsScanned(c) || !c.owned(id) {
-		return nil
+		return false, nil
 	}
-	if err := os.Remove(c.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	if err := os.Remove(c.path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
 	}
-	return removeFileSidecars(c.path, id)
+	return true, removeFileSidecarsLocked(c.path, id)
 }
 
 // sameBackupAsScanned reports whether the backup at c.path is still the one
@@ -918,17 +1038,21 @@ func javaBackupNameTaken(bck string) bool {
 }
 
 // removeFileSidecars removes the sidecars of the Java backup bck once the
-// .bck is gone and its manifest names id. Only the run that creates the
-// removal marker (O_EXCL) acts; it removes the .source record, then the
-// manifest, then the marker, so a later run can finish an interrupted
-// removal. A marker older than javaRemovalStaleAfter is taken over by
-// recoverStaleRemoval.
+// .bck is gone and its manifest names id. It takes the cleanup lock.
 func removeFileSidecars(bck string, id BackupIdentity) error {
 	unlock, err := lockJavaCleanup(filepath.Dir(bck))
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	return removeFileSidecarsLocked(bck, id)
+}
+
+// removeFileSidecarsLocked is removeFileSidecars for a caller that holds the
+// cleanup lock. Only the run that creates the removal marker (O_EXCL) acts;
+// it removes the .source record, then the manifest, then the marker, so a
+// later run can finish an interrupted removal.
+func removeFileSidecarsLocked(bck string, id BackupIdentity) error {
 	if _, err := os.Lstat(bck); err == nil {
 		return nil
 	}
@@ -939,7 +1063,7 @@ func removeFileSidecars(bck string, id BackupIdentity) error {
 	f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return recoverStaleRemoval(bck)
+			return recoverStaleRemovalLocked(bck)
 		}
 		return err
 	}
@@ -947,30 +1071,28 @@ func removeFileSidecars(bck string, id BackupIdentity) error {
 	if _, err := os.Lstat(bck); err == nil {
 		return os.Remove(marker) // a .bck appeared; not ours to clean
 	}
-	return finishSidecarRemoval(bck, marker)
+	return finishSidecarRemoval(bck)
 }
 
-// recoverStaleRemoval finishes the removal a crashed run started for bck,
-// if its marker is stale. Renaming the marker is atomic, so one run wins.
-func recoverStaleRemoval(bck string) error {
-	// The lock is held for the whole removal, so a marker whose cleanup is
-	// still running in another process cannot be recovered, however old it
-	// looks after a pause or a clock change.
-	unlock, err := lockJavaCleanup(filepath.Dir(bck))
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	marker := bck + javaRemovingSuffix
-	st, err := os.Lstat(marker)
-	if err != nil || time.Since(st.ModTime()) < javaRemovalStaleAfter {
-		return nil
-	}
+// recoverStaleRemovalLocked finishes the removal a crashed run started for
+// bck. The caller holds the cleanup lock. Every cleanup holds that lock for its whole removal, so a
+// marker whose cleanup is still running in another process is never seen
+// here, however old it looks after a pause or a clock change. A
+// "<bck>.trustprune-recovering" marker is a recovery that stopped part way
+// and is finished at once. A "<bck>.trustprune-removing" marker is renamed
+// to the recovering name first, and only once it is older than
+// javaRemovalStaleAfter. Nothing is done while the .bck exists.
+func recoverStaleRemovalLocked(bck string) error {
 	if _, err := os.Lstat(bck); err == nil {
 		return nil
 	}
 	recovering := bck + javaRecoveringSuffix
 	if _, err := os.Lstat(recovering); err == nil {
+		return finishSidecarRemoval(bck)
+	}
+	marker := bck + javaRemovingSuffix
+	st, err := os.Lstat(marker)
+	if err != nil || time.Since(st.ModTime()) < javaRemovalStaleAfter {
 		return nil
 	}
 	if err := os.Rename(marker, recovering); err != nil {
@@ -979,12 +1101,19 @@ func recoverStaleRemoval(bck string) error {
 		}
 		return err
 	}
-	return finishSidecarRemoval(bck, recovering)
+	return finishSidecarRemoval(bck)
 }
 
-func finishSidecarRemoval(bck, marker string) error {
-	for _, p := range []string{bck + nssBackupSourceSuffix, bck + backupManifestSidecarSuffix, marker} {
-		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+// javaSidecarRemove removes one file during sidecar cleanup. Tests replace
+// it to make a removal fail after ownership was established.
+var javaSidecarRemove = os.Remove
+
+// finishSidecarRemoval removes bck's .source record and manifest sidecar,
+// then both removal markers, so the name stays taken until the sidecars are
+// gone.
+func finishSidecarRemoval(bck string) error {
+	for _, p := range []string{bck + nssBackupSourceSuffix, bck + backupManifestSidecarSuffix, bck + javaRemovingSuffix, bck + javaRecoveringSuffix} {
+		if err := javaSidecarRemove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -1006,39 +1135,60 @@ func sidecarNames(path string, id BackupIdentity) bool {
 	return json.Unmarshal(data, &m) == nil && id.matches(m)
 }
 
-// removeOrphanSidecars finishes interrupted Java removals: a manifest sidecar
-// for id whose .bck is gone is cleaned up, and a stale removal marker whose
-// .bck is gone is taken over and finished.
+// removeOrphanSidecars finishes interrupted removals in parent. A directory
+// manifest for id whose directory is gone is removed. For Java, under the
+// cleanup lock, a manifest sidecar for id whose .bck is gone is cleaned up,
+// a recovering marker whose .bck is gone is finished, and a stale removal
+// marker whose .bck is gone is taken over and finished.
 func removeOrphanSidecars(parent string, id BackupIdentity) error {
 	ents, err := os.ReadDir(parent)
 	if err != nil {
 		return err
 	}
+	var java []string
 	for _, ent := range ents {
 		name := ent.Name()
-		if bck, ok := strings.CutSuffix(name, javaRemovingSuffix); ok && strings.HasSuffix(bck, ".bck") {
-			if err := recoverStaleRemoval(filepath.Join(parent, bck)); err != nil {
+		if dir := dirBackupForManifest(name); dir != "" {
+			if !ent.Type().IsRegular() || !sidecarNames(filepath.Join(parent, name), id) {
+				continue
+			}
+			if _, err := os.Lstat(filepath.Join(parent, dir)); !errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err := os.Remove(filepath.Join(parent, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
 			continue
 		}
-		bck, ok := strings.CutSuffix(name, backupManifestSidecarSuffix)
-		if !ok || !strings.HasSuffix(bck, ".bck") || !ent.Type().IsRegular() {
-			continue
-		}
-		if err := removeFileSidecars(filepath.Join(parent, bck), id); err != nil {
-			return err
+		for _, suffix := range []string{javaRemovingSuffix, javaRecoveringSuffix, backupManifestSidecarSuffix} {
+			if bck, ok := strings.CutSuffix(name, suffix); ok && strings.HasSuffix(bck, ".bck") {
+				if suffix == backupManifestSidecarSuffix && !ent.Type().IsRegular() {
+					break
+				}
+				java = append(java, name)
+				break
+			}
 		}
 	}
-	return nil
-}
-
-// dropBackupManifest removes a manifest copied into a restore staging dir so
-// it never lands in a live store.
-func dropBackupManifest(dir string) error {
-	err := os.Remove(filepath.Join(dir, BackupManifestName))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if len(java) == 0 {
+		return nil
+	}
+	unlock, err := lockJavaCleanup(parent)
+	if err != nil {
 		return err
+	}
+	defer unlock()
+	for _, name := range java {
+		if bck, ok := strings.CutSuffix(name, backupManifestSidecarSuffix); ok {
+			if err := removeFileSidecarsLocked(filepath.Join(parent, bck), id); err != nil {
+				return err
+			}
+			continue
+		}
+		bck := strings.TrimSuffix(strings.TrimSuffix(name, javaRemovingSuffix), javaRecoveringSuffix)
+		if err := recoverStaleRemovalLocked(filepath.Join(parent, bck)); err != nil {
+			return err
+		}
 	}
 	return nil
 }
