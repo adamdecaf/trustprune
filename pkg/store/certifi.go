@@ -370,7 +370,7 @@ func readCertifiBackupSource(src string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(b)), nil
+	return sourceRecordPath(b), nil
 }
 
 // checkCertifiBackupSource refuses a restore whose backup was taken from a
@@ -422,7 +422,7 @@ func latestCertifiBackupFor(storePath string, allowUnknown bool) (string, error)
 			if !ent.IsDir() {
 				continue
 			}
-			ts, ok := backupBasenameUnix(ent.Name())
+			ts, ok := backupNameKey(ent.Name())
 			if !ok {
 				continue
 			}

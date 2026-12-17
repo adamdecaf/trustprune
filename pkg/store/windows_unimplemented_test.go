@@ -74,3 +74,12 @@ func TestWindowsStoreDryRunIsNotImplemented(t *testing.T) {
 		t.Fatalf("Restore with path err=%v", err)
 	}
 }
+
+func TestBackupUnsupported(t *testing.T) {
+	if err := BackupUnsupported(windowsStore{}); !errors.Is(err, ErrWindowsNotImplemented) {
+		t.Fatalf("windows platform store: err=%v, want ErrWindowsNotImplemented", err)
+	}
+	if err := BackupUnsupported(chromeRootStore{}); !errors.Is(err, ErrChromeRootStoreReadOnly) {
+		t.Fatalf("chrome root store: err=%v, want ErrChromeRootStoreReadOnly", err)
+	}
+}

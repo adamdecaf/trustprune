@@ -443,6 +443,14 @@ func NoBackupError(app string) error {
 	return errNoBackupCmd(app, name, "trustprune backup --app "+app)
 }
 
+// BackupParentDir is where new backups for the home directory uhome are
+// written: ~/Library/trustprune on darwin, ~/.trustprune elsewhere ("" on an
+// unsupported platform). Tests use it to find backups without repeating the
+// platform rule.
+func BackupParentDir(uhome string) string {
+	return primaryBackupParent(uhome)
+}
+
 // primaryBackupParent is where new backups are written.
 func primaryBackupParent(uhome string) string {
 	switch runtime.GOOS {
@@ -489,7 +497,27 @@ func getLatestStoreBackup(name string) (string, error) {
 // isBackupSourceSidecar reports names that record where a backup came from
 // and are not backups. Directory backups keep a file named "source". File
 // backups keep a sibling whose name ends in ".source".
+// Manifest files next to a backup ("*.trustprune-backup.json") are not
+// backups either.
 func isBackupSourceSidecar(name string) bool {
+	return isBackupSourceRecordName(name) || isBackupManifestName(name)
+}
+
+// sourceRecordPath is the path a source record holds: the file contents
+// without the one "\n" the writers add. Spaces and "\r" can be part of a
+// path and are kept; a record of only whitespace is empty.
+func sourceRecordPath(b []byte) string {
+	p := strings.TrimSuffix(string(b), "\n")
+	if strings.TrimSpace(p) == "" {
+		return ""
+	}
+	return p
+}
+
+// isBackupSourceRecordName reports the source record names a backup keeps:
+// "source" inside a directory backup, "<file>.source" next to a file backup.
+// Inside a directory backup, only these are trustprune's own files.
+func isBackupSourceRecordName(name string) bool {
 	return name == nssBackupSourceName || strings.HasSuffix(name, nssBackupSourceSuffix)
 }
 
@@ -498,11 +526,16 @@ func isBackupSourceSidecar(name string) bool {
 //   - bare digits: "1761780000"
 //   - legacy NSS: "cert8.db-1700000000", "cert.db-1700000000"
 //   - Java: "cacerts-1761780000.bck" (any "<name>-<unix>.bck")
+//   - current: "trustprune-backup-20261215T233000Z" (with an optional "-N")
 //
+// Use backupNameKey to order names; it also breaks same-second ties.
 // Unparseable names return ok=false and are skipped by latest-backup selection.
 func backupBasenameUnix(name string) (ts int64, ok bool) {
 	if name == "" {
 		return 0, false
+	}
+	if t, _, ok := parseBackupDirName(name); ok {
+		return t.Unix(), true
 	}
 	if n, err := strconv.ParseInt(name, 10, 64); err == nil {
 		return n, true
@@ -543,7 +576,7 @@ func pickLatestBackupName(names []string) string {
 	var bestTS int64
 	found := false
 	for _, name := range names {
-		ts, ok := backupBasenameUnix(name)
+		ts, ok := backupNameKey(name)
 		if !ok {
 			continue
 		}
@@ -687,7 +720,7 @@ func getLatestBackupAmong(primary string, legacy string) (string, error) {
 	bestPrimary := false
 	found := false
 	for _, name := range names {
-		ts, ok := backupBasenameUnix(name)
+		ts, ok := backupNameKey(name)
 		if !ok {
 			continue
 		}

@@ -25,7 +25,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -294,7 +293,7 @@ func (s opensslStore) GetLatestBackup() (string, error) {
 			return "", err
 		}
 		if isDir {
-			dir, err := latestOpenSSLDirBackup()
+			dir, err := latestOpenSSLDirBackupFor(dest)
 			if err != nil {
 				return "", fmt.Errorf("getLatestBackup: error getting openssl backup directory err=%w", err)
 			}
@@ -734,7 +733,7 @@ func readOpenSSLBackupSource(src string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(b)), nil
+	return sourceRecordPath(b), nil
 }
 
 // checkOpenSSLBackupSource refuses a restore whose backup was taken from a
@@ -760,10 +759,13 @@ func checkOpenSSLBackupSource(backup, dst string, allowUnknown, force bool) erro
 	return fmt.Errorf("refusing restore: openssl backup %s was taken from %s, not %s; pass --force to restore into a different path", backup, recorded, opensslCanonicalPath(dst))
 }
 
-// latestOpenSSLDirBackup returns the newest openssl backup directory that is
+// latestOpenSSLDirBackupFor returns the newest openssl backup directory that is
 // a cert-directory mirror. PEM backups record a source sidecar and are
-// skipped; directory mirrors never write one.
-func latestOpenSSLDirBackup() (string, error) {
+// skipped; directory mirrors never write one. It passes over directory
+// mirrors whose manifest names a certificate directory other than dest, so
+// alternating between two certificate directories restores (and reuses) the
+// newest mirror of the active one. A mirror without a manifest is kept.
+func latestOpenSSLDirBackupFor(dest string) (string, error) {
 	uhome := file.HomeDir()
 	if uhome == "" {
 		return "", fmt.Errorf("home directory is unavailable")
@@ -786,7 +788,7 @@ func latestOpenSSLDirBackup() (string, error) {
 			if !ent.IsDir() {
 				continue
 			}
-			ts, ok := backupBasenameUnix(ent.Name())
+			ts, ok := backupNameKey(ent.Name())
 			if !ok {
 				continue
 			}
@@ -800,6 +802,11 @@ func latestOpenSSLDirBackup() (string, error) {
 			}
 			if pemBackup {
 				continue
+			}
+			if dest != "" {
+				if m, merr := ReadBackupManifest(path); merr == nil && m.StorePath != "" && !sameOpenSSLPath(m.StorePath, dest) {
+					continue
+				}
 			}
 			if ts == bestTS && best != "" {
 				continue
@@ -851,7 +858,7 @@ func latestOpenSSLFileBackupFor(storePath string, allowUnknown bool) (string, er
 			if !ent.IsDir() {
 				continue
 			}
-			ts, ok := backupBasenameUnix(ent.Name())
+			ts, ok := backupNameKey(ent.Name())
 			if !ok {
 				continue
 			}
@@ -936,7 +943,7 @@ func latestOpenSSLPEMBackup() (dir, recorded string, err error) {
 			if !ent.IsDir() {
 				continue
 			}
-			ts, ok := backupBasenameUnix(ent.Name())
+			ts, ok := backupNameKey(ent.Name())
 			if !ok {
 				continue
 			}
@@ -1351,14 +1358,20 @@ func (s opensslStore) rehash(dir string, required bool) error {
 	return nil
 }
 
-// mkdirExclusiveTimestamp creates parent/<unix> with exclusive Mkdir, bumping
-// the unix-second on collision so two backups in the same second never share a
-// directory.
+// mkdirExclusiveTimestamp creates parent/trustprune-backup-YYYYMMDDTHHMMSSZ
+// (UTC) with exclusive Mkdir. When backups from the same second already
+// exist it starts above the highest suffix there (-2, -3, ...), so a name
+// freed by --keep is never reused below a retained backup and the new
+// directory always sorts last. An exclusive Mkdir still settles races. The
+// created path is recorded for BackupWithPath.
 func mkdirExclusiveTimestamp(parent string) (string, error) {
-	for ts := time.Now().Unix(); ; ts++ {
-		candidate := filepath.Join(parent, fmt.Sprintf("%d", ts))
+	now := backupNow()
+	start := highestBackupSeq(parent, now) + 1
+	for seq := start; seq <= maxBackupNameSeq; seq++ {
+		candidate := filepath.Join(parent, backupDirName(now, seq))
 		err := os.Mkdir(candidate, os.ModeDir|backupDirPerms)
 		if err == nil {
+			recordBackupPath(candidate)
 			return candidate, nil
 		}
 		if os.IsExist(err) {
@@ -1366,4 +1379,5 @@ func mkdirExclusiveTimestamp(parent string) (string, error) {
 		}
 		return "", fmt.Errorf("create backup dir %s: %w", candidate, err)
 	}
+	return "", fmt.Errorf("create backup dir in %s: more than %d backups in one second", parent, maxBackupNameSeq)
 }

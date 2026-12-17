@@ -16,7 +16,9 @@ package store
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -354,7 +356,7 @@ func readNSSBackupSource(src string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(b)), nil
+	return sourceRecordPath(b), nil
 }
 
 // checkNSSBackupSource refuses a restore whose backup was taken from a
@@ -397,6 +399,14 @@ func nssProfileFilesToBackup(profileDir string) ([]string, error) {
 }
 
 func (s nssStore) GetLatestBackup() (string, error) {
+	// Prefer the newest backup recorded for this profile, so a newer backup
+	// of another profile does not hide it from restore. With none, fall back
+	// to the newest backup, which restore then checks as before.
+	if s.foundCertdbLocation != "" {
+		if dir, err := latestNSSBackupFor(s.nssType, s.foundCertdbLocation); err == nil && dir != "" {
+			return dir, nil
+		}
+	}
 	dir, err := getLatestStoreBackup(s.nssType)
 	if err != nil {
 		return "", fmt.Errorf("getLatestBackup: error getting %s backup directory err=%w", s.nssType, err)
@@ -532,8 +542,8 @@ func nssAllowlistTarget(s Informer, app string) (nssType, storePath string, ok b
 	if info == nil {
 		return "", "", false
 	}
-	storePath = strings.TrimSpace(info.Path)
-	return app, storePath, storePath != ""
+	storePath = info.Path
+	return app, storePath, strings.TrimSpace(storePath) != ""
 }
 
 func (s nssStore) GetInfo() *Info {
@@ -574,6 +584,62 @@ func (s nssStore) List(opts *ListOptions) ([]*x509.Certificate, error) {
 		}
 	}
 	return kept, nil
+}
+
+// backupTrustEntries returns every certificate in the NSS db with its trust
+// flags (SSL,S/MIME,JAR/XPI) for the backup content hash. Built-in roots not on
+// the internal token are marked so overriding one changes the hash.
+func (s nssStore) backupTrustEntries() ([]backupTrustEntry, error) {
+	if s.foundCertdbLocation == "" {
+		return nil, errors.New("unable to find NSS db directory")
+	}
+	items, err := s.nssCertutil().listCertsFromDB(s.foundCertdbLocation)
+	if err != nil {
+		return nil, err
+	}
+	var out []backupTrustEntry
+	for i := range items {
+		state := "nss:" + items[i].trustAttrs
+		if items[i].builtinOnly {
+			state += ";builtin"
+		}
+		for _, c := range items[i].certs {
+			if c == nil {
+				continue
+			}
+			out = append(out, backupTrustEntry{fingerprint: certutil.GetHexSHA256Fingerprint(*c), state: state})
+		}
+	}
+	files, err := nssProfileFileEntries(s.foundCertdbLocation)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, files...), nil
+}
+
+// nssProfileFileEntries is one uncounted entry per profile file a backup
+// copies (the certificate, key, and module databases), keyed by its name and
+// full bytes. A change confined to the key database or module configuration
+// then changes the hash, so --if-changed does not skip it and a restore of an
+// older copy does not put back older key or module state unnoticed.
+func nssProfileFileEntries(dir string) ([]backupTrustEntry, error) {
+	names, err := nssProfileFilesToBackup(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []backupTrustEntry
+	for _, name := range names {
+		data, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // a profile file being backed up
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		h := sha256.Sum256(append([]byte("nss-file\x00"+name+"\x00"), data...))
+		out = append(out, backupTrustEntry{fingerprint: hex.EncodeToString(h[:]), state: "nss-file", uncounted: true})
+	}
+	return out, nil
 }
 
 func (s nssStore) Remove(al allowlist.Allowlist) error {

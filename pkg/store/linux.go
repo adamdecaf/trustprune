@@ -439,6 +439,50 @@ func (s linuxStore) Backup() error {
 	return nil
 }
 
+// backupTrustEntries describes what Backup copies: every file under ca.dir,
+// including local anchors and, on p11-kit layouts, the blocklist. List reads
+// the generated bundle instead, which misses a blocklist change until the
+// bundle is regenerated and anything else in ca.dir that is not in it.
+func (s linuxStore) backupTrustEntries() ([]backupTrustEntry, error) {
+	if s.ca.empty() {
+		return nil, nil
+	}
+	return treeTrustEntries(s.ca.dir, "", false, false, func(path string) string {
+		if underDir(path, s.ca.blocklist) {
+			return "distrusted"
+		}
+		return "trusted"
+	})
+}
+
+// underDir reports whether p is dir or inside it, lexically.
+func underDir(p, dir string) bool {
+	if dir == "" {
+		return false
+	}
+	p, dir = filepath.Clean(p), filepath.Clean(dir)
+	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
+}
+
+// backupContentEntries hashes a backup Backup made, which mirrors ca.dir, with
+// the same rules as backupTrustEntries.
+func (s linuxStore) backupContentEntries(backup string) ([]backupTrustEntry, error) {
+	blocklist := ""
+	if s.ca.blocklist != "" {
+		rel, err := filepath.Rel(s.ca.dir, s.ca.blocklist)
+		if err != nil {
+			return nil, err
+		}
+		blocklist = filepath.Join(backup, rel)
+	}
+	return treeTrustEntries(backup, "", false, false, func(path string) string {
+		if underDir(path, blocklist) {
+			return "distrusted"
+		}
+		return "trusted"
+	})
+}
+
 func (s linuxStore) GetLatestBackup() (string, error) {
 	dir, err := getLatestStoreBackup(linuxBackupDir)
 	if err != nil {
@@ -519,6 +563,15 @@ func (s linuxStore) Remove(al allowlist.Allowlist) error {
 		if info.IsDir() {
 			return nil
 		}
+		if outside, target := s.symlinkOutsideStore(path); outside {
+			// Writing rewrites the file in place, which follows a symlink
+			// and would change its target. Backup copies only the link, so
+			// a target outside the CA directory could not be restored.
+			// Leave the link and its target alone.
+			// stderr, so a JSON or --count result on stdout stays parseable.
+			fmt.Fprintf(os.Stderr, "store/linux: leaving symlink %s -> %s unchanged: its target is outside %s and no backup holds it\n", path, target, s.ca.dir)
+			return nil
+		}
 		parsed, err := certutil.FromFileResult(path)
 		if err != nil {
 			return err
@@ -541,11 +594,90 @@ func (s linuxStore) Remove(al allowlist.Allowlist) error {
 		return nil
 	}
 	for _, it := range items {
-		if err := certutil.ToFileEntries(it.path, it.kept.Entries); err != nil {
+		if err := writeCAFile(it.path, it.kept.Entries); err != nil {
 			return err
 		}
 	}
 	return s.rebundleCerts()
+}
+
+// writeCAFile rewrites a CA file. A file with other hard links (which may be
+// outside the CA directory, where no backup holds them) is replaced with a
+// new file by rename instead of being rewritten in place, so the other links
+// keep their contents and restoring the backup fully undoes the change.
+func writeCAFile(path string, entries []certutil.PEMEntry) error {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return certutil.ToFileEntries(path, entries)
+	}
+	st, err := os.Stat(real)
+	if err != nil {
+		return certutil.ToFileEntries(path, entries)
+	}
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || sys.Nlink <= 1 {
+		return certutil.ToFileEntries(path, entries)
+	}
+	body, err := certutil.EncodePEMEntries(entries)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(real), ".trustprune-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	_, err = tmp.Write(body)
+	if err == nil {
+		err = tmp.Chmod(st.Mode().Perm())
+	}
+	if err == nil {
+		// Keep the owner when we can; an unprivileged run keeps its own.
+		_ = tmp.Chown(int(sys.Uid), int(sys.Gid))
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmpName, real)
+}
+
+// symlinkOutsideStore reports whether path is a symlink (to a file or
+// through directories) whose target is not inside the CA directory. A
+// dangling link counts as outside. target is the resolved target, or the
+// link text when it cannot be resolved.
+func (s linuxStore) symlinkOutsideStore(path string) (outside bool, target string) {
+	lst, err := os.Lstat(path)
+	if err != nil {
+		return false, ""
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		if lst.Mode()&os.ModeSymlink != 0 {
+			link, _ := os.Readlink(path)
+			return true, link
+		}
+		return false, ""
+	}
+	if lst.Mode()&os.ModeSymlink == 0 && samePath(real, path) {
+		return false, ""
+	}
+	dir := resolveExisting(mustAbs(s.ca.dir))
+	if keyWithin(pathKey(real), pathKey(dir)) {
+		return false, ""
+	}
+	return true, real
+}
+
+func mustAbs(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(p)
 }
 
 func (s linuxStore) removeWithBlocklist(al allowlist.Allowlist) error {
@@ -653,7 +785,7 @@ func linuxBackupHasFiles(dir, dst string) error {
 		if info.IsDir() {
 			return nil
 		}
-		if isBackupSourceSidecar(info.Name()) {
+		if isBackupSourceRecordName(info.Name()) {
 			return nil
 		}
 		found = true

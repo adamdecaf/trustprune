@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -934,5 +935,98 @@ func TestLinuxRestore_DryRunAlsoRefusesEmpty(t *testing.T) {
 	assertLinuxRestoreRefused(t, s, empty, live, "contains no certificate files")
 	if buf.Len() != 0 {
 		t.Fatalf("dry-run plan was printed for a refused restore: %q", buf.String())
+	}
+}
+
+// The manifest lives beside the backup directory, so it never reaches the
+// live CA directory, and a store file that happens to be named
+// trustprune-backup.json is restored (and previewed) like any other file.
+func TestLinuxRestore_KeepsPayloadFileNamedLikeManifest(t *testing.T) {
+	s := linuxTestStore(t)
+	payload := filepath.Join(s.ca.dir, BackupManifestName)
+	if err := os.WriteFile(payload, []byte("store data\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Backup(); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	latest, err := s.GetLatestBackup()
+	if err != nil || latest == "" {
+		t.Fatalf("latest %q err=%v", latest, err)
+	}
+	id := BackupIdentity{Type: "linux", Path: s.ca.dir}
+	if err := WriteBackupManifest(latest, NewBackupManifest(id, contentHash(id, nil), 0)); err != nil {
+		t.Fatal(err)
+	}
+	names, err := listDirBasenames(latest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(names, BackupManifestName) {
+		t.Fatalf("restore preview omits the store file %s: %v", BackupManifestName, names)
+	}
+	if err := os.Remove(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Restore(""); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if b, err := os.ReadFile(payload); err != nil || string(b) != "store data\n" {
+		t.Fatalf("restore dropped the store file %s: %q %v", BackupManifestName, b, err)
+	}
+	if fileExists(t, filepath.Join(s.ca.dir, filepath.Base(dirManifestPath(latest)))) {
+		t.Fatal("backup manifest copied into the live CA directory")
+	}
+	if _, err := os.Stat(dirManifestPath(latest)); err != nil {
+		t.Fatalf("restore removed the backup manifest: %v", err)
+	}
+}
+
+// TestLinuxRestore_SkipsBackupManifestUnderLock checks that the manifest is
+// still kept out of the live CA directory when restore takes the #641 lock
+// and waits for another run to release it.
+func TestLinuxRestore_SkipsBackupManifestUnderLock(t *testing.T) {
+	s := linuxTestStore(t)
+	if err := s.Backup(); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	latest, err := s.GetLatestBackup()
+	if err != nil || latest == "" {
+		t.Fatalf("latest %q err=%v", latest, err)
+	}
+	id := BackupIdentity{Type: "linux", Path: s.ca.dir}
+	if err := WriteBackupManifest(latest, NewBackupManifest(id, contentHash(id, nil), 0)); err != nil {
+		t.Fatal(err)
+	}
+	old := addLockWait
+	t.Cleanup(func() { addLockWait = old })
+	addLockWait = 10 * time.Second
+
+	unlock, err := lockStoreDir(filepath.Dir(s.ca.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Restore("") }()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("restore finished while the lock was held: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("restore after release: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("restore did not finish after the lock was released")
+	}
+	if fileExists(t, filepath.Join(s.ca.dir, filepath.Base(dirManifestPath(latest)))) {
+		t.Fatal("backup manifest copied into the live CA directory")
+	}
+	if _, err := os.Stat(dirManifestPath(latest)); err != nil {
+		t.Fatalf("restore removed the manifest from the backup: %v", err)
 	}
 }

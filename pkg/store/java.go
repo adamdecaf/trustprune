@@ -246,8 +246,12 @@ func (s javaStore) Backup() error {
 	// The backup is published together with a record of which keystore it
 	// came from, so restore never copies it over a different keystore
 	// (-store backups share the java/ directory).
-	_, err = createJavaBackupFile(dir, filename, time.Now().Unix(), kpath)
-	return err
+	path, err := createJavaBackupFile(dir, filename, time.Now().Unix(), kpath)
+	if err != nil {
+		return err
+	}
+	recordBackupPath(path)
+	return nil
 }
 
 // javaBackupBeforePublish is a test hook run after the temp copy and .source
@@ -301,13 +305,23 @@ func createJavaBackupFile(dir, filename string, unix int64, src string) (string,
 		return "", fmt.Errorf("store/java: short backup copy of %s (%d of %d bytes)", src, tst.Size(), st.Size())
 	}
 
+	// Hold the cleanup lock while choosing and publishing the name, so a
+	// cleanup cannot free a name between the check and the publish.
+	unlock, err := lockJavaCleanup(dir)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	for n := 0; n < 1000; n++ {
 		name := fmt.Sprintf("%s-%d.bck", filename, unix)
 		if n > 0 {
 			name = fmt.Sprintf("%s.%d-%d.bck", filename, n, unix)
 		}
 		dst := filepath.Join(dir, name)
-		if _, err := os.Lstat(dst); err == nil {
+		// A name with any leftover sidecar is not reused, so a --keep
+		// cleanup of an older backup by that name never removes this
+		// backup's record.
+		if javaBackupNameTaken(dst) {
 			continue
 		}
 		if err := writeJavaBackupSource(dst, src); err != nil {
@@ -426,7 +440,7 @@ func readJavaBackupSource(backup string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(b)), nil
+	return sourceRecordPath(b), nil
 }
 
 // checkJavaBackupSource refuses a restore whose backup was taken from a

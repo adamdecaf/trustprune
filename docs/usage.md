@@ -204,14 +204,24 @@ trustprune backup --app poppler --store /path/to/nssdb
 trustprune backup --app openssl
 trustprune backup --app openssl --bundle /path/to/ca-bundle.pem
 trustprune backup --app certifi
+trustprune backup --if-changed            # skip when the store has not changed since the newest backup
+trustprune backup --if-changed --keep 5   # and keep only the five newest backups of this store
 ```
+
+Each backup is a `trustprune-backup-YYYYMMDDTHHMMSSZ` directory (UTC; `-2`, `-3`, … on a same-second collision) with a manifest beside it in the backup folder, named `.<backup>.trustprune-backup.json`. The manifest records the store type and path and a content hash of the store's certificates and their trust state (not labels such as Java keystore aliases). It is never written inside the copied store data, so a store file named `trustprune-backup.json` is backed up and restored like any other file. Java backups stay single `.bck` files with the manifest next to them as `<file>.trustprune-backup.json`.
+
+`--if-changed` compares the current hash with the newest backup of the same store. When they are equal it prints `Backup skipped, <store> store unchanged since <path>` and exits 0 without writing anything, so a scheduled `backup --if-changed` leaves one backup per distinct store state. Older backups without a manifest never match. If the store cannot be hashed, a warning is printed and the backup is taken.
+
+`--keep N` runs after the backup (or the skip) and removes all but the newest N backups of this store, oldest first by the manifest's created time. Only `trustprune-backup-*` directories (and Java `.bck` files) whose manifest names this store, and whose `source` record (if any) agrees, are candidates. Pruning happens in the folder new backups are written to, never in the legacy `~/.cert-manage` tree. The newest backup is never removed, and a backup created by the current run is always kept as the newest, even if the system clock moved backward and its name sorts before an existing backup. Backups without a manifest, backups of other stores, and any other files are left alone. With `--dry-run` it prints `dry-run: would remove old backup <path>` for each one and deletes nothing. `N` below 1 is a usage error (exit 2).
 
 | Flag | Meaning |
 |------|---------|
 | `--app <name>` | Back up that application's store instead of the platform |
 | `--store <path>` | Java: back up that keystore instead of searching `JAVA_HOME`. Certifi: back up that `cacert.pem` instead of discovery. Poppler: back up that NSS directory (`-nssdir`) instead of discovery |
 | `--bundle <path>` | With `--app openssl`: back up that PEM CA bundle instead of discovery. The backup records the path |
-| `--dry-run` | Print what would be backed up; creates nothing |
+| `--if-changed` | Skip the backup (exit 0) when the newest backup of this store has the same content hash |
+| `--keep <N>` | After backing up, remove all but the newest N trustprune backups of this store. N must be 1 or more |
+| `--dry-run` | Print what would be backed up (and, with `--keep`, what would be removed); creates and deletes nothing |
 
 See [Backup and restore](backup-restore.md) for where files land.
 
@@ -238,7 +248,7 @@ trustprune restore --app poppler --store /path/to/nssdb
 trustprune restore --app chrome
 trustprune restore --app openssl
 trustprune restore --app openssl --bundle /path/to/ca-bundle.pem
-trustprune restore --app openssl --bundle /path/to/ca-bundle.pem --backup ~/.trustprune/openssl/<timestamp>
+trustprune restore --app openssl --bundle /path/to/ca-bundle.pem --backup ~/.trustprune/openssl/trustprune-backup-YYYYMMDDTHHMMSSZ
 trustprune restore --app java --dry-run
 ```
 
@@ -262,7 +272,7 @@ trustprune backup --app ssl
 trustprune allowlist --app ssl --file allowlist.yaml --dry-run
 trustprune allowlist --app ssl --file allowlist.yaml
 trustprune restore --app ssl
-trustprune restore --app ssl --backup ~/Library/trustprune/ssl/<timestamp>/cert.pem
+trustprune restore --app ssl --backup ~/Library/trustprune/ssl/trustprune-backup-YYYYMMDDTHHMMSSZ/cert.pem
 ```
 
 Writes stage into a sibling temp dir, copy the live file aside to `.restore-old`, then rename over the destination (sudo when needed); a leftover `.restore-old` is refused rather than deleted. An empty allowlist result is refused. After a successful write, trustprune records a content hash; if a later macOS update restores Apple's copy, `list --app ssl` prints a one-line warning. Re-apply with `backup --app ssl` then `allowlist --app ssl --file …`, or `restore --app ssl` to put back your pruned backup.
@@ -393,6 +403,7 @@ trustprune allowlist --file allowlist.yaml --signature allowlist.yaml.minisig --
 trustprune allowlist --file allowlist.json --app java
 trustprune allowlist --app java --store /path/to/cacerts --file allowlist.yaml
 trustprune allowlist --file allowlist.yaml --app openssl --bundle /path/to/ca-bundle.pem
+trustprune allowlist --file allowlist.yaml --backup
 trustprune allowlist --file allowlist.yaml --dry-run
 trustprune allowlist --file allowlist.yaml --dry-run -v
 trustprune allowlist --file allowlist.yaml --count
@@ -501,6 +512,7 @@ dry-run: 2 kept, 3 removed, 1 unmatched
 | `--count` | Print only the number of certificates removed or untrusted. With `--format json`, prints `{"count": N}` |
 | `--format` | `table` (default) or `json`. `json` writes a pretty-printed dry-run plan, a compact real-run summary, or `{"count": N}` with `--count`. An unknown format is a usage error |
 | `--check` | Plan like `--dry-run`, change nothing, and exit 3 when a real run would remove or untrust a certificate (exit 0 when nothing is pending). Needs no backup. Wins over `--dry-run`; honors `--format` and `--count`. See [Checking for pending changes](#checking-for-pending-changes) |
+| `--backup` | Back up the store first, unless the newest backup of this store already has the same content hash (the `backup --if-changed` check). With no backup at all it always takes one. Backup messages go to stderr, so `--format json` output is unchanged. With `--dry-run` nothing is written and the missing-backup refusal is skipped, since the real run would take the backup first. Without `--backup` the prior-backup rule is unchanged |
 | `--force` | Allow an NSS allowlist when the latest backup was taken from a different directory and this directory has no backup of its own |
 | `-v`, `--verbose` | With `--dry-run`, print kept and removed certificates in one ACTION SUBJECT SHA256 REASON table instead of the Kept table, with the reason for each removed certificate in REASON (`not in allowlist`, `blocklist:mozilla`, `deny`, and `p256-ca` or `rsa2048-ca` only when `--drop-p256-ca` or `--drop-rsa2048-ca` is set), and list unmatched fingerprints under `Unmatched allowlist entries:`. A real run lists unmatched fingerprints the same way. No effect with `--count` or `--format json` |
 

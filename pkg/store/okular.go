@@ -121,6 +121,16 @@ func (s okularStore) List(opts *ListOptions) ([]*x509.Certificate, error) {
 	return s.nssStore.List(opts)
 }
 
+func (s okularStore) backupTrustEntries() ([]backupTrustEntry, error) {
+	if err := s.refuseNonNSS(); err != nil {
+		return nil, err
+	}
+	if err := s.requireCert9(); err != nil {
+		return nil, err
+	}
+	return s.nssStore.backupTrustEntries()
+}
+
 func (s okularStore) Add(certs []*x509.Certificate) error {
 	if err := s.refuseNonNSS(); err != nil {
 		return err

@@ -390,10 +390,7 @@ func TestCLIAllowlistCountAndSummary(t *testing.T) {
 
 func soleCertifiBackup(t *testing.T, home string) string {
 	t.Helper()
-	root := filepath.Join(home, ".trustprune", "certifi")
-	if runtime.GOOS == "darwin" {
-		root = filepath.Join(home, "Library", "trustprune", "certifi")
-	}
+	root := filepath.Join(trustpruneBackupRoot(home), "certifi")
 	ents, err := os.ReadDir(root)
 	if err != nil {
 		t.Fatalf("backup dir %s: %v", root, err)

@@ -26,7 +26,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -152,20 +151,10 @@ func (s sslStore) Backup() error {
 		return err
 	}
 	// Exclusive Mkdir so two backups in the same second never share a dir
-	// (CopyFile would truncate the earlier cert.pem). Keep unix-second names
-	// so latest-backup comparison stays compatible with other stores.
-	var dir string
-	for ts := time.Now().Unix(); ; ts++ {
-		candidate := filepath.Join(parent, fmt.Sprintf("%d", ts))
-		err := os.Mkdir(candidate, os.ModeDir|backupDirPerms)
-		if err == nil {
-			dir = candidate
-			break
-		}
-		if os.IsExist(err) {
-			continue
-		}
-		return fmt.Errorf("create ssl backup dir %s: %w", candidate, err)
+	// (CopyFile would truncate the earlier cert.pem).
+	dir, err := mkdirExclusiveTimestamp(parent)
+	if err != nil {
+		return fmt.Errorf("create ssl backup dir: %w", err)
 	}
 	dst := filepath.Join(dir, sslBackupFilename)
 	if err := file.CopyFile(path, dst); err != nil {

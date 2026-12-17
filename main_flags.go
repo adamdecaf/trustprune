@@ -307,6 +307,36 @@ func flagGenAllowlistStats() *cli.BoolFlag {
 	}
 }
 
+// flagBackupIfChanged is backup --if-changed.
+func flagBackupIfChanged() *cli.BoolFlag {
+	return &cli.BoolFlag{
+		Name:        "if-changed",
+		Usage:       "skip the backup when the newest backup of this store has the same content",
+		HideDefault: true,
+		Local:       true,
+	}
+}
+
+// flagBackupKeep is backup --keep N.
+func flagBackupKeep() *cli.IntFlag {
+	return &cli.IntFlag{
+		Name:        "keep",
+		Usage:       "after backing up, keep only the newest `N` trustprune backups of this store",
+		HideDefault: true,
+		Local:       true,
+	}
+}
+
+// flagAllowlistBackup is allowlist --backup.
+func flagAllowlistBackup() *cli.BoolFlag {
+	return &cli.BoolFlag{
+		Name:        "backup",
+		Usage:       "back up the store first unless the newest backup already matches it",
+		HideDefault: true,
+		Local:       true,
+	}
+}
+
 func flagDryRun() *cli.BoolFlag {
 	return &cli.BoolFlag{
 		Name:        "dry-run",

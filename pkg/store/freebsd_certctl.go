@@ -760,6 +760,37 @@ func (s freebsdStore) Remove(al allowlist.Allowlist) error {
 
 // managedDirs are the directories trustprune writes, as backup
 // name and live path. Base system directories are never in this list.
+// backupTrustEntries hashes the certificates certctl trusts, every untrusted
+// entry (a distrust file restore would bring back, whether or not the
+// certificate is in a trusted directory now), and the bytes of the managed
+// directories Backup copies.
+func (s freebsdStore) backupTrustEntries() ([]backupTrustEntry, error) {
+	trusted, err := s.List(nil)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]backupTrustEntry, 0, len(trusted))
+	for _, c := range trusted {
+		out = append(out, backupTrustEntry{fingerprint: certutil.GetHexSHA256Fingerprint(*c), state: "trusted"})
+	}
+	untrusted, err := s.untrustedFiles()
+	if err != nil {
+		return nil, err
+	}
+	for fp := range untrusted {
+		out = append(out, backupTrustEntry{fingerprint: fp, state: "distrusted"})
+	}
+	for _, m := range s.managedDirs() {
+		name := m.name
+		copied, err := treeTrustEntries(m.dir, name, true, true, func(string) string { return "copied:" + name })
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, markUncounted(copied)...)
+	}
+	return out, nil
+}
+
 func (s freebsdStore) managedDirs() []struct{ name, dir string } {
 	return []struct{ name, dir string }{
 		{"trusted", s.layout.addDir},
@@ -856,7 +887,7 @@ func latestCompleteFreebsdBackup() (string, error) {
 			if !e.IsDir() {
 				continue
 			}
-			ts, ok := backupBasenameUnix(e.Name())
+			ts, ok := backupNameKey(e.Name())
 			if !ok || ts < bestTS {
 				continue
 			}
