@@ -4,6 +4,7 @@
 package store
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,7 +17,9 @@ import (
 // prefix of p and folds case, so two spellings of one path compare equal even
 // when EvalSymlinks could not resolve it. A name inside a directory with
 // per-directory case sensitivity turned on (fsutil file setCaseSensitiveInfo)
-// keeps its case, so A.pem and a.pem there stay two different paths.
+// keeps its case, so A.pem and a.pem there stay two different paths. When a
+// directory's setting cannot be read, its names and those below it are not
+// folded and are marked, so they match only the same spelling.
 func platformPathKey(p string) string {
 	p = filepath.Clean(p)
 	rest := ""
@@ -45,7 +48,7 @@ func platformPathKey(p string) string {
 	if existing != "" {
 		firstMissing = len(splitPathComponents(existing[len(filepath.VolumeName(existing)):]))
 	}
-	return foldPathKey(vol, comps, firstMissing, `\`, dirCaseSensitive)
+	return foldPathKey(vol, comps, firstMissing, `\`, dirCaseState)
 }
 
 func splitPathComponents(p string) []string {
@@ -58,40 +61,68 @@ func splitPathComponents(p string) []string {
 	return out
 }
 
-// dirCaseSensitive reports whether the directory dir has per-directory case
-// sensitivity turned on. Any error (no such directory, a file system or
-// Windows version without the flag) means case-insensitive, the Windows
-// default.
-func dirCaseSensitive(dir string) bool {
+// dirCaseState reports how the directory dir handles names that differ only
+// in case. A known result is cached for the life of the process, because
+// path keys are compared many times during one backup scan. An unknown
+// result is not cached, so a later call can still read the setting.
+func dirCaseState(dir string) dirCase {
 	if v, ok := caseSensitiveDirs.Load(dir); ok {
-		return v.(bool)
+		return v.(dirCase)
 	}
-	cs := queryDirCaseSensitive(dir)
-	caseSensitiveDirs.Store(dir, cs)
+	cs := queryDirCaseFn(dir)
+	if cs != dirCaseUnknown {
+		caseSensitiveDirs.Store(dir, cs)
+	}
 	return cs
 }
 
-// caseSensitiveDirs caches dirCaseSensitive for the life of the process;
-// path keys are compared many times during one backup scan.
+// caseSensitiveDirs caches known dirCaseState results.
 var caseSensitiveDirs sync.Map
 
-func queryDirCaseSensitive(dir string) bool {
+// queryDirCaseFn is queryDirCase; tests replace it to simulate a failure.
+var queryDirCaseFn = queryDirCase
+
+// queryDirCase reads dir's per-directory case-sensitivity flag. A missing
+// directory cannot be case-sensitive, since the flag is set on a directory
+// that exists. A file system or Windows version without the flag reports
+// ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, or ERROR_INVALID_FUNCTION,
+// and such a directory is case-insensitive, the Windows default. Any other
+// failure, such as a directory ACL that denies reading attributes while
+// files below it can still be opened, is unknown.
+func queryDirCase(dir string) dirCase {
 	name, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
-		return false
+		return dirCaseUnknown
 	}
 	h, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 	if err != nil {
-		return false
+		if missingPathErr(err) {
+			return dirCaseInsensitive
+		}
+		return dirCaseUnknown
 	}
 	defer func() { _ = windows.CloseHandle(h) }()
 	var info struct{ Flags uint32 }
 	if err := windows.GetFileInformationByHandleEx(h, windows.FileCaseSensitiveInfo, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil { //nolint:gosec // the Windows API fills a fixed-size struct
-		return false
+		if unsupportedCaseQuery(err) {
+			return dirCaseInsensitive
+		}
+		return dirCaseUnknown
 	}
-	return info.Flags&windows.FILE_CS_FLAG_CASE_SENSITIVE_DIR != 0
+	if info.Flags&windows.FILE_CS_FLAG_CASE_SENSITIVE_DIR != 0 {
+		return dirCaseSensitive
+	}
+	return dirCaseInsensitive
+}
+
+func missingPathErr(err error) bool {
+	return errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND)
+}
+
+func unsupportedCaseQuery(err error) bool {
+	return errors.Is(err, windows.ERROR_INVALID_PARAMETER) || errors.Is(err, windows.ERROR_NOT_SUPPORTED) || errors.Is(err, windows.ERROR_INVALID_FUNCTION)
 }
 
 func longPathName(p string) (string, bool) {

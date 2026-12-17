@@ -504,10 +504,10 @@ func isBackupSourceSidecar(name string) bool {
 }
 
 // sourceRecordPath is the path a source record holds: the file contents
-// without the one newline the writers add. Spaces are part of a path and are
-// kept; a record of only whitespace is empty.
+// without the one "\n" the writers add. Spaces and "\r" can be part of a
+// path and are kept; a record of only whitespace is empty.
 func sourceRecordPath(b []byte) string {
-	p := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+	p := strings.TrimSuffix(string(b), "\n")
 	if strings.TrimSpace(p) == "" {
 		return ""
 	}

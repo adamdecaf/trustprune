@@ -16,27 +16,45 @@ package store
 
 import "strings"
 
+// dirCase is what is known about case handling in one directory.
+type dirCase int
+
+const (
+	dirCaseInsensitive dirCase = iota // names that differ only in case are the same file
+	dirCaseSensitive                  // names that differ only in case are different files
+	dirCaseUnknown                    // the setting could not be read
+)
+
 // foldPathKey builds a comparison key from a volume (such as "C:") and the
 // path components below it. A component is case folded unless the directory
-// that holds it is case-sensitive, as caseSensitive reports for that
-// directory's path (volume plus the earlier components joined by sep).
-// comps[firstMissing:] do not exist; each of them takes the case sensitivity
-// of the last existing directory, which new subdirectories inherit on
-// Windows.
-func foldPathKey(volume string, comps []string, firstMissing int, sep string, caseSensitive func(dir string) bool) string {
+// that holds it is case-sensitive, as caseOf reports for that directory's
+// path (volume plus the earlier components joined by sep). comps[firstMissing:]
+// do not exist; each of them takes the case handling of the last existing
+// directory, which new subdirectories inherit on Windows.
+//
+// A directory whose setting is unknown, or that lies below one, is never
+// folded. Its names keep their case and are marked with a leading NUL byte,
+// which no Windows name can contain. Two keys can then be equal only if the
+// names are spelled the same, so names that differ only in case never
+// compare equal on a guess.
+func foldPathKey(volume string, comps []string, firstMissing int, sep string, caseOf func(dir string) dirCase) string {
 	var b strings.Builder
 	dir := volume
 	b.WriteString(strings.ToLower(volume))
-	sensitive := false
+	state := dirCaseInsensitive
 	for i, c := range comps {
-		if i <= firstMissing {
-			sensitive = caseSensitive(dir + sep)
+		if i <= firstMissing && state != dirCaseUnknown {
+			state = caseOf(dir + sep)
 		}
 		b.WriteString(sep)
-		if sensitive {
-			b.WriteString(c)
-		} else {
+		switch state {
+		case dirCaseInsensitive:
 			b.WriteString(strings.ToLower(c))
+		case dirCaseSensitive:
+			b.WriteString(c)
+		default:
+			b.WriteByte(0)
+			b.WriteString(c)
 		}
 		dir += sep + c
 	}

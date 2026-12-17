@@ -24,8 +24,11 @@ import (
 func TestFoldPathKey_CaseSensitiveDirectories(t *testing.T) {
 	// The directory lookup ignores case, as Windows opens C:\CERTS and
 	// C:\Certs as the same directory.
-	cs := func(dir string) bool {
-		return strings.EqualFold(dir, `C:\Certs\`) || strings.HasPrefix(strings.ToLower(dir), `c:\certs\new\`)
+	cs := func(dir string) dirCase {
+		if strings.EqualFold(dir, `C:\Certs\`) || strings.HasPrefix(strings.ToLower(dir), `c:\certs\new\`) {
+			return dirCaseSensitive
+		}
+		return dirCaseInsensitive
 	}
 	upper := foldPathKey("C:", []string{"Certs", "A.pem"}, 2, `\`, cs)
 	lower := foldPathKey("C:", []string{"Certs", "a.pem"}, 2, `\`, cs)
@@ -50,5 +53,53 @@ func TestFoldPathKey_CaseSensitiveDirectories(t *testing.T) {
 	m2 := foldPathKey("C:", []string{"Certs", "New", "x.pem"}, 1, `\`, cs)
 	if m1 == m2 {
 		t.Fatalf("missing components lost case sensitivity: %q", m1)
+	}
+}
+
+// When a directory's case setting cannot be read, its names and the names
+// below it keep their case and never share a key with a name that differs
+// only in case, whether that other name was folded or kept.
+func TestFoldPathKey_UnknownCaseIsNeverFolded(t *testing.T) {
+	unknown := func(dir string) dirCase {
+		if strings.EqualFold(dir, `C:\Locked\`) {
+			return dirCaseUnknown
+		}
+		return dirCaseInsensitive
+	}
+	upper := foldPathKey("C:", []string{"Locked", "A.pem"}, 2, `\`, unknown)
+	lower := foldPathKey("C:", []string{"Locked", "a.pem"}, 2, `\`, unknown)
+	folded := foldPathKey("C:", []string{"Other", "a.pem"}, 2, `\`, unknown)
+	if upper == lower {
+		t.Fatalf("case-only different names under an unknown setting share key %q", upper)
+	}
+	if lower == `c:\locked\a.pem` || lower == folded {
+		t.Fatalf("unknown name was folded: %q", lower)
+	}
+	// The directory name itself is in C:\, which is known to fold.
+	if got := foldPathKey("C:", []string{"LOCKED", "A.pem"}, 2, `\`, unknown); got != upper {
+		t.Fatalf("parent of the unknown directory: %q, want %q", got, upper)
+	}
+	// Names below an unknown directory stay unfolded too, even when a
+	// later directory could be read.
+	known := func(dir string) dirCase {
+		if strings.EqualFold(dir, `C:\Locked\`) {
+			return dirCaseUnknown
+		}
+		return dirCaseInsensitive
+	}
+	d1 := foldPathKey("C:", []string{"Locked", "Sub", "B.pem"}, 3, `\`, known)
+	d2 := foldPathKey("C:", []string{"Locked", "sub", "b.pem"}, 3, `\`, known)
+	if d1 == d2 {
+		t.Fatalf("names below an unknown directory were folded: %q", d1)
+	}
+	// A missing name below an unknown directory inherits the unknown state.
+	m1 := foldPathKey("C:", []string{"Locked", "New"}, 1, `\`, unknown)
+	m2 := foldPathKey("C:", []string{"Locked", "new"}, 1, `\`, unknown)
+	if m1 == m2 {
+		t.Fatalf("missing names below an unknown directory were folded: %q", m1)
+	}
+	// A known case-insensitive directory elsewhere still folds.
+	if foldPathKey("C:", []string{"Other", "X"}, 2, `\`, unknown) != foldPathKey("C:", []string{"other", "x"}, 2, `\`, unknown) {
+		t.Fatal("known case-insensitive names no longer fold")
 	}
 }

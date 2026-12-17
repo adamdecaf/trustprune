@@ -1037,6 +1037,20 @@ func javaBackupNameTaken(bck string) bool {
 	return false
 }
 
+// javaBackupAbsent reports whether the .bck is gone. Only a not-exist error
+// counts as gone; any other lookup error is returned, so cleanup never
+// removes sidecars without confirming the backup is absent.
+func javaBackupAbsent(bck string) (bool, error) {
+	_, err := os.Lstat(bck) //nolint:gosec // a Java backup path in a trustprune backup directory
+	switch {
+	case err == nil:
+		return false, nil
+	case errors.Is(err, os.ErrNotExist):
+		return true, nil
+	}
+	return false, err
+}
+
 // removeFileSidecars removes the sidecars of the Java backup bck once the
 // .bck is gone and its manifest names id. It takes the cleanup lock.
 func removeFileSidecars(bck string, id BackupIdentity) error {
@@ -1053,8 +1067,8 @@ func removeFileSidecars(bck string, id BackupIdentity) error {
 // it removes the .source record, then the manifest, then the marker, so a
 // later run can finish an interrupted removal.
 func removeFileSidecarsLocked(bck string, id BackupIdentity) error {
-	if _, err := os.Lstat(bck); err == nil {
-		return nil
+	if absent, err := javaBackupAbsent(bck); err != nil || !absent {
+		return err
 	}
 	if !sidecarNames(bck+backupManifestSidecarSuffix, id) {
 		return nil
@@ -1068,7 +1082,13 @@ func removeFileSidecarsLocked(bck string, id BackupIdentity) error {
 		return err
 	}
 	_ = f.Close()
-	if _, err := os.Lstat(bck); err == nil {
+	absent, err := javaBackupAbsent(bck)
+	if err != nil {
+		// Unknown whether the .bck exists: keep the marker and the
+		// sidecars so a later run can decide.
+		return err
+	}
+	if !absent {
 		return os.Remove(marker) // a .bck appeared; not ours to clean
 	}
 	return finishSidecarRemoval(bck)
@@ -1083,8 +1103,8 @@ func removeFileSidecarsLocked(bck string, id BackupIdentity) error {
 // to the recovering name first, and only once it is older than
 // javaRemovalStaleAfter. Nothing is done while the .bck exists.
 func recoverStaleRemovalLocked(bck string) error {
-	if _, err := os.Lstat(bck); err == nil {
-		return nil
+	if absent, err := javaBackupAbsent(bck); err != nil || !absent {
+		return err
 	}
 	recovering := bck + javaRecoveringSuffix
 	if _, err := os.Lstat(recovering); err == nil {

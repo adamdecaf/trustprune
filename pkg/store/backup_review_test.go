@@ -15,6 +15,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -121,14 +122,18 @@ func TestPruneBackupsOpts_LegacyNewestPrunesPrimaryTree(t *testing.T) {
 	}
 }
 
-// Store paths may end in spaces. Source records and path keys keep them, so
-// "/x/path " and "/x/path" are different stores.
+// Store paths may end in spaces or, on POSIX, "\r". Source records and path
+// keys keep them, so "/x/path " and "/x/path" are different stores.
 func TestSourceRecordPath_KeepsTrailingSpaces(t *testing.T) {
 	if got := sourceRecordPath([]byte("/x/path \n")); got != "/x/path " {
 		t.Fatalf("record %q", got)
 	}
-	if got := sourceRecordPath([]byte("/x/path\r\n")); got != "/x/path" {
-		t.Fatalf("record %q", got)
+	// Writers add only "\n", so a "\r" before it is part of the path.
+	if got := sourceRecordPath([]byte("/x/path\r\n")); got != "/x/path\r" {
+		t.Fatalf("record %q lost a literal trailing \\r", got)
+	}
+	if got := sourceRecordPath([]byte("/x/path\r")); got != "/x/path\r" {
+		t.Fatalf("record without a newline: %q", got)
 	}
 	if got := sourceRecordPath([]byte(" \n")); got != "" {
 		t.Fatalf("blank record %q", got)
@@ -278,4 +283,69 @@ func TestJavaCleanupLock_ReleaseFreesFileLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	u()
+}
+
+// A POSIX filename can end in "\r". A record written for it ends in
+// "\r\n", and reading it back must return the path with its "\r", or a
+// restore could accept the file without it as the same store.
+func TestSourceRecordPath_KeepsTrailingCarriageReturn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not allow \\r in file names")
+	}
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "cacert.pem")
+	cr := plain + "\r"
+	for _, p := range []string{plain, cr} {
+		if err := os.WriteFile(p, []byte("pem"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backup := t.TempDir()
+	// What the source writers do: the path followed by one newline.
+	if err := os.WriteFile(filepath.Join(backup, nssBackupSourceName), []byte(cr+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readNSSBackupSource(backup)
+	if err != nil || got != cr {
+		t.Fatalf("recorded source %q err=%v, want %q", got, err, cr)
+	}
+	if sourceRecordFor(backup, plain) != recordDisagrees {
+		t.Fatal("a record for cacert.pem\\r was taken as a record for cacert.pem")
+	}
+	if sourceRecordFor(backup, cr) != recordAgrees {
+		t.Fatal("a record for cacert.pem\\r did not match that path")
+	}
+}
+
+// A .bck lookup that fails for a reason other than "not found" does not
+// prove the backup is gone, so cleanup must return that error and leave the
+// sidecars and markers alone.
+func TestJavaSidecarCleanup_LookupErrorIsNotAbsence(t *testing.T) {
+	id := NewBackupIdentity("java", "/jdk/lib/security/cacerts")
+	dir := t.TempDir()
+	// A regular file where the backup folder should be makes every lookup
+	// inside it fail with ENOTDIR (a path error, not ErrNotExist).
+	notDir := filepath.Join(dir, "notdir")
+	if err := os.WriteFile(notDir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bck := filepath.Join(notDir, "cacerts-1700000000.bck")
+	if _, err := os.Lstat(bck); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Skipf("lookup under a file gave %v", err)
+	}
+	if absent, err := javaBackupAbsent(bck); err == nil || absent {
+		t.Fatalf("javaBackupAbsent = %v, %v; want a lookup error", absent, err)
+	}
+	if err := recoverStaleRemovalLocked(bck); err == nil {
+		t.Fatal("recoverStaleRemovalLocked treated a lookup error as an absent .bck")
+	}
+	if err := removeFileSidecarsLocked(bck, id); err == nil {
+		t.Fatal("removeFileSidecarsLocked treated a lookup error as an absent .bck")
+	}
+	if _, err := javaBackupAbsent(filepath.Join(dir, "missing.bck")); err != nil {
+		t.Fatalf("a missing .bck is absent: %v", err)
+	}
+	if absent, err := javaBackupAbsent(notDir); err != nil || absent {
+		t.Fatalf("an existing .bck: absent=%v err=%v", absent, err)
+	}
 }
