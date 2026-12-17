@@ -26,6 +26,8 @@
 
 ### Changed
 
+- NSS (`firefox`, `poppler`, `okular`, Linux `chrome`) and macOS `allowlist` no longer count a certificate that is already distrusted (NSS flags `p,p,p`; a macOS Never Trust setting for SSL on the same certificate in the admin or system trust settings) as removed. `--dry-run` and `--count` report only the work a real run would do, so a second run reports 0.
+
 - `gen-allowlist` prints one `skip <host>: <reason>` line on stderr for every host it cannot read, instead of a `NOTE:` for an untrusted certificate and a `WARNING: Unable to get certificates` for other failures. A name that does not resolve now prints that line too, without `DEBUG=1`, so a typo or a stale history host is visible. After the scan a `skipped N hosts: does not resolve 2, unreachable 1, ...` line gives the counts by reason, and the "unable to find any CAs" error ends with the same counts. A skipped host still adds no root, and `--stats` keeps its `failed by reason:` line.
 
 - A missing okular or poppler NSS database now fails in the shared missing-store form, `<app>: store not found: no NSS database at <path>`, and the error wraps `store.ErrStoreNotFound`. The hint `run Firefox once or create one with certutil -N -d sql:<path>` is added only with `-v`. `list --app foxit` and `connect --app foxit` report `foxit: store not found: no Foxit PDF Editor or Reader installation` when no Foxit install is found, instead of printing the Foxit pruning guide, and print the guide otherwise.
@@ -48,6 +50,8 @@
 - `allowlist --dry-run -v` prints kept and removed certificates in one aligned table with ACTION, SUBJECT, SHA256, and REASON columns, sorted like `list`. Kept certificates have ACTION `keep`, and removed or distrusted certificates have `remove` or `distrust`, plus a note such as `from <path>` or `(alias …)` depending on the store. Previously removed certificates were free-text lines (`  remove <subject> (SHA256 <hex>) [reasons]`) after a separate Kept table. SUBJECT is capped at 40 characters, the same as the `list` table, with a mid-ellipsis when cut, in both the verbose table and the default Kept table.
 
 ### Documentation
+
+- `docs/usage.md` has an Exit codes section with one table for every command: 0 on success, 1 on a runtime error, 2 on a usage error, and the cases for a missing store, `diff` and `chain`. A CLI test runs every command against the table and compares the table with the docs, so they cannot drift. This is documentation and tests only; no exit status changed. The README no longer says a bare `trustprune` exits 0; it exits 2. Closes #634.
 
 - The README now lists all three hosted baselines, including the top-1-million baseline `top1m.yaml`, and the roadmap records the full top-1-million web baseline as done.
 

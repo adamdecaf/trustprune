@@ -522,6 +522,16 @@ func dirManifestPath(dir string) string {
 
 // dirBackupForManifest returns the directory backup name a directory
 // manifest name belongs to, or "" when name is not one.
+// isDirBackupName reports whether name is a directory backup name:
+// trustprune-backup-* or a legacy unix-timestamp name.
+func isDirBackupName(name string) bool {
+	if _, _, ok := parseBackupDirName(name); ok {
+		return true
+	}
+	_, ok := backupBasenameUnix(name)
+	return ok && !strings.HasSuffix(name, ".bck")
+}
+
 func dirBackupForManifest(name string) string {
 	rest, ok := strings.CutPrefix(name, ".")
 	if !ok {
@@ -712,6 +722,50 @@ func scanBackupDir(parent string) ([]backupEntry, error) {
 	return entries, nil
 }
 
+// withOtherBackupTree adds the backups of the matching folder in the other
+// backup tree, primary or legacy, to entries and orders the result newest
+// first. NSS stores report the newest backup recorded for their profile, so
+// the scanned folder can be the primary one while a newer backup without a
+// source record sits in the legacy tree. Such a backup must still decide
+// matching. Retention does not use this: it prunes the writable tree only.
+func withOtherBackupTree(parent string, entries []backupEntry) ([]backupEntry, error) {
+	uhome := file.HomeDir()
+	if parent == "" || uhome == "" {
+		return entries, nil
+	}
+	legacy, primary := legacyBackupParent(uhome), primaryBackupParent(uhome)
+	if legacy == "" || primary == "" {
+		return entries, nil
+	}
+	var from, to string
+	switch {
+	case keyWithin(pathKey(parent), pathKey(primary)):
+		from, to = primary, legacy
+	case keyWithin(pathKey(parent), pathKey(legacy)):
+		from, to = legacy, primary
+	default:
+		return entries, nil
+	}
+	rel, err := filepath.Rel(resolveExisting(from), resolveExisting(parent))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return entries, nil
+	}
+	other := filepath.Join(to, rel)
+	if pathKey(other) == pathKey(parent) {
+		return entries, nil
+	}
+	more, err := scanBackupDir(other)
+	if os.IsNotExist(err) {
+		return entries, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	entries = append(entries, more...)
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].key > entries[j].key })
+	return entries, nil
+}
+
 // writableBackupParent is the folder --keep prunes: the folder of the backup
 // this run created, or else the folder of the newest backup. When that
 // newest backup is in the read-only legacy tree (~/.cert-manage), the
@@ -747,7 +801,7 @@ func writableBackupParent(parent, created string) (string, bool) {
 // another path. A backup whose manifest and source record conflict, or whose
 // source record cannot be read, is of unknown ownership, not foreign.
 func (e backupEntry) foreign(id BackupIdentity) bool {
-	rec := sourceRecordFor(e.path, id.Path)
+	rec := sourceRecordFor(e.path, id)
 	if e.manifest != nil {
 		return !id.matches(*e.manifest) && (rec == recordNone || rec == recordDisagrees)
 	}
@@ -761,7 +815,7 @@ func (e backupEntry) owned(id BackupIdentity) bool {
 	if e.manifest == nil || !id.matches(*e.manifest) {
 		return false
 	}
-	rec := sourceRecordFor(e.path, id.Path)
+	rec := sourceRecordFor(e.path, id)
 	return rec == recordNone || rec == recordAgrees
 }
 
@@ -775,10 +829,28 @@ const (
 	recordUnreadable                     // a record exists but cannot be read
 )
 
-// sourceRecordFor reads backup's source record and compares it with
-// storePath.
-func sourceRecordFor(backup, storePath string) sourceRecord {
+// dirBackupHasSourceRecord reports whether directory backups of store type
+// typ carry a "source" record: NSS profiles, certifi and OpenSSL bundles, and
+// the Acrobat address book.
+func dirBackupHasSourceRecord(typ string) bool {
+	switch typ {
+	case "firefox", "chrome", "poppler", "okular", "certifi", "openssl", "acrobat":
+		return true
+	}
+	return false
+}
+
+// sourceRecordFor reads backup's source record and compares it with the
+// store id names.
+func sourceRecordFor(backup string, id BackupIdentity) sourceRecord {
+	storePath := id.Path
 	if storePath == "" {
+		return recordNone
+	}
+	if st, err := os.Stat(backup); err == nil && st.IsDir() && !dirBackupHasSourceRecord(id.Type) {
+		// Linux, FreeBSD, macOS, and ssl directory backups are mirrors or
+		// copies without a source record. A file named "source" in one is
+		// copied store data, not a record of where the backup came from.
 		return recordNone
 	}
 	recorded, err := readNSSBackupSource(backup)
@@ -802,7 +874,11 @@ func sourceRecordFor(backup, storePath string) sourceRecord {
 // an older matching backup is not reused past a newer unknown one. latest is
 // the backup that decided ("" when there is none).
 func LatestBackupMatches(s Saver, id BackupIdentity, hash string) (latest string, match bool, err error) {
-	_, _, entries, err := scanBackups(s)
+	parent, _, entries, err := scanBackups(s)
+	if err != nil {
+		return "", false, err
+	}
+	entries, err = withOtherBackupTree(parent, entries)
 	if err != nil {
 		return "", false, err
 	}
@@ -1168,7 +1244,11 @@ func removeOrphanSidecars(parent string, id BackupIdentity) error {
 	var java []string
 	for _, ent := range ents {
 		name := ent.Name()
-		if dir := dirBackupForManifest(name); dir != "" {
+		// Only a valid directory backup name makes a leading-dot sidecar a
+		// directory manifest. A Java keystore named .cacerts has manifests
+		// such as .cacerts-<ts>.bck.trustprune-backup.json, which are Java
+		// sidecars and go through the locked cleanup below.
+		if dir := dirBackupForManifest(name); dir != "" && isDirBackupName(dir) {
 			if !ent.Type().IsRegular() || !sidecarNames(filepath.Join(parent, name), id) {
 				continue
 			}

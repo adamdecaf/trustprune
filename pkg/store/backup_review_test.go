@@ -58,7 +58,7 @@ func TestPruneBackups_UnreadableSourceRecordIsNotOwned(t *testing.T) {
 		t.Fatal(err)
 	}
 	newest := writeTestBackup(t, parent, "trustprune-backup-20261216T050100Z", id, t0.Add(time.Minute))
-	if sourceRecordFor(old, id.Path) != recordUnreadable {
+	if sourceRecordFor(old, id) != recordUnreadable {
 		t.Fatal("expected an unreadable source record")
 	}
 	removed, err := PruneBackups(fakeSaver{latest: newest}, id, 1, false)
@@ -149,10 +149,10 @@ func TestSourceRecordPath_KeepsTrailingSpaces(t *testing.T) {
 	}
 	backup := t.TempDir()
 	writeSourceRecord(t, backup, "/x/path ")
-	if got := sourceRecordFor(backup, "/x/path"); got != recordDisagrees {
+	if got := sourceRecordFor(backup, NewBackupIdentity("certifi", "/x/path")); got != recordDisagrees {
 		t.Fatalf("record for another path: %v", got)
 	}
-	if got := sourceRecordFor(backup, "/x/path "); got != recordAgrees {
+	if got := sourceRecordFor(backup, NewBackupIdentity("certifi", "/x/path ")); got != recordAgrees {
 		t.Fatalf("record for the same path: %v", got)
 	}
 }
@@ -309,10 +309,10 @@ func TestSourceRecordPath_KeepsTrailingCarriageReturn(t *testing.T) {
 	if err != nil || got != cr {
 		t.Fatalf("recorded source %q err=%v, want %q", got, err, cr)
 	}
-	if sourceRecordFor(backup, plain) != recordDisagrees {
+	if sourceRecordFor(backup, NewBackupIdentity("certifi", plain)) != recordDisagrees {
 		t.Fatal("a record for cacert.pem\\r was taken as a record for cacert.pem")
 	}
-	if sourceRecordFor(backup, cr) != recordAgrees {
+	if sourceRecordFor(backup, NewBackupIdentity("certifi", cr)) != recordAgrees {
 		t.Fatal("a record for cacert.pem\\r did not match that path")
 	}
 }
@@ -347,5 +347,99 @@ func TestJavaSidecarCleanup_LookupErrorIsNotAbsence(t *testing.T) {
 	}
 	if absent, err := javaBackupAbsent(notDir); err != nil || absent {
 		t.Fatalf("an existing .bck: absent=%v err=%v", absent, err)
+	}
+}
+
+// A Linux backup mirrors the CA directory, so a file named "source" in it is
+// store data. It must not be read as a record naming another store, or the
+// backup would never be reused or pruned.
+func TestSourceRecordFor_LinuxPayloadNamedSourceIsNotARecord(t *testing.T) {
+	caDir := t.TempDir()
+	id := NewBackupIdentity("linux", caDir)
+	backup := filepath.Join(t.TempDir(), "trustprune-backup-20261216T050000Z")
+	if err := os.Mkdir(backup, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backup, nssBackupSourceName), []byte("-----BEGIN CERTIFICATE-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := sourceRecordFor(backup, id); got != recordNone {
+		t.Fatalf("Linux payload file named source read as a record: %v", got)
+	}
+	m := NewBackupManifest(id, contentHash(id, nil), 0)
+	e := backupEntry{path: backup, manifest: &m}
+	if !e.owned(id) || e.foreign(id) {
+		t.Fatal("Linux backup with a payload file named source is not owned")
+	}
+	// NSS directory backups do write a source record, which still counts.
+	nss := NewBackupIdentity("firefox", "/home/u/.mozilla/firefox/a.default")
+	writeSourceRecord(t, backup, "/home/u/.mozilla/firefox/b.default")
+	if got := sourceRecordFor(backup, nss); got != recordDisagrees {
+		t.Fatalf("NSS record for another profile: %v", got)
+	}
+}
+
+// For NSS, the newest backup recorded for the profile can be in the primary
+// tree while a newer backup without a source record is in the legacy tree.
+// The newer unknown backup must decide matching.
+func TestLatestBackupMatches_NewerLegacySourcelessBackupDecides(t *testing.T) {
+	home := t.TempDir()
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", home)
+	} else {
+		t.Setenv("HOME", home)
+	}
+	profile := t.TempDir()
+	id := NewBackupIdentity("firefox", profile)
+	primary := filepath.Join(primaryBackupParent(home), "firefox")
+	legacy := filepath.Join(legacyBackupParent(home), "firefox")
+	t0 := time.Date(2026, 12, 16, 5, 0, 0, 0, time.UTC)
+	older := writeTestBackup(t, primary, "trustprune-backup-20261216T050000Z", id, t0)
+	writeSourceRecord(t, older, profile)
+	newest := filepath.Join(legacy, "trustprune-backup-20261216T050100Z")
+	if err := os.MkdirAll(newest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// GetLatestBackup for the profile returns its newest recorded backup.
+	latest, ok, err := LatestBackupMatches(fakeSaver{latest: older}, id, contentHash(id, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok || latest != newest {
+		t.Fatalf("latest=%q ok=%v, want the newer source-less legacy backup %q to decide with no match", latest, ok, newest)
+	}
+}
+
+// A Java keystore named .cacerts has backups .cacerts-<ts>.bck, whose
+// manifest starts with a dot. The orphan sweep must not mistake it for a
+// directory manifest and remove it while the .bck exists.
+func TestRemoveOrphanSidecars_KeepsDotPrefixedJavaManifest(t *testing.T) {
+	id := NewBackupIdentity("java", "/jdk/lib/security/.cacerts")
+	dir := t.TempDir()
+	bck := filepath.Join(dir, ".cacerts-1700000000.bck")
+	if err := os.WriteFile(bck, []byte("ks"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteBackupManifest(bck, NewBackupManifest(id, contentHash(id, nil), 0)); err != nil {
+		t.Fatal(err)
+	}
+	manifest := bck + backupManifestSidecarSuffix
+	if err := removeOrphanSidecars(dir, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(manifest); err != nil {
+		t.Fatalf("manifest of a live .cacerts backup was removed: %v", err)
+	}
+
+	// Once the .bck is gone, the locked Java cleanup removes its sidecars.
+	if err := os.Remove(bck); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeOrphanSidecars(dir, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(manifest); !os.IsNotExist(err) {
+		t.Fatalf("orphan manifest of a removed .cacerts backup left: %v", err)
 	}
 }
