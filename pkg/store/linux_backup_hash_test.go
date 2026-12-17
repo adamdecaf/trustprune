@@ -181,7 +181,11 @@ func TestLinuxBackupContentHash_EqualsLiveHash(t *testing.T) {
 	if err := os.Remove(filepath.Join(created, "blocklist", "x.pem")); err != nil {
 		t.Fatal(err)
 	}
-	if changed, _, _ := BackupContentHash(s, id, created); changed == live {
+	changed, _, err := BackupContentHash(s, id, created)
+	if err != nil {
+		t.Fatalf("hashing the modified backup: %v", err)
+	}
+	if changed == live {
 		t.Fatal("a change to the copy did not change its hash")
 	}
 }

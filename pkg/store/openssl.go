@@ -293,7 +293,7 @@ func (s opensslStore) GetLatestBackup() (string, error) {
 			return "", err
 		}
 		if isDir {
-			dir, err := latestOpenSSLDirBackup()
+			dir, err := latestOpenSSLDirBackupFor(dest)
 			if err != nil {
 				return "", fmt.Errorf("getLatestBackup: error getting openssl backup directory err=%w", err)
 			}
@@ -763,10 +763,13 @@ func checkOpenSSLBackupSource(backup, dst string, allowUnknown, force bool) erro
 	return fmt.Errorf("refusing restore: openssl backup %s was taken from %s, not %s; pass --force to restore into a different path", backup, recorded, opensslCanonicalPath(dst))
 }
 
-// latestOpenSSLDirBackup returns the newest openssl backup directory that is
+// latestOpenSSLDirBackupFor returns the newest openssl backup directory that is
 // a cert-directory mirror. PEM backups record a source sidecar and are
-// skipped; directory mirrors never write one.
-func latestOpenSSLDirBackup() (string, error) {
+// skipped; directory mirrors never write one. It passes over directory
+// mirrors whose manifest names a certificate directory other than dest, so
+// alternating between two certificate directories restores (and reuses) the
+// newest mirror of the active one. A mirror without a manifest is kept.
+func latestOpenSSLDirBackupFor(dest string) (string, error) {
 	uhome := file.HomeDir()
 	if uhome == "" {
 		return "", fmt.Errorf("home directory is unavailable")
@@ -803,6 +806,11 @@ func latestOpenSSLDirBackup() (string, error) {
 			}
 			if pemBackup {
 				continue
+			}
+			if dest != "" {
+				if m, merr := ReadBackupManifest(path); merr == nil && m.StorePath != "" && !sameOpenSSLPath(m.StorePath, dest) {
+					continue
+				}
 			}
 			if ts == bestTS && best != "" {
 				continue

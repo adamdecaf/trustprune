@@ -176,7 +176,15 @@ func backupNameKey(name string) (int64, bool) {
 	if !ok {
 		return 0, false
 	}
-	return ts * 1000, true
+	key := ts * 1000
+	if strings.HasSuffix(name, ".bck") {
+		// Java same-second collisions add a counter, and Java restore
+		// treats the higher counter as newer.
+		if n := javaBackupCounter(name, strconv.FormatInt(ts, 10)); n > 0 && n < 1000 {
+			key += int64(n)
+		}
+	}
+	return key, true
 }
 
 // BackupManifest describes one backup. It is written as JSON to
@@ -479,7 +487,7 @@ func contentHash(id BackupIdentity, entries []backupTrustEntry) string {
 
 // backupManifestPath is the manifest location for a backup directory or file.
 func backupManifestPath(backup string) (string, error) {
-	st, err := os.Stat(backup)
+	st, err := os.Stat(backup) //nolint:gosec // a trustprune backup path reported by the store
 	if err != nil {
 		return "", err
 	}
@@ -530,6 +538,23 @@ func WriteBackupManifest(backup string, m BackupManifest) error {
 		return fmt.Errorf("write backup manifest %s: %w", path, err)
 	}
 	return nil
+}
+
+// BackupManifestNameTaken reports whether something already exists at the
+// manifest location of backup. In a backup just created, that can only be a
+// file copied from the store, which is store data and must be kept.
+func BackupManifestNameTaken(backup string) (bool, error) {
+	path, err := backupManifestPath(backup)
+	if err != nil {
+		return false, err
+	}
+	if _, err := os.Lstat(path); err != nil { //nolint:gosec // path is the manifest location of a trustprune backup
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // RemoveBackupManifest removes the manifest name inside or next to backup
@@ -594,6 +619,9 @@ type backupEntry struct {
 	key      int64
 	file     bool
 	manifest *BackupManifest
+	// info is the backup as it was when scanned. Retention removes a backup
+	// only while the path still names this same file.
+	info os.FileInfo
 }
 
 // scanBackups lists the backups in the directory that holds s's newest
@@ -642,6 +670,9 @@ func scanBackups(s Saver) (parent, latest string, entries []backupEntry, err err
 			continue
 		}
 		e := backupEntry{path: filepath.Join(parent, name), key: key, file: isFile}
+		if fi, ierr := ent.Info(); ierr == nil {
+			e.info = fi
+		}
 		if m, merr := ReadBackupManifest(e.path); merr == nil {
 			e.manifest = &m
 		}
@@ -813,12 +844,49 @@ func overlapsStore(backup, storePath string) bool {
 // restore reads), never a .bck whose origin record is gone.
 func removeBackup(c backupEntry, id BackupIdentity) error {
 	if !c.file {
+		if !sameBackupAsScanned(c) {
+			return nil
+		}
 		return os.RemoveAll(c.path)
+	}
+	// Hold the cleanup lock from before the payload is removed until its
+	// sidecars are gone, and check under it that the path still names the
+	// backup that was scanned. Another retention run may have removed it
+	// and a new backup may have taken the name since.
+	unlock, err := lockJavaCleanup(filepath.Dir(c.path))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if !sameBackupAsScanned(c) || !c.owned(id) {
+		return nil
 	}
 	if err := os.Remove(c.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return removeFileSidecars(c.path, id)
+}
+
+// sameBackupAsScanned reports whether the backup at c.path is still the one
+// that was scanned: same file (device and inode), or for a Java .bck also
+// the same size and modification time, because a freed inode can be reused
+// at once. A backup that is gone counts as the same, so its leftover
+// sidecars are still cleaned.
+func sameBackupAsScanned(c backupEntry) bool {
+	now, err := os.Lstat(c.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil || c.info == nil {
+		return false
+	}
+	if !os.SameFile(c.info, now) {
+		return false
+	}
+	if c.file {
+		return c.info.Size() == now.Size() && c.info.ModTime().Equal(now.ModTime())
+	}
+	return true
 }
 
 // Removal markers for a Java backup name. A cleanup creates
@@ -856,6 +924,11 @@ func javaBackupNameTaken(bck string) bool {
 // removal. A marker older than javaRemovalStaleAfter is taken over by
 // recoverStaleRemoval.
 func removeFileSidecars(bck string, id BackupIdentity) error {
+	unlock, err := lockJavaCleanup(filepath.Dir(bck))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if _, err := os.Lstat(bck); err == nil {
 		return nil
 	}
@@ -880,6 +953,14 @@ func removeFileSidecars(bck string, id BackupIdentity) error {
 // recoverStaleRemoval finishes the removal a crashed run started for bck,
 // if its marker is stale. Renaming the marker is atomic, so one run wins.
 func recoverStaleRemoval(bck string) error {
+	// The lock is held for the whole removal, so a marker whose cleanup is
+	// still running in another process cannot be recovered, however old it
+	// looks after a pause or a clock change.
+	unlock, err := lockJavaCleanup(filepath.Dir(bck))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	marker := bck + javaRemovingSuffix
 	st, err := os.Lstat(marker)
 	if err != nil || time.Since(st.ModTime()) < javaRemovalStaleAfter {

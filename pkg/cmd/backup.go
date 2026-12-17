@@ -92,6 +92,14 @@ func backupIdentity(s store.Informer, app string) store.BackupIdentity {
 // RunBackup backs up s, writes the backup manifest, and applies opts. app is
 // the --app name, or "" for the platform store.
 func RunBackup(s store.Store, app string, opts BackupOptions) error {
+	// Stores that cannot be backed up fail before the store is hashed or
+	// named, so the Windows platform store never runs PowerShell or
+	// systeminfo for a backup that Backup would refuse anyway.
+	if err := store.BackupUnsupported(s); err != nil {
+		_, err = store.BackupWithPath(s)
+		return err
+	}
+
 	id := backupIdentity(s, app)
 	label := id.Type
 
@@ -122,7 +130,7 @@ func RunBackup(s store.Store, app string, opts BackupOptions) error {
 		return err
 	}
 	if !store.DryRun() && hashErr == nil {
-		stampBackup(os.Stderr, s, id, created, hash, count)
+		_ = stampBackup(os.Stderr, s, id, created, hash, count)
 	}
 	printBackupSuccess(s, created)
 	// A dry run that would create a manifest-backed backup previews --keep
@@ -150,15 +158,19 @@ func backupCheckError(label string, err error) error {
 // that did not report the backup it created gets no manifest rather than one
 // guessed from a later lookup. Problems are warnings: the backup itself
 // succeeded.
-func stampBackup(w io.Writer, s store.Lister, id store.BackupIdentity, created, hash string, count int) {
+func stampBackup(w io.Writer, s store.Lister, id store.BackupIdentity, created, hash string, count int) error {
 	if created == "" {
 		fmt.Fprintf(w, "WARNING: the %s backup did not report its path, so it has no manifest\n", id.Type)
-		return
+		return nil
 	}
-	// A file with the manifest name copied from the store is not ours.
-	if err := store.RemoveBackupManifest(created); err != nil {
-		fmt.Fprintf(w, "WARNING: can't clear a copied manifest name in %s, so it has no manifest: %v\n", created, err)
-		return
+	// A file with the manifest name copied from the store is store data,
+	// and may hold certificates, so it is kept and no manifest is written.
+	if occupied, err := store.BackupManifestNameTaken(created); err != nil {
+		fmt.Fprintf(w, "WARNING: can't check the manifest name in %s, so it has no manifest: %v\n", created, err)
+		return nil
+	} else if occupied {
+		fmt.Fprintf(w, "WARNING: %s contains a copied %s, which is kept, so the backup has no manifest\n", created, store.BackupManifestName)
+		return nil
 	}
 	saved, _, err := store.BackupContentHash(s, id, created)
 	switch {
@@ -166,18 +178,19 @@ func stampBackup(w io.Writer, s store.Lister, id store.BackupIdentity, created, 
 		after, _, aerr := store.StoreContentHash(s, id)
 		if aerr != nil || after != hash {
 			fmt.Fprintf(w, "WARNING: the %s store changed while it was being backed up, so %s has no manifest\n", id.Type, created)
-			return
+			return fmt.Errorf("the %s store changed while it was being backed up, so %s is not a verified copy of it", id.Type, created)
 		}
 	case err != nil:
 		fmt.Fprintf(w, "WARNING: can't hash the saved %s backup, so %s has no manifest: %v\n", id.Type, created, err)
-		return
+		return nil
 	case saved != hash:
 		fmt.Fprintf(w, "WARNING: the %s store changed while it was being backed up (the saved copy differs), so %s has no manifest\n", id.Type, created)
-		return
+		return fmt.Errorf("the saved %s backup %s differs from the store before the copy, so it is not a verified copy of it", id.Type, created)
 	}
 	if err := store.WriteBackupManifest(created, store.NewBackupManifest(id, hash, count)); err != nil {
 		fmt.Fprintf(w, "WARNING: backup written but its manifest was not: %v\n", err)
 	}
+	return nil
 }
 
 // pruneBackups applies --keep. keep 0 means unset. pending previews a backup
@@ -208,6 +221,9 @@ func pruneBackups(s store.Saver, id store.BackupIdentity, keep int, pending bool
 // nothing is written; it reports whether a backup would be taken and returns
 // true so the missing-backup refusal is skipped.
 func ensureBackup(s allowlistTarget, app string, errOut io.Writer) (wouldBackup bool, err error) {
+	if err := store.BackupUnsupported(s); err != nil {
+		return false, err
+	}
 	id := backupIdentity(s, app)
 	lister, ok := s.(store.Lister)
 	var hash string
@@ -237,7 +253,12 @@ func ensureBackup(s allowlistTarget, app string, errOut io.Writer) (wouldBackup 
 		return false, err
 	}
 	if hashErr == nil {
-		stampBackup(errOut, lister, id, created, hash, count)
+		if err := stampBackup(errOut, lister, id, created, hash, count); err != nil {
+			// The backup was written, but it does not hold the state the
+			// store had before the copy, so it is not a recovery point for
+			// the change allowlist is about to make.
+			return false, err
+		}
 	}
 	if created == "" {
 		if latest, err := s.GetLatestBackup(); err == nil {

@@ -332,8 +332,11 @@ func TestJavaBackup_InterruptedBeforePublishLeavesNothing(t *testing.T) {
 	if _, err := createJavaBackupFile(dir, "cacerts", 1700000000, a); err == nil {
 		t.Fatal("expected simulated interruption error")
 	}
-	if names := javaBackupDirEntries(t, dir); len(names) != 0 {
-		t.Fatalf("interrupted backup left files behind: %v", names)
+	// The cleanup lock file stays, so every run locks the same file.
+	for _, name := range javaBackupDirEntries(t, dir) {
+		if name != javaCleanupLockName {
+			t.Fatalf("interrupted backup left files behind: %v", javaBackupDirEntries(t, dir))
+		}
 	}
 }
 

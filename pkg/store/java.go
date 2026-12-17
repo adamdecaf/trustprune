@@ -305,6 +305,13 @@ func createJavaBackupFile(dir, filename string, unix int64, src string) (string,
 		return "", fmt.Errorf("store/java: short backup copy of %s (%d of %d bytes)", src, tst.Size(), st.Size())
 	}
 
+	// Hold the cleanup lock while choosing and publishing the name, so a
+	// cleanup cannot free a name between the check and the publish.
+	unlock, err := lockJavaCleanup(dir)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	for n := 0; n < 1000; n++ {
 		name := fmt.Sprintf("%s-%d.bck", filename, unix)
 		if n > 0 {
