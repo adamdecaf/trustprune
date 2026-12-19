@@ -566,6 +566,8 @@ trustprune gen-allowlist --out allowlist.yaml --hosts example.com --drop-rsa2048
 
 Chrome, Chromium, Brave, Edge, Vivaldi, Arc, and Opera history is read from the `History` file in every profile (`Default`, `Profile 1`, and so on) under the browser's data directory. Opera keeps `History` in the data directory itself. The browser keeps that file locked while it runs, so the file is copied to a temporary directory, the copy is read, and the copy is removed. The original is never opened for writing. A profile that is locked, empty, corrupt, or missing is skipped, and `DEBUG=1` prints which one. Only the last 90 days are used. Visits that the browser has not yet written to `History` are not seen.
 
+When `--from` finds no URLs, the error says what was checked. If no History file exists, it lists the paths searched. If History files were read but every URL is older than 90 days, it names the files read and how many URLs the cutoff dropped, counting entries with no recorded visit as dropped.
+
 Safari history is read from `~/Library/Safari/History.db` (macOS only). An address counts when its newest visit in the `history_visits` table is inside the same 90 days. An address with no recorded visit is skipped.
 
 | Browser | macOS (`~/Library/Application Support/`) | Linux (`$XDG_CONFIG_HOME`, default `~/.config/`) | Windows |

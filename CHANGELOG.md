@@ -28,6 +28,8 @@
 
 ### Changed
 
+- When `gen-allowlist --from` finds no browser history URLs, the error now says what was checked. If no History file exists, the `unable to find <browser> History file` error (and the Firefox `places.sqlite` and Safari `History.db` errors) lists the paths searched. If History files were read but no URL is left, `no urls found to generate allowlist from` and `--from browsers`' `no browser history found` name the History files read, any found but unreadable, and how many URLs the 90-day cutoff dropped (including entries with no recorded visit). Closes #567.
+
 - NSS (`firefox`, `poppler`, `okular`, Linux `chrome`) and macOS `allowlist` no longer count a certificate that is already distrusted (NSS flags `p,p,p`; a macOS Never Trust setting for SSL on the same certificate in the admin or system trust settings) as removed. `--dry-run` and `--count` report only the work a real run would do, so a second run reports 0.
 
 - `gen-allowlist` prints one `skip <host>: <reason>` line on stderr for every host it cannot read, instead of a `NOTE:` for an untrusted certificate and a `WARNING: Unable to get certificates` for other failures. A name that does not resolve now prints that line too, without `DEBUG=1`, so a typo or a stale history host is visible. After the scan a `skipped N hosts: does not resolve 2, unreachable 1, ...` line gives the counts by reason, and the "unable to find any CAs" error ends with the same counts. A skipped host still adds no root, and `--stats` keeps its `failed by reason:` line.

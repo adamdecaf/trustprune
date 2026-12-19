@@ -19,8 +19,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/adamdecaf/trustprune/pkg/file"
 	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -30,12 +34,6 @@ import (
 type getter func() ([]*url.URL, error)
 
 var (
-	// browserGetters read history from every browser. Chrome and the other
-	// Chromium-family browsers are added in init.
-	browserGetters = []getter{
-		firefox,
-		safari,
-	}
 	// browserNames are the browsers with a certificate store to list in
 	// BrowserCAs. Chromium-family browsers share the platform trust store
 	// that chrome reports.
@@ -46,9 +44,6 @@ var (
 )
 
 func init() {
-	for _, b := range chromiumBrowsers {
-		browserGetters = append(browserGetters, chromiumGetter(b))
-	}
 	t, err := time.ParseDuration(fmt.Sprintf("-%dh", 90*24)) // 90 days * 24 hours
 	if err != nil {
 		panic(err) //nolint:forbidigo
@@ -57,14 +52,25 @@ func init() {
 }
 
 func FromAllBrowsers() ([]*url.URL, error) {
+	return fromAllBrowsers(&HistoryLog{})
+}
+
+// FromAllBrowsersWithLog is FromAllBrowsers and records what each browser
+// history reader searched, read, and dropped in log.
+func FromAllBrowsersWithLog(log *HistoryLog) ([]*url.URL, error) {
+	return fromAllBrowsers(log)
+}
+
+func fromAllBrowsers(log *HistoryLog) ([]*url.URL, error) {
+	getters := browserGettersWithLog(log)
 	var acc []*url.URL
 	mu := sync.Mutex{}
 	wg := sync.WaitGroup{}
-	wg.Add(len(browserGetters))
+	wg.Add(len(getters))
 
-	for i := range browserGetters {
+	for i := range getters {
 		go func(i int) {
-			urls, _ := browserGetters[i]()
+			urls, _ := getters[i]()
 			mu.Lock()
 			acc = append(acc, urls...)
 			mu.Unlock()
@@ -75,9 +81,27 @@ func FromAllBrowsers() ([]*url.URL, error) {
 	wg.Wait()
 
 	if len(acc) == 0 {
+		if details := EmptyHistoryDetails(log.Reports()); details != "" {
+			return acc, fmt.Errorf("no browser history found (%s)", details)
+		}
 		return acc, errors.New("no browser history found")
 	}
 	return distinct(acc), nil
+}
+
+// browserGettersWithLog lists the history readers of every browser,
+// recording into log.
+func browserGettersWithLog(log *HistoryLog) []getter {
+	getters := []getter{
+		func() ([]*url.URL, error) { return firefoxWithLog(log) },
+		func() ([]*url.URL, error) { return safariWithLog(log) },
+	}
+	for _, b := range chromiumBrowsers {
+		getters = append(getters, func() ([]*url.URL, error) {
+			return chromiumURLsWithLog(b, runtime.GOOS, file.HomeDir(), os.Getenv, log)
+		})
+	}
+	return getters
 }
 
 func BrowserCAs() ([]*x509.Certificate, error) {
@@ -113,15 +137,25 @@ func browserCAs(forApp func(string) (store.Store, error)) ([]*x509.Certificate, 
 }
 
 func FromBrowser(name string) (urls []*url.URL, err error) {
+	return fromBrowser(name, nil)
+}
+
+// FromBrowserWithLog is FromBrowser and records what the history reader
+// searched, read, and dropped in log.
+func FromBrowserWithLog(name string, log *HistoryLog) (urls []*url.URL, err error) {
+	return fromBrowser(name, log)
+}
+
+func fromBrowser(name string, log *HistoryLog) (urls []*url.URL, err error) {
 	if b, ok := chromiumBrowserByName(name); ok {
-		urls, err = chromiumGetter(b)()
+		urls, err = chromiumURLsWithLog(b, runtime.GOOS, file.HomeDir(), os.Getenv, log)
 		return distinct(urls), err
 	}
 	switch strings.ToLower(name) {
 	case "firefox":
-		urls, err = firefox()
+		urls, err = firefoxWithLog(log)
 	case "safari":
-		urls, err = safari()
+		urls, err = safariWithLog(log)
 	}
 	return distinct(urls), err
 }

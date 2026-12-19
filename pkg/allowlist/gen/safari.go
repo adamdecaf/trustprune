@@ -16,8 +16,10 @@ package gen
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/file"
@@ -30,12 +32,24 @@ var (
 	}
 )
 
-func safari() ([]*url.URL, error) {
-	db, err := findSafariHistoryDB()
+func safariWithLog(log *HistoryLog) ([]*url.URL, error) {
+	report := HistoryReport{Source: "safari", Searched: append([]string(nil), safariProfileLocations...)}
+	db, path, err := findSafariHistoryDB()
 	if err != nil {
+		log.add(report)
+		return nil, fmt.Errorf("%w; searched %s", err, strings.Join(safariProfileLocations, ", "))
+	}
+	urls, dropped, err := getSafariUrls(db)
+	_ = db.Close()
+	if err != nil {
+		report.Failed = []string{path}
+		log.add(report)
 		return nil, err
 	}
-	return getSafariUrls(db)
+	report.Read = []string{path}
+	report.Dropped = dropped
+	log.add(report)
+	return urls, nil
 }
 
 // coreDataEpoch is the zero time of Safari's visit_time column: seconds
@@ -46,10 +60,13 @@ var coreDataEpoch = time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC)
 // oldestBrowserHistoryItemDate. history_items has no visit time, so the
 // latest visit_time per item comes from history_visits. An item with no
 // visit row cannot be placed in the window and is skipped.
-func getSafariUrls(db *sqlite3.DbFile) ([]*url.URL, error) {
+//
+// getSafariUrls also returns how many addresses the 90-day cutoff
+// dropped, including addresses with no recorded visit.
+func getSafariUrls(db *sqlite3.DbFile) ([]*url.URL, int, error) {
 	lastVisit, err := safariLastVisits(db)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	// history_items.url is UNIQUE, so the url is a safe key for the getter.
@@ -64,14 +81,15 @@ func getSafariUrls(db *sqlite3.DbFile) ([]*url.URL, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	getter := func(rec sqlite3.Record) *record {
 		u, _ := rec.Values[1].(string)
 		return &record{URL: u, VisistedAt: byURL[u]} // zero time when never visited
 	}
-	return getSqliteHistoryUrls(db, "Safari", "history_items", getter, oldestBrowserHistoryItemDate)
+	urls, counts, err := getSqliteHistoryUrlsCounted(db, "Safari", "history_items", getter, oldestBrowserHistoryItemDate)
+	return urls, counts.dropped, err
 }
 
 // safariLastVisits maps a history_items id to its newest visit time.
@@ -103,13 +121,16 @@ func safariLastVisits(db *sqlite3.DbFile) (map[int64]time.Time, error) {
 	return last, nil
 }
 
-func findSafariHistoryDB() (*sqlite3.DbFile, error) {
+// findSafariHistoryDB opens the first History.db that exists and returns
+// its path.
+func findSafariHistoryDB() (*sqlite3.DbFile, string, error) {
 	for i := range safariProfileLocations {
 		if file.Exists(safariProfileLocations[i]) {
-			return sqlite3.Open(safariProfileLocations[i])
+			db, err := sqlite3.Open(safariProfileLocations[i])
+			return db, safariProfileLocations[i], err
 		}
 	}
-	return nil, errors.New("unable to find safari History.db file")
+	return nil, "", errors.New("unable to find safari History.db file")
 }
 
 // sqliteInt reads an integer column. The reader returns the narrowest Go

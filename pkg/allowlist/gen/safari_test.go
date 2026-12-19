@@ -28,7 +28,7 @@ func TestAllowlistGen__findSafariPlacesDB(t *testing.T) {
 	if !file.Exists("/Applications/Safari.app") {
 		t.Skip("safari not installed")
 	}
-	db, err := findSafariHistoryDB()
+	db, _, err := findSafariHistoryDB()
 	if err != nil {
 		t.Skip(err.Error())
 	}
@@ -97,7 +97,7 @@ func TestAllowlistGen__getSafariUrls(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s - err=%v", tc.path, err)
 			}
-			urls, err := getSafariUrls(db)
+			urls, _, err := getSafariUrls(db)
 			if err != nil {
 				t.Fatalf("store %s, err=%v", tc.path, err)
 			}

@@ -255,7 +255,7 @@ func TestReadChromiumHistory__copiesAndCleansUp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	urls, err := readChromiumHistory(src)
+	urls, _, err := readChromiumHistory(src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestReadChromiumHistory__copiesJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The journal copy must not break reading a database that is whole.
-	if _, err := readChromiumHistory(src); err != nil {
+	if _, _, err := readChromiumHistory(src); err != nil {
 		t.Fatal(err)
 	}
 }

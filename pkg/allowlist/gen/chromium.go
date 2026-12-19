@@ -21,11 +21,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 
-	"github.com/adamdecaf/trustprune/pkg/file"
 	"github.com/go-sqlite/sqlite3"
 )
 
@@ -223,49 +221,99 @@ func historyFiles(userDataDirs []string) []string {
 // History cannot be copied or read is skipped, with a line under DEBUG.
 // It returns an error only when the browser has no History file at all.
 func chromiumURLs(b chromiumBrowser, goos, home string, getenv func(string) string) ([]*url.URL, error) {
-	files := historyFiles(b.dirs(goos, home, getenv))
+	return chromiumURLsWithLog(b, goos, home, getenv, nil)
+}
+
+func chromiumURLsWithLog(b chromiumBrowser, goos, home string, getenv func(string) string, log *HistoryLog) ([]*url.URL, error) {
+	dirs := b.dirs(goos, home, getenv)
+	files := historyFiles(dirs)
+	report := HistoryReport{Source: b.name}
 	if len(files) == 0 {
-		return nil, fmt.Errorf("unable to find %s History file", b.name)
+		report.Searched = historyCandidates(dirs)
+		log.add(report)
+		if len(report.Searched) == 0 {
+			return nil, fmt.Errorf("unable to find %s History file", b.name)
+		}
+		return nil, fmt.Errorf("unable to find %s History file; searched %s", b.name, strings.Join(report.Searched, ", "))
 	}
 
 	var acc []*url.URL
 	for _, path := range files {
-		urls, err := readChromiumHistory(path)
+		urls, dropped, err := readChromiumHistory(path)
 		if err != nil {
 			if debug {
 				fmt.Printf("allowlist/gen: (%s) skipping %s, err=%v\n", b.name, path, err)
 			}
+			report.Failed = append(report.Failed, path)
 			continue
 		}
+		report.Read = append(report.Read, path)
+		report.Dropped += dropped
 		acc = append(acc, urls...)
 	}
+	log.add(report)
 	return acc, nil
+}
+
+// historyCandidates lists the History paths historyFiles checks under
+// each user data directory: the directory itself, Default, and each
+// Profile N directory that exists.
+func historyCandidates(userDataDirs []string) []string {
+	var paths []string
+	seen := make(map[string]struct{})
+	add := func(path string) {
+		if _, dup := seen[path]; !dup {
+			seen[path] = struct{}{}
+			paths = append(paths, path)
+		}
+	}
+	for _, dir := range userDataDirs {
+		add(filepath.Join(dir, "History"))
+		add(filepath.Join(dir, "Default", "History"))
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		var profiles []string
+		for _, ent := range entries {
+			if strings.HasPrefix(ent.Name(), "Profile ") {
+				profiles = append(profiles, ent.Name())
+			}
+		}
+		sort.Strings(profiles)
+		for _, name := range profiles {
+			add(filepath.Join(dir, name, "History"))
+		}
+	}
+	return paths
 }
 
 // readChromiumHistory copies a History file, and its journal files if the
 // browser left any, into a temporary directory and reads the copy. The
 // browser holds the original locked, and the original is never opened for
 // writing. The copy is removed before returning.
-func readChromiumHistory(path string) ([]*url.URL, error) {
+// readChromiumHistory returns the recent URLs and how many records the
+// 90-day cutoff dropped.
+func readChromiumHistory(path string) ([]*url.URL, int, error) {
 	dir, err := os.MkdirTemp("", "trustprune-history-")
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
 	copied := filepath.Join(dir, "History")
 	if err := copyFile(path, copied); err != nil {
-		return nil, fmt.Errorf("copying history: %w", err)
+		return nil, 0, fmt.Errorf("copying history: %w", err)
 	}
 	for _, suffix := range []string{"-wal", "-journal"} {
 		if err := copyFile(path+suffix, copied+suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("copying history: %w", err)
+			return nil, 0, fmt.Errorf("copying history: %w", err)
 		}
 	}
 
 	db, err := sqlite3.Open(copied)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer func() { _ = db.Close() }()
 	return getChromeUrls(db)
@@ -291,11 +339,4 @@ func copyFile(src, dst string) (err error) {
 	}()
 	_, err = io.Copy(out, in)
 	return err
-}
-
-// chromiumGetter returns the history getter for b on this machine.
-func chromiumGetter(b chromiumBrowser) getter {
-	return func() ([]*url.URL, error) {
-		return chromiumURLs(b, runtime.GOOS, file.HomeDir(), os.Getenv)
-	}
 }
