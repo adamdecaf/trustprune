@@ -41,7 +41,7 @@ Parent directory (created as needed):
 |-------|-------------------------|
 | Linux platform | `linux/trustprune-backup-<time>/` — mirror of the live CA **directory** (`/usr/share/ca-certificates`, Fedora/RHEL/Rocky `/etc/pki/ca-trust/source`, or Arch `/etc/ca-certificates/trust-source`) |
 | Darwin platform | `darwin/trustprune-backup-<time>/login.keychain/<sha256>.crt` — PEM exports of login-keychain certs |
-| FreeBSD platform | `freebsd/trustprune-backup-<time>/` — mirrors of the FreeBSD certctl managed directories |
+| FreeBSD platform | `freebsd/trustprune-backup-<time>/` — mirrors of trustprune's managed FreeBSD add and distrust directories only (see [Platforms](platforms.md#freebsd)) |
 | Java | `java/cacerts-<unix-timestamp>.bck` plus a `.source` sidecar recording the keystore path |
 | Chrome / Firefox / poppler / okular (NSS) | `chrome/trustprune-backup-<time>/`, `firefox/trustprune-backup-<time>/`, `poppler/trustprune-backup-<time>/`, or `okular/trustprune-backup-<time>/` — full profile file set plus a `source` file recording the profile directory (see below) |
 | OpenSSL | `openssl/trustprune-backup-<time>/` — PEM bundle saved as `ca-bundle.pem` plus a `source` file recording the path, or a mirror of a hashed cert directory |
