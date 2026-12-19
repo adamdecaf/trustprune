@@ -118,8 +118,10 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 		defer store.BeginAllowlistCheck()()
 	}
 
+	snapshot := ""
 	if allowlistBackupFirst {
-		wouldBackup, err := ensureBackup(s, app, os.Stderr)
+		snap, wouldBackup, err := ensureBackupSnapshot(s, app, os.Stderr)
+		snapshot = snap
 		if err != nil {
 			return err
 		}
@@ -127,13 +129,17 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 			// Dry-run with --backup: the backup would exist before Remove.
 			// --check still reports pending changes through its exit code.
 			if check {
-				return allowlistCheckStore(s, al, stdout)
+				err := allowlistCheckStore(s, al, stdout)
+				return verifyAfterCheck(s, stdout, err)
 			}
 			store.ResetAllowlistStats()
 			if err := s.Remove(al); err != nil {
 				return err
 			}
-			return printAllowlistOutcome(stdout)
+			if err := printAllowlistOutcome(stdout); err != nil {
+				return err
+			}
+			return verifyAfterAllowlist(s, snapshot, false, stdout)
 		}
 	}
 
@@ -162,7 +168,8 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 		return store.NoBackupError(app)
 	}
 	if check {
-		return allowlistCheckStore(s, al, stdout)
+		err := allowlistCheckStore(s, al, stdout)
+		return verifyAfterCheck(s, stdout, err)
 	}
 	// An NSS backup recorded for a different directory does not authorize
 	// changes here unless this directory has a backup of its own. --force
@@ -177,7 +184,10 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 	if err := s.Remove(al); err != nil {
 		return err
 	}
-	return printAllowlistOutcome(stdout)
+	if err := printAllowlistOutcome(stdout); err != nil {
+		return err
+	}
+	return verifyAfterAllowlist(s, snapshot, false, stdout)
 }
 
 // allowlistCheckStore plans the allowlist like a dry run and reports

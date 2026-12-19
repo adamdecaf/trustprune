@@ -337,6 +337,22 @@ func flagAllowlistBackup() *cli.BoolFlag {
 	}
 }
 
+func flagAllowlistVerifyHosts() *cli.StringFlag {
+	return &cli.StringFlag{
+		Name:  "verify-hosts",
+		Usage: "after allowlist, check these comma-separated hosts over TLS with the updated store; roll back and exit 4 on certificate failures (requires --backup)",
+		Local: true,
+	}
+}
+
+func flagAllowlistVerifyFile() *cli.StringFlag {
+	return &cli.StringFlag{
+		Name:  "verify-file",
+		Usage: "like --verify-hosts, with one host per line from this file (# comments and blank lines skipped)",
+		Local: true,
+	}
+}
+
 func flagDryRun() *cli.BoolFlag {
 	return &cli.BoolFlag{
 		Name:        "dry-run",

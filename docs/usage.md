@@ -37,12 +37,12 @@ Unexpected positional arguments are rejected with exit status 2 before any write
 
 ## Exit codes
 
-Every command uses the same statuses: `0` for success, `1` for a runtime error, and `2` for a usage error. A runtime error goes to stderr as one `ERROR:` line. A usage error does the same and adds a hint to run `--help`. One more status is used for "changes pending": `3` from `allowlist --check` and `create --check`. `4` is reserved for a failed rollback and is not used yet. trustprune itself uses no other status.
+Every command uses the same statuses: `0` for success, `1` for a runtime error, and `2` for a usage error. A runtime error goes to stderr as one `ERROR:` line. A usage error does the same and adds a hint to run `--help`. One more status is used for "changes pending": `3` from `allowlist --check` and `create --check`. `4` is used by `allowlist --verify-hosts` and `--verify-file` when verification failed and the store was rolled back. trustprune itself uses no other status.
 
 | Command | Success | Usage error | Runtime error | Store not found | Notes |
 |---------|---------|-------------|---------------|-----------------|-------|
 | `add` | 0 | 2 | 1 | 1 | |
-| `allowlist` | 0 | 2 | 1 | 1 | With no backup of the store it exits 1 before it looks further, unless `--backup` is passed, which takes a backup first on a real run (not with `--dry-run` or `--check`). With `--check` it needs no backup and exits 3 when changes are pending |
+| `allowlist` | 0 | 2 | 1 | 1 | With no backup of the store it exits 1 before it looks further, unless `--backup` is passed, which takes a backup first on a real run (not with `--dry-run` or `--check`). With `--check` it needs no backup and exits 3 when changes are pending. With `--verify-hosts` or `--verify-file`, a failed verification that was rolled back exits 4 |
 | `apps` | 0 | 2 | 1 | - | An unknown `--format` is a runtime error here (1), unlike the other commands |
 | `backup` | 0 | 2 | 1 | 1 | |
 | `chain` | 0 | 2 | 1 | 1 | Exits 1 when the chain is incomplete; that is not an `ERROR:` line |
@@ -427,7 +427,7 @@ trustprune allowlist --file allowlist.yaml --check            # 0: nothing pendi
 trustprune allowlist --file allowlist.yaml --check --count    # also prints how many
 ```
 
-Exit status `0` means no change is pending. Exit status `3` means at least one trusted certificate is not on the allowlist, so a real run would remove or untrust it. Only those certificates count. A certificate the store already distrusts, an unparsable entry that is left in place, and an allowlist fingerprint that matches nothing in the store do not. A store that is missing or cannot be read is an error and exits 1, not 3. After a successful real run, the same `--check` exits 0. Exit status `4` is reserved for a failed rollback and is not used yet.
+Exit status `0` means no change is pending. Exit status `3` means at least one trusted certificate is not on the allowlist, so a real run would remove or untrust it. Only those certificates count. A certificate the store already distrusts, an unparsable entry that is left in place, and an allowlist fingerprint that matches nothing in the store do not. A store that is missing or cannot be read is an error and exits 1, not 3. After a successful real run, the same `--check` exits 0. Exit status `4` is used by `allowlist --verify-hosts` and `--verify-file` when verification failed and the store was rolled back.
 
 Configuration-management tools can use the status to decide whether to apply the allowlist. Treat `0` as clean and `3` as drift, and treat `1` and `2` as errors that must stop the run instead of applying changes.
 
@@ -513,6 +513,8 @@ dry-run: 2 kept, 3 removed, 1 unmatched
 | `--format` | `table` (default) or `json`. `json` writes a pretty-printed dry-run plan, a compact real-run summary, or `{"count": N}` with `--count`. An unknown format is a usage error |
 | `--check` | Plan like `--dry-run`, change nothing, and exit 3 when a real run would remove or untrust a certificate (exit 0 when nothing is pending). Needs no backup. Wins over `--dry-run`; honors `--format` and `--count`. See [Checking for pending changes](#checking-for-pending-changes) |
 | `--backup` | Back up the store first, unless the newest backup of this store already has the same content hash (the `backup --if-changed` check). With no backup at all it always takes one. Backup messages go to stderr, so `--format json` output is unchanged. With `--dry-run` nothing is written and the missing-backup refusal is skipped, since the real run would take the backup first. Without `--backup` the prior-backup rule is unchanged |
+| `--verify-hosts <hosts>` | After a real `allowlist` run, check each comma-separated host (`host`, `host:port`, or an IPv6 literal; default port 443) with a TLS handshake that trusts only the updated store's trusted certificates. Requires `--backup`. v1 supports the Linux platform store, `certifi`, `openssl`, `ssl`, `java`, and `freebsd`; other stores are a usage error (exit 2). If any host fails certificate verification, the failing hosts are listed, the store is restored from the backup `--backup` took or reused, and the exit status is 4. If that restore fails, the exit status is 1 and the error names the backup to restore manually. Hosts that cannot be reached (DNS, refused connection, timeout) are reported as warnings and do not roll back. With `--dry-run` or `--check` it prints `would verify N hosts` and dials nothing |
+| `--verify-file <path>` | Like `--verify-hosts`, reading one host per line from a file. Blank lines and lines starting with `#` are skipped. Hosts from both flags are combined and duplicates dropped |
 | `--force` | Allow an NSS allowlist when the latest backup was taken from a different directory and this directory has no backup of its own |
 | `-v`, `--verbose` | With `--dry-run`, print kept and removed certificates in one ACTION SUBJECT SHA256 REASON table instead of the Kept table, with the reason for each removed certificate in REASON (`not in allowlist`, `blocklist:mozilla`, `deny`, and `p256-ca` or `rsa2048-ca` only when `--drop-p256-ca` or `--drop-rsa2048-ca` is set), and list unmatched fingerprints under `Unmatched allowlist entries:`. A real run lists unmatched fingerprints the same way. No effect with `--count` or `--format json` |
 

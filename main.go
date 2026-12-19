@@ -37,8 +37,12 @@ const Version = "1.1.0"
 const usageExitCode = 2
 
 // pendingExitCode is the status of allowlist --check and create --check when
-// changes are pending. 4 is reserved for a failed rollback.
+// changes are pending.
 const pendingExitCode = 3
+
+// rollbackExitCode is the status of allowlist --verify-hosts or
+// --verify-file when verification failed and the store was rolled back.
+const rollbackExitCode = 4
 
 // runMu serializes in-process run() calls because urfave v3's HelpPrinter
 // and OsExiter are package globals. CLI tests exec a binary, so they do not
@@ -676,12 +680,26 @@ func pendingOrErr(err error) error {
 	if errors.Is(err, cmd.ErrChangesPending) {
 		return pendingExit{}
 	}
+	if errors.Is(err, cmd.ErrVerifyRolledBack) {
+		return rollbackExit{}
+	}
+	var vu cmd.ErrVerifyUsage
+	if errors.As(err, &vu) {
+		return errUsage(vu.Error())
+	}
 	var cu cmd.CheckUsageError
 	if errors.As(err, &cu) {
 		return errUsage(cu.Error())
 	}
 	return err
 }
+
+// rollbackExit is the status after a successful rollback. The report is
+// already on stderr.
+type rollbackExit struct{}
+
+func (rollbackExit) Error() string { return "" }
+func (rollbackExit) ExitCode() int { return rollbackExitCode }
 
 type usageErr struct {
 	msg string
