@@ -314,7 +314,7 @@ $ trustprune create --file allowlist.yaml --format jks --out trusted.jks
 $ trustprune create --file allowlist.yaml --app openssl --bundle /path/to/ca-bundle.pem --out kept.pem
 ```
 
-`--format` accepts `pem` (the default), `jks`, or `pkcs12`. Omit `--out` and the PEM is written to stdout. `jks` and `pkcs12` require `--out`. `keytool` writes the truststore (password defaults to `changeit`; override with `TRUSTPRUNE_JAVA_STOREPASS`). The output file mode is `0644`. An allowlist that matches nothing fails before any output file is created. Full flags: [usage](usage.md#create).
+`--format` accepts `pem` (the default), `jks`, `pkcs12`, or `mobileconfig`. Omit `--out` and the PEM or `mobileconfig` profile is written to stdout. `jks` and `pkcs12` require `--out`. `keytool` writes the truststore (password defaults to `changeit`; override with `TRUSTPRUNE_JAVA_STOREPASS`). The output file mode is `0644`. An allowlist that matches nothing fails before any output file is created. Full flags: [usage](usage.md#create).
 
 ## Backup and Restore
 
