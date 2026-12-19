@@ -53,6 +53,8 @@ func TestParseHost(t *testing.T) {
 		"", "   ", ":443", "example.com:", "example.com:0", "example.com:65536",
 		"example.com:https", "example.com:-1", "http://example.com",
 		"https://example.com/path", "https://example.com?q=1", "https://user@example.com",
+		"https://example.com?", "https://example.com/?", "https://example.com#",
+		"https://example.com/#", "https://example.com?#",
 		"example.com/path", "exa mple.com", "-bad.example", "bad-.example",
 		"[::1", "[::1]x", "[not-an-ip]", "[::1]:", "1::2::3", "a:b:c",
 		"https://",

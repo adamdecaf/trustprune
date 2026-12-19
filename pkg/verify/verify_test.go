@@ -27,6 +27,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 )
@@ -247,5 +248,96 @@ func TestVerify_MixedResultsKeepOrder(t *testing.T) {
 	res = Verify(context.Background(), []Host{good}, Options{Roots: x509.NewCertPool()})
 	if res[0].Status != CertFailure || len(CertFailures(res)) != 1 || CertFailures(res)[0] != good {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// blockCloseNotifyConn passes the two client handshake writes through,
+// then blocks later writes (close_notify) until the connection is closed.
+// Deadlines are ignored, as when a peer stops reading.
+type blockCloseNotifyConn struct {
+	net.Conn
+	closed chan struct{}
+	once   sync.Once
+	mu     sync.Mutex
+	writes int
+}
+
+func (c *blockCloseNotifyConn) Write(b []byte) (int, error) {
+	c.mu.Lock()
+	c.writes++
+	n := c.writes
+	c.mu.Unlock()
+	if n > clientHandshakeWrites {
+		<-c.closed
+		return 0, net.ErrClosed
+	}
+	return c.Conn.Write(b)
+}
+
+func (c *blockCloseNotifyConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+// clientHandshakeWrites is how many writes a TLS 1.2/1.3 client makes
+// during the handshake with the test server: ClientHello, then the
+// ChangeCipherSpec and Finished records (TLS 1.2).
+const clientHandshakeWrites = 2
+
+func TestVerify_CloseDoesNotWaitForCloseNotify(t *testing.T) {
+	srv, pool, _ := tlsServer(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		sc := tls.Server(c, &tls.Config{Certificates: srv.TLS.Certificates})
+		_ = sc.Handshake()
+		// Hold the connection open without reading.
+		<-done
+	}()
+	var client *blockCloseNotifyConn
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		raw, err := (&net.Dialer{}).DialContext(ctx, network, ln.Addr().String())
+		if err != nil {
+			return nil, err
+		}
+		client = &blockCloseNotifyConn{Conn: raw, closed: make(chan struct{})}
+		return client, nil
+	}
+	h, err := ParseHost(ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	doneVerify := make(chan []Result, 1)
+	go func() {
+		doneVerify <- Verify(context.Background(), []Host{h}, Options{Roots: pool, DialContext: dial, Timeout: 20 * time.Second})
+	}()
+	var res []Result
+	select {
+	case res = <-doneVerify:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Verify did not return within 3s; cleanup waited on close_notify")
+	}
+	if res[0].Status != Passed {
+		t.Fatalf("%v (%v), want Passed", res[0].Status, res[0].Err)
+	}
+	if el := time.Since(start); el > 3*time.Second {
+		t.Fatalf("Verify took %v; cleanup waited on close_notify", el)
+	}
+	client.mu.Lock()
+	writes := client.writes
+	client.mu.Unlock()
+	if writes != clientHandshakeWrites {
+		t.Fatalf("client wrote %d times, want %d handshake writes and no close_notify", writes, clientHandshakeWrites)
 	}
 }

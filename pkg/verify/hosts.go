@@ -148,7 +148,9 @@ func ParseHost(tok string) (Host, error) {
 		if u.User != nil {
 			return bad("userinfo not allowed")
 		}
-		if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		// ForceQuery catches a bare "?", and the original text is checked
+		// for "#" because an empty fragment is not recorded.
+		if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(tok, "#") {
 			return bad("URL path, query, or fragment not allowed")
 		}
 		if u.Host == "" {

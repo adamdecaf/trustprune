@@ -108,7 +108,9 @@ func verifyOne(ctx context.Context, h Host, roots *x509.CertPool, timeout time.D
 		RootCAs:    roots,
 	})
 	err = conn.HandshakeContext(hctx)
-	_ = conn.Close()
+	// Close the TCP connection directly. tls.Conn.Close sends close_notify
+	// and can wait up to five seconds for the peer, ignoring hctx.
+	_ = raw.Close()
 	if err == nil {
 		return Result{Host: h, Status: Passed}
 	}
