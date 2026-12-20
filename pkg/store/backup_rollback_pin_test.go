@@ -17,6 +17,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -99,4 +100,67 @@ func TestRemoveBackupUnlessPinned(t *testing.T) {
 	if _, err := PinBackupForRollback(backup); err == nil {
 		t.Fatal("pinned a deleted backup")
 	}
+}
+
+func TestRemoveBackupUnlessPinned_DryRunCreatesNoLockFile(t *testing.T) {
+	dir := t.TempDir()
+	backup := filepath.Join(dir, "trustprune-backup-20261220T000000Z")
+	if err := os.Mkdir(backup, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ran, _, err := removeBackupUnlessPinned(backup, true, func() (bool, error) {
+		t.Error("dry run removed a backup")
+		return false, nil
+	})
+	if err != nil || !ran {
+		t.Fatalf("dry run unpinned: ran=%v err=%v", ran, err)
+	}
+	if _, err := os.Lstat(backupRollbackPinPath(backup)); !os.IsNotExist(err) {
+		t.Fatalf("dry run created the lock sidecar: %v", err)
+	}
+	release, err := PinBackupForRollback(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ran, _, err = removeBackupUnlessPinned(backup, true, nil)
+	if err != nil || ran {
+		t.Fatalf("dry run pinned: ran=%v err=%v", ran, err)
+	}
+}
+
+func TestPinBackupSnapshot_RefusesReusedName(t *testing.T) {
+	dir := t.TempDir()
+	backup := filepath.Join(dir, "cacerts-1700000000.bck")
+	if err := os.WriteFile(backup, []byte("snapshot"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := BackupSnapshotID(backup)
+	if id == nil {
+		t.Fatal("no snapshot id")
+	}
+	// Retention deletes the snapshot, and another backup takes the name.
+	// Write the successor elsewhere and rename it into place, so it cannot
+	// reuse the deleted file's inode.
+	successor := filepath.Join(dir, "successor")
+	if err := os.WriteFile(successor, []byte("successor"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(successor, backup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PinBackupSnapshotForRollback(backup, id); err == nil || !strings.Contains(err.Error(), "replaced") {
+		t.Fatalf("err=%v, want refusal of the successor", err)
+	}
+	if backupPinnedForRollback(backup) {
+		t.Fatal("refused pin left the lock held")
+	}
+	release, err := PinBackupSnapshotForRollback(backup, BackupSnapshotID(backup))
+	if err != nil {
+		t.Fatalf("pin of the current backup: %v", err)
+	}
+	release()
 }

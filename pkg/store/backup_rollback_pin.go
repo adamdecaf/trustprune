@@ -39,6 +39,15 @@ func backupRollbackPinPath(backup string) string {
 // retention run that is deleting the backup, and when the backup no longer
 // exists once the lock is held.
 func PinBackupForRollback(backup string) (release func(), err error) {
+	return PinBackupSnapshotForRollback(backup, nil)
+}
+
+// PinBackupSnapshotForRollback is PinBackupForRollback and also checks, while
+// holding the lock, that backup is still the snapshot identified by id, as
+// returned by BackupSnapshotID. A Java backup name can be reused after
+// retention deletes the snapshot and before it is pinned; the successor is a
+// different file, so the check refuses it. A nil id skips the identity check.
+func PinBackupSnapshotForRollback(backup string, id os.FileInfo) (release func(), err error) {
 	noop := func() {}
 	if backup == "" {
 		return noop, nil
@@ -50,19 +59,44 @@ func PinBackupForRollback(backup string) (release func(), err error) {
 	if !locked {
 		return noop, fmt.Errorf("protect backup %s from retention: another trustprune run holds its lock", backup)
 	}
-	if _, err := os.Lstat(backup); err != nil {
+	now, err := os.Lstat(backup)
+	if err != nil {
 		release()
 		return noop, fmt.Errorf("protect backup %s from retention: %w", backup, err)
 	}
+	if id != nil && !os.SameFile(id, now) {
+		release()
+		return noop, fmt.Errorf("protect backup %s from retention: it was replaced by another backup", backup)
+	}
 	return release, nil
+}
+
+// BackupSnapshotID identifies the backup at path, so a later pin can tell it
+// from another backup that took the same name. It is nil when path is empty
+// or cannot be inspected.
+func BackupSnapshotID(path string) os.FileInfo {
+	if path == "" {
+		return nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil
+	}
+	return info
 }
 
 // lockBackupRollbackPin tries to take the pin lock of backup without
 // waiting. locked is false when another holder has it.
 func lockBackupRollbackPin(backup string) (release func(), locked bool, err error) {
+	return openBackupRollbackPin(backup, os.O_RDWR|os.O_CREATE)
+}
+
+// openBackupRollbackPin opens the pin sidecar with flag and tries to lock it
+// without waiting. locked is false when another holder has it.
+func openBackupRollbackPin(backup string, flag int) (release func(), locked bool, err error) {
 	noop := func() {}
 	path := backupRollbackPinPath(backup)
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // a sidecar beside a trustprune backup
+	f, err := os.OpenFile(path, flag, 0o600) //nolint:gosec // a sidecar beside a trustprune backup
 	if err != nil {
 		return noop, false, err
 	}
@@ -87,6 +121,10 @@ func lockBackupRollbackPin(backup string) (release func(), locked bool, err erro
 // reports whether remove ran. With dryRun it only reports whether remove
 // would run, and deletes nothing.
 func removeBackupUnlessPinned(backup string, dryRun bool, remove func() (bool, error)) (ran bool, removed bool, err error) {
+	if dryRun {
+		// A preview creates nothing, not even a lock sidecar.
+		return dryRunBackupUnpinned(backup), false, nil
+	}
 	release, locked, err := lockBackupRollbackPin(backup)
 	if err != nil {
 		// Cannot tell whether the backup is pinned: keep it.
@@ -96,11 +134,26 @@ func removeBackupUnlessPinned(backup string, dryRun bool, remove func() (bool, e
 		return false, false, nil
 	}
 	defer release()
-	if dryRun {
-		return true, false, nil
-	}
 	removed, err = remove()
 	return true, removed, err
+}
+
+// dryRunBackupUnpinned reports whether retention would be free to remove
+// backup, without creating its lock sidecar. A missing sidecar means no pin.
+// The lock is taken only to see whether a holder has it, and released at
+// once.
+func dryRunBackupUnpinned(backup string) bool {
+	if _, err := os.Lstat(backupRollbackPinPath(backup)); err != nil {
+		return os.IsNotExist(err)
+	}
+	release, locked, err := openBackupRollbackPin(backup, os.O_RDWR)
+	if err != nil {
+		return false
+	}
+	if locked {
+		release()
+	}
+	return locked
 }
 
 // backupPinnedForRollback reports whether a running allowlist verification

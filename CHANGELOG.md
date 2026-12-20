@@ -85,6 +85,8 @@
 
 - Automatic rollback after `allowlist --verify-hosts` or `--verify-file` no longer honors `--force`. For `certifi`, `openssl`, and `java`, if the store path now resolves to a different bundle or keystore than the one the backup was taken from (for example a symlink retargeted while hosts were checked), the rollback is refused, the other file is left unchanged, and trustprune exits 1 and names the backup for manual recovery. New `java` backups also record the resolved keystore beside the existing source record, because that record holds the path as given and does not change when a `cacerts` symlink is retargeted. A `java` backup from an earlier release has no resolved record, so its rollback is refused when the keystore path is reached through a symlink; explicit `restore` is unchanged.
 
+- Follow-up hardening of the rollback protection: `backup --keep --dry-run` no longer creates rollback lock sidecars; `java` rollback installs to the resolved keystore it validated; a verification run refuses to pin a backup whose name was reused by another backup after retention deleted the snapshot; and a `java` backup refuses to record a resolved keystore if the path resolved elsewhere around the copy.
+
 - `gen-allowlist --from safari` applies the 90-day window using the real visit times in `History.db`. It stamped every address with the current time before, so old history was never cut off. An address with no recorded visit is skipped.
 
 - `list --ui web` shuts its local server down with a 5-second limit instead of waiting without one.

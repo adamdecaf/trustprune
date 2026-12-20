@@ -116,3 +116,56 @@ func mustEval(t *testing.T, p string) string {
 	}
 	return r
 }
+
+func TestJavaBackup_TargetWriteFailureRemovesSource(t *testing.T) {
+	a, _ := javaSourceTestHome(t)
+	dir := t.TempDir()
+	name := filepath.Join(dir, "cacerts-1700000000.bck")
+	// A directory at the .target path makes the target write fail.
+	if err := os.Mkdir(name+javaBackupTargetSuffix, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A name whose .target exists counts as taken, so call the writer directly.
+	if err := writeJavaBackupSource(name, a); err == nil {
+		t.Fatal("source record written although the target record could not be written")
+	}
+	if _, err := os.Lstat(name + javaBackupSourceSuffix); !os.IsNotExist(err) {
+		t.Fatalf(".source left behind after the target record failed: %v", err)
+	}
+}
+
+func TestJavaBackup_RefusesRetargetDuringCopy(t *testing.T) {
+	link, k1, k2, _ := javaSymlinkEnv(t)
+	dir := t.TempDir()
+	orig := javaBackupBeforePublish
+	t.Cleanup(func() { javaBackupBeforePublish = orig })
+	// After the copy and the records, retarget to k2 before publishing.
+	javaBackupBeforePublish = func() error {
+		if err := os.Remove(link); err != nil {
+			return err
+		}
+		return os.Symlink(k2, link)
+	}
+	_, err := createJavaBackupFile(dir, "cacerts", 1700000000, link)
+	if err == nil || !strings.Contains(err.Error(), "different file") {
+		t.Fatalf("err=%v, want refusal after a retarget during the copy", err)
+	}
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if strings.HasSuffix(e.Name(), ".bck") {
+			t.Fatalf("backup %s published after a retarget", e.Name())
+		}
+	}
+	_ = k1
+}
+
+func TestJavaRollback_InstallsValidatedPath(t *testing.T) {
+	link, k1, _, backup := javaSymlinkEnv(t)
+	got, err := checkJavaRollbackTarget(backup, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != mustEval(t, k1) {
+		t.Fatalf("validated path %q, want %q", got, mustEval(t, k1))
+	}
+}

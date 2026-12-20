@@ -225,9 +225,9 @@ func pruneBackups(s store.Saver, id store.BackupIdentity, keep int, pending bool
 // the store as it was before allowlist: the backup just written, or the
 // existing newest backup that already matched. It is "" under dry-run or when
 // the backup did not report its path.
-func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snapshot string, wouldBackup bool, err error) {
+func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snapshot string, snapID os.FileInfo, wouldBackup bool, err error) {
 	if err := store.BackupUnsupported(s); err != nil {
-		return "", false, err
+		return "", nil, false, err
 	}
 	id := backupIdentity(s, app)
 	lister, ok := s.(store.Lister)
@@ -240,7 +240,7 @@ func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snap
 	if hashErr == nil {
 		latest, match, err := store.LatestBackupMatches(s, id, hash)
 		if err != nil {
-			return "", false, backupCheckError(id.Type, err)
+			return "", nil, false, backupCheckError(id.Type, err)
 		}
 		if match && verifyRequested() && !store.DryRun() {
 			// The content hash covers certificates and trust state, not
@@ -252,25 +252,25 @@ func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snap
 		}
 		if match {
 			fmt.Fprintf(errOut, "Backup up to date, %s store unchanged since %s\n", id.Type, latest)
-			return latest, false, nil
+			return latest, nil, false, nil
 		}
 	} else {
 		fmt.Fprintf(errOut, "WARNING: can't hash the %s store, taking a backup: %v\n", id.Type, hashErr)
 	}
 	if store.DryRun() {
 		fmt.Fprintf(errOut, "dry-run: would back up the %s store first\n", id.Type)
-		return "", true, nil
+		return "", nil, true, nil
 	}
 	created, err := store.BackupWithPath(s)
 	if err != nil {
-		return "", false, err
+		return "", nil, false, err
 	}
 	if hashErr == nil {
 		if err := stampBackup(errOut, lister, id, created, hash, count); err != nil {
 			// The backup was written, but it does not hold the state the
 			// store had before the copy, so it is not a recovery point for
 			// the change allowlist is about to make.
-			return "", false, err
+			return "", nil, false, err
 		}
 	}
 	if created == "" {
@@ -281,7 +281,9 @@ func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snap
 	if created != "" {
 		fmt.Fprintf(errOut, "Backup written to %s\n", created)
 	}
-	return created, false, nil
+	// Identify the snapshot now, so the pin can refuse a different backup
+	// that took the same name before the pin.
+	return created, store.BackupSnapshotID(created), false, nil
 }
 
 // printBackupSuccess prints the dry-run notice, or the backup path: the one
