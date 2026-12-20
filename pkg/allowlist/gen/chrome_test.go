@@ -39,7 +39,7 @@ func TestAllowlistGen__getChromeUrls(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s - err=%v", cases[i].path, err)
 		}
-		urls, err := getChromeUrls(db)
+		urls, _, err := getChromeUrls(db)
 		if err != nil {
 			t.Fatalf("store %s, err=%v", cases[i].path, err)
 		}

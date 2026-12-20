@@ -23,7 +23,9 @@ import (
 
 // getChromeUrls reads the urls table of a Chrome-format History database.
 // Every Chromium-family browser uses this format.
-func getChromeUrls(db *sqlite3.DbFile) ([]*url.URL, error) {
+// getChromeUrls returns the recent URLs and how many records the 90-day
+// cutoff dropped.
+func getChromeUrls(db *sqlite3.DbFile) ([]*url.URL, int, error) {
 	getter := func(rec sqlite3.Record) *record {
 		u, _ := rec.Values[1].(string)
 
@@ -38,5 +40,6 @@ func getChromeUrls(db *sqlite3.DbFile) ([]*url.URL, error) {
 			VisistedAt: when,
 		}
 	}
-	return getSqliteHistoryUrls(db, "Chromium", "urls", getter, oldestBrowserHistoryItemDate)
+	urls, counts, err := getSqliteHistoryUrlsCounted(db, "Chromium", "urls", getter, oldestBrowserHistoryItemDate)
+	return urls, counts.dropped, err
 }

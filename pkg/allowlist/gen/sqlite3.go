@@ -32,8 +32,12 @@ type record struct {
 type urlGetter func(sqlite3.Record) *record
 
 // getSqliteHistoryUrls
-func getSqliteHistoryUrls(db *sqlite3.DbFile, name, table string, getter urlGetter, oldestTime time.Time) ([]*url.URL, error) {
+// getSqliteHistoryUrlsCounted is getSqliteHistoryUrls and also counts the
+// records it skipped because their visit time is missing or older than
+// oldestTime.
+func getSqliteHistoryUrlsCounted(db *sqlite3.DbFile, name, table string, getter urlGetter, oldestTime time.Time) ([]*url.URL, historyCounts, error) {
 	var acc []*url.URL
+	var counts historyCounts
 	err := db.VisitTableRecords(table, func(rowId *int64, rec sqlite3.Record) error {
 		if rowId == nil {
 			return fmt.Errorf("unexpected nil RowID in %s sqlite database", name)
@@ -47,6 +51,7 @@ func getSqliteHistoryUrls(db *sqlite3.DbFile, name, table string, getter urlGett
 		if raw.VisistedAt.IsZero() || raw.VisistedAt.Before(oldestTime) {
 			// skip records whose time we didn't parse or
 			// records older than our cutoff
+			counts.dropped++
 			return nil
 		}
 
@@ -61,7 +66,7 @@ func getSqliteHistoryUrls(db *sqlite3.DbFile, name, table string, getter urlGett
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, counts, err
 	}
-	return acc, nil
+	return acc, counts, nil
 }

@@ -96,7 +96,8 @@ func GenerateAllowlist(opts GenerateAllowlistOptions) error {
 		}()
 	}
 
-	choiceURLs, err := urlsFromChoices(opts.From, opts.File)
+	history := &gen.HistoryLog{}
+	choiceURLs, err := urlsFromChoices(opts.From, opts.File, history)
 	if err != nil {
 		return err
 	}
@@ -115,6 +116,9 @@ func GenerateAllowlist(opts GenerateAllowlistOptions) error {
 	}
 
 	if len(accum) == 0 {
+		if details := gen.EmptyHistoryDetails(history.Reports()); details != "" {
+			return fmt.Errorf("no urls found to generate allowlist from (%s)", details)
+		}
 		return errors.New("no urls found to generate allowlist from")
 	}
 
@@ -311,7 +315,10 @@ func getChoices(from, file string) []string {
 	return strings.Split(from, ",")
 }
 
-func urlsFromChoices(from, file string) ([]*url.URL, error) {
+// urlsFromChoices reads the URLs of each --from source. history, when
+// not nil, records what each browser history reader searched, read, and
+// dropped by the 90-day cutoff.
+func urlsFromChoices(from, file string, history *gen.HistoryLog) ([]*url.URL, error) {
 	if strings.TrimSpace(from) != "" {
 		if _, err := gen.ParseFromSources(from); err != nil {
 			return nil, err
@@ -335,7 +342,9 @@ func urlsFromChoices(from, file string) ([]*url.URL, error) {
 		switch opt {
 		case "browser", "browsers":
 			debugLog("starting browser url retrieval")
-			go accumulateUrls(gen.FromAllBrowsers, uacc, eacc)
+			go accumulateUrls(func() ([]*url.URL, error) {
+				return gen.FromAllBrowsersWithLog(history)
+			}, uacc, eacc)
 			addCertsToPool(pool, gen.BrowserCAs)
 
 		case "file":
@@ -353,7 +362,7 @@ func urlsFromChoices(from, file string) ([]*url.URL, error) {
 		default:
 			debugLog("starting %s url retrieval", opt)
 			go accumulateUrls(func() ([]*url.URL, error) {
-				return gen.FromBrowser(opt)
+				return gen.FromBrowserWithLog(opt, history)
 			}, uacc, eacc)
 			addCertsToPoolForApp(pool, opt)
 		}

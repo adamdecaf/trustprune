@@ -113,7 +113,7 @@ func TestAllowlistGen__findFirefoxPlacesDB(t *testing.T) {
 	if !file.Exists("/Applications/Firefox.app") {
 		return
 	}
-	db, err := findFirefoxPlacesDB()
+	db, _, _, err := findFirefoxPlacesDB()
 	if err != nil {
 		t.Skip(err.Error())
 	}
@@ -141,7 +141,7 @@ func TestAllowlistGen__getFirefoxUrls(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s - err=%v", cases[i].path, err)
 		}
-		urls, err := getFirefoxUrls(db)
+		urls, _, err := getFirefoxUrls(db)
 		if err != nil {
 			t.Fatalf("store %s, err=%v", cases[i].path, err)
 		}
