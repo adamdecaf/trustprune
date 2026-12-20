@@ -243,6 +243,16 @@ func flagNoEscalate() *cli.BoolFlag {
 	}
 }
 
+// flagRoot is a global (persistent) flag for operating on an offline root
+// filesystem (issue #635). Accepted before or after the subcommand.
+func flagRoot() *cli.StringFlag {
+	return &cli.StringFlag{
+		Name:      "root",
+		Usage:     "operate on an offline root filesystem directory instead of the host (currently supported for list and backup)",
+		TakesFile: true,
+	}
+}
+
 // isVerbose reports whether -v or --verbose was set on c or an ancestor.
 // urfave/cli v3 looks up both the flag name and its aliases, so either
 // form sets the same value.

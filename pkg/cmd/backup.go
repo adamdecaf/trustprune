@@ -75,6 +75,20 @@ func BackupForAppWithFileOpts(app, storePath string, opts BackupOptions) error {
 	return RunBackup(s, app, opts)
 }
 
+// BackupInRootOpts backs up app's store (or the Linux platform store when app
+// is empty) inside an offline root filesystem directory.
+func BackupInRootOpts(app, root string, opts BackupOptions) error {
+	s, err := store.ForAppInRoot(app, root)
+	if err != nil {
+		return err
+	}
+	label := strings.TrimSpace(app)
+	if label == "" {
+		label = "linux"
+	}
+	return RunBackup(s, label, opts)
+}
+
 // backupIdentity names s for manifests: the app (or OS) name and the store
 // path from GetInfo.
 func backupIdentity(s store.Informer, app string) store.BackupIdentity {

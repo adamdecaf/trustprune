@@ -398,6 +398,14 @@ APPS
 }
 
 func backupBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
+	if rootFlagSet(c) {
+		if rootPath(c) == "" {
+			return ctx, usageExit(c, "--root requires a non-empty directory path")
+		}
+		if storePath(c) != "" || flagString(c, "bundle") != "" {
+			return ctx, usageExit(c, "backup: --root cannot be combined with --store or --bundle")
+		}
+	}
 	if c.IsSet("keep") && c.Int("keep") < 1 {
 		return ctx, usageExit(c, fmt.Sprintf("backup: --keep must be 1 or more, got %d", c.Int("keep")))
 	}
@@ -417,6 +425,9 @@ func backupAction(_ context.Context, c *cli.Command) error {
 	path := storePath(c)
 	store.ToolVersion = Version
 	opts := cmd.BackupOptions{IfChanged: c.Bool("if-changed"), Keep: c.Int("keep")}
+	if root := rootPath(c); root != "" {
+		return cmd.BackupInRootOpts(app, root, opts)
+	}
 	if app == "" {
 		return cmd.BackupForPlatformOpts(opts)
 	}
@@ -1142,6 +1153,14 @@ APPS
 }
 
 func listBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
+	if rootFlagSet(c) {
+		if rootPath(c) == "" {
+			return ctx, usageExit(c, "--root requires a non-empty directory path")
+		}
+		if flagString(c, "file") != "" || flagString(c, "url") != "" || storePath(c) != "" || flagString(c, "bundle") != "" {
+			return ctx, usageExit(c, "list: --root cannot be combined with --file, --url, --store, or --bundle")
+		}
+	}
 	format := c.String("format")
 	if !ui.KnownFormat(format) {
 		return ctx, usageExit(c, ui.UnknownFormatError(format).Error())
@@ -1186,6 +1205,9 @@ func listAction(_ context.Context, c *cli.Command) error {
 	bundle := flagString(c, "bundle")
 	path := storePath(c)
 	cfg := listConfig(c)
+	if root := rootPath(c); root != "" {
+		return cmd.ListCertsInRoot(app, root, cfg)
+	}
 	if isAndroidListApp(app) {
 		return cmd.ListAndroidGuide(file, cfg)
 	}

@@ -215,7 +215,7 @@ func newApp(st *runState) *cli.Command {
 		CustomRootCommandHelpTemplate: rootHelpTemplate(),
 		ArgValidator:                  rejectUnknownCommand,
 		Action:                        withTrace(st, rootHelpAction),
-		Flags:                         []cli.Flag{flagVersion(), flagVerbose(), flagNonInteractive(), flagNoEscalate()},
+		Flags:                         []cli.Flag{flagVersion(), flagVerbose(), flagNonInteractive(), flagNoEscalate(), flagRoot()},
 		Commands: []*cli.Command{
 			addCommand(st),
 			allowlistCommand(st),
@@ -271,6 +271,9 @@ func withTrace(st *runState, fn cli.ActionFunc) cli.ActionFunc {
 		// setup hint with -v whichever command opened the store.
 		store.SetVerbose(isVerbose(c))
 		file.SetPrivilegeMode(c.Bool("non-interactive"), c.Bool("no-escalate"), c.Name)
+		if err := rejectUnsupportedRoot(c); err != nil {
+			return err
+		}
 		return fn(ctx, c)
 	}
 }
@@ -521,6 +524,10 @@ func normalizeCLIArgs(args []string) []string {
 		if a == "--" {
 			break
 		}
+		if a == "--root" || a == "-root" {
+			i++
+			continue
+		}
 		if strings.HasPrefix(a, "-") {
 			continue
 		}
@@ -716,4 +723,41 @@ func errUsage(msg string) error {
 func isUsageErr(err error) bool {
 	var u usageErr
 	return errors.As(err, &u)
+}
+
+// rootFlagSet reports whether --root was passed on c or the root command.
+func rootFlagSet(c *cli.Command) bool {
+	if c == nil {
+		return false
+	}
+	if c.IsSet("root") {
+		return true
+	}
+	return c.Root() != nil && c.Root().IsSet("root")
+}
+
+// rootPath returns the trimmed --root path, or "" if unset.
+func rootPath(c *cli.Command) string {
+	if c == nil {
+		return ""
+	}
+	return strings.TrimSpace(c.String("root"))
+}
+
+// rejectUnsupportedRoot refuses --root with an empty path, or on commands that
+// do not yet support offline roots, so nothing silently falls back to the host.
+func rejectUnsupportedRoot(c *cli.Command) error {
+	if !rootFlagSet(c) {
+		return nil
+	}
+	if rootPath(c) == "" {
+		return usageExit(c, "--root requires a non-empty directory path")
+	}
+	if c.Name == "trustprune" {
+		return nil
+	}
+	if c.Name != "list" && c.Name != "backup" {
+		return usageExit(c, fmt.Sprintf("%s: --root is not yet supported for %s (currently supported for list and backup)", c.Name, c.Name))
+	}
+	return nil
 }
