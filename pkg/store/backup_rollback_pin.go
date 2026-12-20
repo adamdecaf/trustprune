@@ -92,28 +92,29 @@ func PinBackupSnapshotForRollback(backup string, id *BackupSnapshot) (release fu
 }
 
 // BackupSnapshotID identifies the backup at path, so a later pin can tell it
-// from another backup that took the same name. It is nil when path is empty
-// or cannot be inspected.
+// from another backup that took the same name. It returns nil, nil when path
+// is empty, and an error when path cannot be inspected or its content cannot
+// be read, so a caller never pins with a snapshot that has no digest.
 //
 // The file identity is loaded now, while the backup still exists. On
 // Windows, a FileInfo from Lstat loads its volume and file index from its
 // path the first time os.SameFile uses it, so loading it later could read a
 // successor that took the same path. The content digest also catches a
 // successor even if the file system reused the file identity.
-func BackupSnapshotID(path string) *BackupSnapshot {
+func BackupSnapshotID(path string) (*BackupSnapshot, error) {
 	if path == "" {
-		return nil
+		return nil, nil
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("identify backup %s: %w", path, err)
 	}
 	_ = os.SameFile(info, info)
 	digest, err := snapshotDigest(path, info)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("identify backup %s: %w", path, err)
 	}
-	return &BackupSnapshot{info: info, digest: digest}
+	return &BackupSnapshot{info: info, digest: digest}, nil
 }
 
 // snapshotDigest hashes a backup: the content of a file backup, or for a

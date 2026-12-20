@@ -126,7 +126,7 @@ func TestJavaBackup_TargetWriteFailureRemovesSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A name whose .target exists counts as taken, so call the writer directly.
-	if err := writeJavaBackupSource(name, a); err == nil {
+	if err := writeJavaBackupSource(name, a, javaResolvedPath(a)); err == nil {
 		t.Fatal("source record written although the target record could not be written")
 	}
 	if _, err := os.Lstat(name + javaBackupSourceSuffix); !os.IsNotExist(err) {
@@ -167,5 +167,28 @@ func TestJavaRollback_InstallsValidatedPath(t *testing.T) {
 	}
 	if got != mustEval(t, k1) {
 		t.Fatalf("validated path %q, want %q", got, mustEval(t, k1))
+	}
+}
+
+func TestJavaBackup_TargetRecordsCopiedKeystore(t *testing.T) {
+	link, k1, k2, _ := javaSymlinkEnv(t)
+	dir := t.TempDir()
+	target := javaResolvedPath(link)
+	if target != javaCanonicalPath(mustEval(t, k1)) {
+		t.Fatalf("resolved %q, want %q", target, k1)
+	}
+	// The link points at another keystore while the records are written.
+	// The .target record must still name the keystore whose bytes were
+	// copied, not where the link points now.
+	retarget(t, link, k2)
+	name := filepath.Join(dir, "cacerts-1700000000.bck")
+	if err := writeJavaBackupSource(name, link, target); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readJavaBackupTarget(name); err != nil || got != target {
+		t.Fatalf(".target = %q err=%v, want the copied keystore %q", got, err, target)
+	}
+	if got, _ := readJavaBackupSource(name); got != javaCanonicalPath(link) {
+		t.Fatalf(".source = %q, want lexical %q", got, link)
 	}
 }

@@ -144,7 +144,10 @@ func TestPinBackupSnapshot_RefusesReusedName(t *testing.T) {
 			if err := os.WriteFile(backup, []byte("snapshot"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			id := BackupSnapshotID(backup)
+			id, err := BackupSnapshotID(backup)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if id == nil {
 				t.Fatal("no snapshot id")
 			}
@@ -179,7 +182,11 @@ func TestPinBackupSnapshot_RefusesReusedName(t *testing.T) {
 			if backupPinnedForRollback(backup) {
 				t.Fatal("refused pin left the lock held")
 			}
-			release, err = PinBackupSnapshotForRollback(backup, BackupSnapshotID(backup))
+			current, err := BackupSnapshotID(backup)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release, err = PinBackupSnapshotForRollback(backup, current)
 			if err != nil {
 				t.Fatalf("pin of the current backup: %v", err)
 			}
@@ -197,7 +204,10 @@ func TestPinBackupSnapshot_DirectoryBackup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(backup, "certs", "a.pem"), []byte("A"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	id := BackupSnapshotID(backup)
+	id, err := BackupSnapshotID(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
 	release, err := PinBackupSnapshotForRollback(backup, id)
 	if err != nil {
 		t.Fatalf("pin of the unchanged directory backup: %v", err)
@@ -211,5 +221,32 @@ func TestPinBackupSnapshot_DirectoryBackup(t *testing.T) {
 	if err == nil {
 		release()
 		t.Fatal("pinned a directory backup whose contents changed")
+	}
+}
+
+func TestBackupSnapshotID_DigestFailureIsError(t *testing.T) {
+	dir := t.TempDir()
+	if id, err := BackupSnapshotID(""); err != nil || id != nil {
+		t.Fatalf("empty path: id=%v err=%v, want nil, nil", id, err)
+	}
+	if _, err := BackupSnapshotID(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("missing backup: want an error")
+	}
+	// A directory backup whose entry cannot be read has no complete digest.
+	backup := filepath.Join(dir, "trustprune-backup-20261220T000000Z")
+	if err := os.MkdirAll(backup, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unreadable := filepath.Join(backup, "a.pem")
+	if err := os.WriteFile(unreadable, []byte("A"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := os.Open(unreadable); err == nil {
+		_ = f.Close()
+		t.Skip("this user can read a mode 000 file")
+	}
+	id, err := BackupSnapshotID(backup)
+	if err == nil || id != nil {
+		t.Fatalf("unreadable entry: id=%v err=%v, want an error and no snapshot", id, err)
 	}
 }

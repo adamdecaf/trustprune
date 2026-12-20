@@ -535,22 +535,45 @@ func (s opensslStore) restoreFile(src, path string) error {
 }
 
 // RestoreRollback restores the backup at where for an automatic rollback.
-// Unlike Restore it never honors --force, so a PEM backup recorded for a
-// different bundle is refused even when allowlist ran with --force. A
-// directory store (hashed certificates) is restored as Restore does.
+// Unlike Restore it never honors --force on any branch, so a PEM backup
+// recorded for a different bundle is refused even when allowlist ran with
+// --force. The live path is classified once, and the restore uses that same
+// path, so a path that changes type between lookups cannot route the
+// rollback through Restore and its --force override. A PEM backup is not
+// rolled back onto a cert directory, and a cert directory backup is not
+// rolled back onto a PEM bundle.
 func (s opensslStore) RestoreRollback(where string) error {
 	path, err := s.certPath()
 	if err != nil {
 		return err
 	}
+	src := where
+	if src == "" {
+		src, err = s.GetLatestBackup()
+		if err != nil {
+			return err
+		}
+		if src == "" {
+			return s.MissingBackupError()
+		}
+	}
 	liveIsDir, err := opensslPathIsDir(path)
 	if err != nil {
 		return err
 	}
-	if liveIsDir || where == "" {
-		return s.Restore(where)
+	if liveIsDir {
+		return s.restoreDir(src, path)
 	}
-	return s.restoreFileForce(where, path, false)
+	if st, err := os.Stat(src); err == nil && st.IsDir() {
+		pemBackup, err := opensslBackupHasSource(src)
+		if err != nil {
+			return fmt.Errorf("openssl backup %s: %w", src, err)
+		}
+		if !pemBackup && !file.Exists(filepath.Join(src, opensslBackupFilename)) {
+			return fmt.Errorf("openssl backup %s is a cert directory backup and cannot restore into PEM bundle %s", src, path)
+		}
+	}
+	return s.restoreFileForce(src, path, false)
 }
 
 func (s opensslStore) restoreFileForce(src, path string, force bool) error {

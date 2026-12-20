@@ -337,7 +337,7 @@ func createJavaBackupFile(dir, filename string, unix int64, src string) (string,
 		if javaResolvedPath(src) != targetBefore {
 			return "", fmt.Errorf("store/java: keystore %s resolved to a different file while it was copied; retry the backup", src)
 		}
-		if err := writeJavaBackupSource(dst, src); err != nil {
+		if err := writeJavaBackupSource(dst, src, targetBefore); err != nil {
 			if errors.Is(err, os.ErrExist) {
 				continue
 			}
@@ -440,7 +440,10 @@ func sameJavaKeystore(recorded, keystore string) bool {
 	return err1 == nil && err2 == nil && r1 == r2
 }
 
-func writeJavaBackupSource(backup, keystore string) error {
+// target is the resolved keystore whose bytes were copied (targetBefore in
+// createJavaBackupFile). It is recorded as given, not resolved again, so a
+// link that briefly pointed elsewhere cannot record another keystore.
+func writeJavaBackupSource(backup, keystore, target string) error {
 	f, err := os.OpenFile(backup+javaBackupSourceSuffix, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
@@ -456,7 +459,7 @@ func writeJavaBackupSource(backup, keystore string) error {
 		_ = os.Remove(backup + javaBackupSourceSuffix)
 		return err
 	}
-	if err := writeJavaBackupTarget(backup, keystore); err != nil {
+	if err := writeJavaBackupTarget(backup, target); err != nil {
 		// This attempt created the .source record, and a leftover would
 		// reserve the backup name.
 		_ = os.Remove(backup + javaBackupSourceSuffix)
@@ -469,12 +472,8 @@ func writeJavaBackupSource(backup, keystore string) error {
 	return nil
 }
 
-// writeJavaBackupTarget records the resolved keystore path beside backup.
-func writeJavaBackupTarget(backup, keystore string) error {
-	target := javaCanonicalPath(keystore)
-	if resolved, err := filepath.EvalSymlinks(target); err == nil && resolved != "" {
-		target = resolved
-	}
+// writeJavaBackupTarget records the resolved keystore path target beside backup.
+func writeJavaBackupTarget(backup, target string) error {
 	f, err := os.OpenFile(backup+javaBackupTargetSuffix, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err

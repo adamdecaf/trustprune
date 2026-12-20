@@ -282,8 +282,17 @@ func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snap
 		fmt.Fprintf(errOut, "Backup written to %s\n", created)
 	}
 	// Identify the snapshot now, so the pin can refuse a different backup
-	// that took the same name before the pin.
-	return created, store.BackupSnapshotID(created), false, nil
+	// that took the same name before the pin. A backup that cannot be
+	// identified is an error: pinning it without an identity would skip
+	// the replacement check.
+	snapID, err = store.BackupSnapshotID(created)
+	if err != nil {
+		return "", nil, false, err
+	}
+	if created != "" && snapID == nil {
+		return "", nil, false, fmt.Errorf("identify backup %s for rollback: no snapshot identity", created)
+	}
+	return created, snapID, false, nil
 }
 
 // printBackupSuccess prints the dry-run notice, or the backup path: the one
