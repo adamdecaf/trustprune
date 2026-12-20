@@ -217,14 +217,17 @@ func pruneBackups(s store.Saver, id store.BackupIdentity, keep int, pending bool
 	return nil
 }
 
-// ensureBackup takes a backup of s before allowlist changes it, unless the
-// newest backup of s already has the current content hash. Messages go to
-// errOut so allowlist output (including JSON) is unchanged. Under dry-run
-// nothing is written; it reports whether a backup would be taken and returns
-// true so the missing-backup refusal is skipped.
-func ensureBackup(s allowlistTarget, app string, errOut io.Writer) (wouldBackup bool, err error) {
+// ensureBackupSnapshot takes a backup of s before allowlist changes it, unless
+// its newest backup already has the current content hash. Messages go to errOut
+// so allowlist output (including JSON) is unchanged. Under dry-run nothing is
+// written; it reports whether a backup would be taken and returns true so the
+// missing-backup refusal is skipped. It also returns the backup that holds
+// the store as it was before allowlist: the backup just written, or the
+// existing newest backup that already matched. It is "" under dry-run or when
+// the backup did not report its path.
+func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snapshot string, wouldBackup bool, err error) {
 	if err := store.BackupUnsupported(s); err != nil {
-		return false, err
+		return "", false, err
 	}
 	id := backupIdentity(s, app)
 	lister, ok := s.(store.Lister)
@@ -237,29 +240,37 @@ func ensureBackup(s allowlistTarget, app string, errOut io.Writer) (wouldBackup 
 	if hashErr == nil {
 		latest, match, err := store.LatestBackupMatches(s, id, hash)
 		if err != nil {
-			return false, backupCheckError(id.Type, err)
+			return "", false, backupCheckError(id.Type, err)
+		}
+		if match && verifyRequested() && !store.DryRun() {
+			// The content hash covers certificates and trust state, not
+			// every stored byte (comments and other retained text in a
+			// bundle, for example). A verification run may roll back to
+			// this backup, so it takes a fresh copy and rolls back to
+			// exactly the bytes the store had.
+			match = false
 		}
 		if match {
 			fmt.Fprintf(errOut, "Backup up to date, %s store unchanged since %s\n", id.Type, latest)
-			return false, nil
+			return latest, false, nil
 		}
 	} else {
 		fmt.Fprintf(errOut, "WARNING: can't hash the %s store, taking a backup: %v\n", id.Type, hashErr)
 	}
 	if store.DryRun() {
 		fmt.Fprintf(errOut, "dry-run: would back up the %s store first\n", id.Type)
-		return true, nil
+		return "", true, nil
 	}
 	created, err := store.BackupWithPath(s)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	if hashErr == nil {
 		if err := stampBackup(errOut, lister, id, created, hash, count); err != nil {
 			// The backup was written, but it does not hold the state the
 			// store had before the copy, so it is not a recovery point for
 			// the change allowlist is about to make.
-			return false, err
+			return "", false, err
 		}
 	}
 	if created == "" {
@@ -270,7 +281,7 @@ func ensureBackup(s allowlistTarget, app string, errOut io.Writer) (wouldBackup 
 	if created != "" {
 		fmt.Fprintf(errOut, "Backup written to %s\n", created)
 	}
-	return false, nil
+	return created, false, nil
 }
 
 // printBackupSuccess prints the dry-run notice, or the backup path: the one

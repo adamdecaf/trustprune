@@ -97,7 +97,7 @@ func allowlistCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "allowlist",
 		Usage: "Remove trust from certificates which do not match the allowlist in <path>",
-		UsageText: `trustprune allowlist --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--backup] [--dry-run] [--drop-p256-ca] [--drop-rsa2048-ca] [--force] [--count] [--check] [--format table|json] [-v]
+		UsageText: `trustprune allowlist --file <path> [--sha256 <hex>] [--signature <url|path>] [--pubkey <path|key>] [--app <name>] [--store <path>] [--bundle <pem>] [--backup] [--verify-hosts <hosts>] [--verify-file <path>] [--dry-run] [--drop-p256-ca] [--drop-rsa2048-ca] [--force] [--count] [--check] [--format table|json] [-v]
 
   Remove untrusted certificates from a store for the platform
     trustprune allowlist --file allowlist.json
@@ -193,6 +193,8 @@ APPS
 			flagBundle(),
 			flagAllowlistForce(),
 			flagAllowlistBackup(),
+			flagAllowlistVerifyHosts(),
+			flagAllowlistVerifyFile(),
 			flagDryRun(),
 			flagAllowlistStrict(),
 			flagAllowlistStrictKeys(),
@@ -211,6 +213,14 @@ func allowlistBefore(ctx context.Context, c *cli.Command) (context.Context, erro
 		return ctx, usageExit(c, err.Error())
 	}
 	if err := checkAllowlistSource(c, "file"); err != nil {
+		return ctx, err
+	}
+	cmd.SetAllowlistVerify(flagString(c, "verify-hosts"), flagString(c, "verify-file"))
+	if err := cmd.PrepareAllowlistVerify(flagString(c, "app"), c.Bool("backup")); err != nil {
+		var vu cmd.ErrVerifyUsage
+		if errors.As(err, &vu) {
+			return ctx, usageExit(c, err.Error())
+		}
 		return ctx, err
 	}
 	if err := checkBundleFlag(c); err != nil {

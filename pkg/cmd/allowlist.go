@@ -118,8 +118,10 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 		defer store.BeginAllowlistCheck()()
 	}
 
+	snapshot := ""
 	if allowlistBackupFirst {
-		wouldBackup, err := ensureBackup(s, app, os.Stderr)
+		snap, wouldBackup, err := ensureBackupSnapshot(s, app, os.Stderr)
+		snapshot = snap
 		if err != nil {
 			return err
 		}
@@ -127,13 +129,15 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 			// Dry-run with --backup: the backup would exist before Remove.
 			// --check still reports pending changes through its exit code.
 			if check {
-				return allowlistCheckStore(s, al, stdout)
+				err := allowlistCheckStore(s, al, stdout)
+				return verifyAfterCheck(s, stdout, err)
 			}
 			store.ResetAllowlistStats()
 			if err := s.Remove(al); err != nil {
 				return err
 			}
-			return printAllowlistOutcome(stdout)
+			printErr := printAllowlistOutcome(stdout)
+			return verifyThenPrintError(verifyAfterAllowlist(s, snapshot, false, stdout), printErr)
 		}
 	}
 
@@ -162,7 +166,8 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 		return store.NoBackupError(app)
 	}
 	if check {
-		return allowlistCheckStore(s, al, stdout)
+		err := allowlistCheckStore(s, al, stdout)
+		return verifyAfterCheck(s, stdout, err)
 	}
 	// An NSS backup recorded for a different directory does not authorize
 	// changes here unless this directory has a backup of its own. --force
@@ -177,7 +182,20 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 	if err := s.Remove(al); err != nil {
 		return err
 	}
-	return printAllowlistOutcome(stdout)
+	printErr := printAllowlistOutcome(stdout)
+	return verifyThenPrintError(verifyAfterAllowlist(s, snapshot, false, stdout), printErr)
+}
+
+// verifyThenPrintError picks the error to return after the allowlist
+// outcome was printed and verification ran. A verification or rollback
+// error wins, because it describes the store; otherwise a failure to
+// print the outcome is returned. Verification runs even when printing
+// failed, since the store is already changed.
+func verifyThenPrintError(verifyErr, printErr error) error {
+	if verifyErr != nil {
+		return verifyErr
+	}
+	return printErr
 }
 
 // allowlistCheckStore plans the allowlist like a dry run and reports
