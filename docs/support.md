@@ -26,7 +26,7 @@ Commercial support, advisory, and compliance inquiries are welcome now at that a
 
 ## Chrome's 15 March 2027 P-256 CA distrust
 
-Starting at 00:00 UTC on 15 March 2027, Chrome 164 and later will reject a TLS server certificate that chains to a root in the Chrome Root Store if any CA certificate in that chain has an ECDSA P-256 key. This is a Chrome policy; other root programs and system stores may not make the same change on the same date. See [Chrome will stop trusting P-256 CA keys on 15 March 2027](/2026/12/04/chrome-p256-ca-keys.html) for the announcement, the affected roots, and what site operators should check.
+Starting at 00:00 UTC on 15 March 2027, Chrome 164 and later will reject a TLS server certificate that chains to a root in the Chrome Root Store if any CA certificate in that chain has an ECDSA P-256 key. This is a Chrome policy; other root programs and system stores may not make the same change on the same date. See [Chrome will stop trusting P-256 CA keys on 15 March 2027](/2026/12/04/chrome-p256-ca-keys.html) for the announcement, the affected roots, and what site operators should check. For a step-by-step readiness guide, see [Chrome's 15 March 2027 P-256 CA distrust: readiness guide](/chrome-p256-2027).
 
 For security and platform teams, the deadline is a concrete reason to review which roots and chains their systems depend on, and to test changes before they reach production. trustprune helps with that review:
 
