@@ -1414,7 +1414,23 @@ func isOfflineBackupPath(backup string) bool {
 	if home == "" {
 		return false
 	}
-	rel, err := filepath.Rel(primaryBackupParent(home), backup)
+	parent := primaryBackupParent(home)
+	if offlineBackupPathUnder(parent, backup) {
+		return true
+	}
+	// The backup parent, or the home directory, can be reached through a
+	// symlink, such as /var -> /private/var on macOS or a symlinked HOME.
+	// A symlink-resolved backup path then names the resolved parent.
+	if resolved, err := filepath.EvalSymlinks(parent); err == nil && resolved != parent {
+		return offlineBackupPathUnder(resolved, backup)
+	}
+	return false
+}
+
+// offlineBackupPathUnder reports whether backup is
+// <parent>/roots/<id>/<store>/<backup>.
+func offlineBackupPathUnder(parent, backup string) bool {
+	rel, err := filepath.Rel(parent, backup)
 	if err != nil {
 		return false
 	}

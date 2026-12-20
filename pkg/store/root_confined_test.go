@@ -1407,3 +1407,91 @@ func TestHostOpenSSLRestore_RefusesNestedAndAliasedOfflineMirror(t *testing.T) {
 		t.Errorf("host cert directory changed: %v", err)
 	}
 }
+
+// With HOME reached through a symlink, as /var -> /private/var on macOS,
+// host OpenSSL restore still recognizes symlink aliases of an offline
+// certificate directory backup and of a file inside it.
+func TestHostOpenSSLRestore_SymlinkedHomeRefusesAliasedOfflineMirror(t *testing.T) {
+	skipWithoutSymlinks(t)
+	pem := loadTestBundlePEM(t)
+	realHome := t.TempDir()
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(realHome, home); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	SetDryRun(false)
+
+	root := t.TempDir()
+	writeFileInRoot(t, root, "/etc/ssl/certs/example.crt", pem)
+	s, err := ForAppInRoot("openssl", root)
+	closeOfflineAfter(t, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirror, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(mirror, "sub")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	leaf := filepath.Join(sub, "leaf.pem")
+	if err := os.WriteFile(leaf, pem, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hostBundle := filepath.Join(t.TempDir(), "ca-bundle.pem")
+	if err := os.WriteFile(hostBundle, pem, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host, err := OpenSSLBundleAt(hostBundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const refused = "offline certificate directory backup"
+	alias := filepath.Join(t.TempDir(), "alias-backup")
+	if err := os.Symlink(mirror, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Restore(alias); err == nil || !strings.Contains(err.Error(), refused) {
+		t.Errorf("Restore from symlink alias: err=%v, want refusal", err)
+	}
+	fileAlias := filepath.Join(t.TempDir(), "alias.pem")
+	if err := os.Symlink(leaf, fileAlias); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Restore(fileAlias); err == nil || !strings.Contains(err.Error(), refused) {
+		t.Errorf("Restore from symlink alias to nested file: err=%v, want refusal", err)
+	}
+	if err := host.Restore(leaf); err == nil || !strings.Contains(err.Error(), refused) {
+		t.Errorf("Restore from nested file: err=%v, want refusal", err)
+	}
+	if err := host.Restore(mirror); err == nil || !strings.Contains(err.Error(), refused) {
+		t.Errorf("Restore from offline directory mirror: err=%v, want refusal", err)
+	}
+
+	// A marked offline PEM bundle backup is still not refused by this check.
+	bundleRoot := t.TempDir()
+	writeFileInRoot(t, bundleRoot, "/etc/ssl/certs/ca-certificates.crt", pem)
+	bs, err := ForAppInRoot("openssl", bundleRoot)
+	closeOfflineAfter(t, bs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundleBackup, err := BackupWithPath(bs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkNotOfflineDirMirror(bundleBackup); err != nil {
+		t.Errorf("offline bundle backup refused: %v", err)
+	}
+	bundleAlias := filepath.Join(t.TempDir(), "bundle-alias")
+	if err := os.Symlink(bundleBackup, bundleAlias); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkNotOfflineDirMirror(bundleAlias); err != nil {
+		t.Errorf("symlink alias of offline bundle backup refused: %v", err)
+	}
+}
