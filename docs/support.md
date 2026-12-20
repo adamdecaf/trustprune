@@ -36,7 +36,7 @@ The features below are on `master` but are not in the current release, v1.1.0. U
 - `allowlist --check` previews what an allowlist would remove or distrust without changing the store and does not need a backup.
 - `allowlist --dry-run` previews the same changes only when the store has a backup, or when you also pass `--backup`.
 - `allowlist --backup` takes a backup before changing a store, and `restore` rolls it back.
-- `allowlist --verify-hosts` (with `--backup`) checks hosts against the updated store after the change and rolls back automatically if a host fails certificate verification.
+- `allowlist --verify-hosts` (with `--backup`) checks hosts against the updated store after the change and rolls back automatically if a host fails certificate verification. It supports the Linux platform store, `certifi`, `openssl`, `ssl`, `java`, and `freebsd`; other stores, such as Firefox and the macOS platform store, are a usage error (exit 2). See [Usage](usage.md#allowlist).
 
 ## What we can help with
 
