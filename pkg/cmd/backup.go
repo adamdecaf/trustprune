@@ -101,6 +101,12 @@ func backupIdentity(s store.Informer, app string) store.BackupIdentity {
 	if info := s.GetInfo(); info != nil {
 		path = info.Path
 	}
+	if _, ok := s.(store.OfflineStore); ok {
+		// An offline store path is already the path inside the root as
+		// given. Resolving it again on the host could name a different
+		// directory if the root or an ancestor was replaced after opening.
+		return store.NewOfflineBackupIdentity(typ, path)
+	}
 	return store.NewBackupIdentity(typ, path)
 }
 

@@ -699,3 +699,136 @@ func TestOfflineOpenSSLDir_GuestSourceEntryIsNotProvenance(t *testing.T) {
 		t.Fatalf("offline PEM backup source record %v, want recordAgrees", rec)
 	}
 }
+
+// Guest files named ca-bundle.pem and source in an offline OpenSSL cert
+// directory do not make the mirror a bundle backup: only the marker written
+// beside a bundle backup does.
+func TestOfflineOpenSSLDir_GuestBundleNamesAreNotProvenance(t *testing.T) {
+	pem := loadTestBundlePEM(t)
+	offlineHome(t)
+	root := t.TempDir()
+	writeFileInRoot(t, root, "/etc/ssl/certs/example.crt", pem)
+	writeFileInRoot(t, root, "/etc/ssl/certs/ca-bundle.pem", pem)
+	writeFileInRoot(t, root, "/etc/ssl/certs/source", []byte("/somewhere/else\n"))
+	s, err := ForAppInRoot("openssl", root)
+	closeOfflineAfter(t, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(offlineBundleMarkerPath(created)); !os.IsNotExist(err) {
+		t.Fatalf("directory mirror has a bundle marker: %v", err)
+	}
+	id := NewBackupIdentity("openssl", s.(Informer).GetInfo().Path)
+	if rec := sourceRecordFor(created, id); rec != recordNone {
+		t.Fatalf("guest source file read as provenance record %v, want recordNone", rec)
+	}
+}
+
+// A host whose home directory is named roots is not an offline namespace.
+func TestOfflineBackupPath_HomeNamedRootsIsNotOffline(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "roots")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	parent := primaryBackupParent(home)
+	host := filepath.Join(parent, "openssl", "trustprune-backup-20261220T000000Z")
+	if isOfflineBackupPath(host) {
+		t.Fatalf("host backup %s treated as offline because HOME is named roots", host)
+	}
+	offline := filepath.Join(parent, "roots", "0123456789abcdef", "openssl", "trustprune-backup-20261220T000000Z")
+	if !isOfflineBackupPath(offline) {
+		t.Fatalf("offline backup %s not recognized", offline)
+	}
+	// The host ownership check still reads the source record.
+	if err := os.MkdirAll(host, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(host, "source"), []byte("/somewhere/else\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := NewBackupIdentity("openssl", filepath.Join(home, "bundle.pem"))
+	if rec := sourceRecordFor(host, id); rec != recordDisagrees {
+		t.Fatalf("host backup source record %v, want recordDisagrees", rec)
+	}
+}
+
+// The offline manifest identity does not resolve the store path through host
+// symlinks.
+func TestOfflineBackupIdentity_DoesNotResolveHostSymlinks(t *testing.T) {
+	skipWithoutSymlinks(t)
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(link, "etc", "ssl", "certs", "ca-certificates.crt")
+	got := NewOfflineBackupIdentity("linux", p)
+	if got.Path != filepath.Clean(p) {
+		t.Fatalf("offline identity path %q, want %q", got.Path, filepath.Clean(p))
+	}
+	if host := NewBackupIdentity("linux", p); host.Path == got.Path {
+		t.Skip("host canonicalization did not resolve the symlink here")
+	}
+}
+
+// A cert directory link to a certificate elsewhere in the root is saved as
+// the target's bytes, and a change to that target changes the hash.
+func TestOfflineOpenSSLDir_LinkOutsideDirectoryIsSaved(t *testing.T) {
+	skipWithoutSymlinks(t)
+	pem := loadTestBundlePEM(t)
+	other, err := os.ReadFile(filepath.Join("..", "..", "testdata", "localcert.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	offlineHome(t)
+	root := t.TempDir()
+	writeFileInRoot(t, root, "/etc/ssl/certs/example.crt", pem)
+	target := writeFileInRoot(t, root, "/usr/local/share/ca/linked.crt", pem)
+	if err := os.Symlink("/usr/local/share/ca/linked.crt", filepath.Join(root, "etc", "ssl", "certs", "linked.pem")); err != nil {
+		t.Fatal(err)
+	}
+	s, err := ForAppInRoot("openssl", root)
+	closeOfflineAfter(t, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := s.List(nil)
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("List: len=%d err=%v, want 2", len(listed), err)
+	}
+	id := NewBackupIdentity("openssl", s.(Informer).GetInfo().Path)
+	before := offlineContentHash(t, s, "openssl")
+	created, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := filepath.Join(created, "linked.pem")
+	st, err := os.Lstat(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Mode().IsRegular() {
+		t.Fatalf("linked.pem saved as %v, want the target's bytes as a regular file", st.Mode())
+	}
+	got, err := os.ReadFile(saved) //nolint:gosec // a temp test backup
+	if err != nil || !bytes.Equal(got, pem) {
+		t.Fatalf("saved linked.pem differs from the target: %v", err)
+	}
+	savedHash, _, err := BackupContentHash(s, id, created)
+	if err != nil || savedHash != before {
+		t.Fatalf("saved hash %s err=%v, live %s", savedHash, err, before)
+	}
+
+	if err := os.WriteFile(target, other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if after := offlineContentHash(t, s, "openssl"); after == before {
+		t.Fatalf("changing the linked certificate outside the directory did not change the hash")
+	}
+}

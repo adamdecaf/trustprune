@@ -26,6 +26,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/adamdecaf/trustprune/pkg/certutil"
 )
 
 // offlineRoot is an offline root filesystem directory opened once, when the
@@ -307,21 +309,28 @@ const offlinePartialPrefix = ".partial-"
 // timestamp name. An interrupted or failed copy therefore never leaves a
 // partial directory that a later lookup could select.
 func publishOfflineBackup(namespace string, write func(dir string) error) error {
+	_, err := publishOfflineBackupPath(namespace, write)
+	return err
+}
+
+// publishOfflineBackupPath is publishOfflineBackup and returns the published
+// backup path, or "" under dry-run.
+func publishOfflineBackupPath(namespace string, write func(dir string) error) (string, error) {
 	parent, err := getBackupDir(namespace)
 	if err != nil {
-		return err
+		return "", err
 	}
 	staging, err := os.MkdirTemp(parent, offlinePartialPrefix)
 	if err != nil {
-		return fmt.Errorf("create backup dir in %s: %w", parent, err)
+		return "", fmt.Errorf("create backup dir in %s: %w", parent, err)
 	}
 	if err := os.Chmod(staging, backupDirPerms); err != nil {
 		_ = os.RemoveAll(staging)
-		return err
+		return "", err
 	}
 	if err := write(staging); err != nil {
 		_ = os.RemoveAll(staging)
-		return err
+		return "", err
 	}
 	now := backupNow()
 	for seq := highestBackupSeq(parent, now) + 1; seq <= maxBackupNameSeq; seq++ {
@@ -330,20 +339,20 @@ func publishOfflineBackup(namespace string, write func(dir string) error) error 
 			continue
 		} else if !os.IsNotExist(err) {
 			_ = os.RemoveAll(staging)
-			return err
+			return "", err
 		}
 		if err := os.Rename(staging, candidate); err != nil {
 			if _, lerr := os.Lstat(candidate); lerr == nil {
 				continue
 			}
 			_ = os.RemoveAll(staging)
-			return fmt.Errorf("create backup dir %s: %w", candidate, err)
+			return "", fmt.Errorf("create backup dir %s: %w", candidate, err)
 		}
 		recordBackupPath(candidate)
-		return nil
+		return candidate, nil
 	}
 	_ = os.RemoveAll(staging)
-	return fmt.Errorf("create backup dir in %s: more than %d backups in one second", parent, maxBackupNameSeq)
+	return "", fmt.Errorf("create backup dir in %s: more than %d backups in one second", parent, maxBackupNameSeq)
 }
 
 // latestNamedBackup returns the newest directory in dir whose name is a
@@ -371,4 +380,131 @@ func latestNamedBackup(dir string) (string, error) {
 		return "", nil
 	}
 	return filepath.Join(dir, best), nil
+}
+
+// materializedLink reports whether the symlink name in the OpenSSL cert
+// directory dir (both resolved paths relative to the root) resolves to a
+// regular file outside dir but inside the root. List reads that target, so
+// backup saves the target's bytes in place of the link, and hashing counts
+// them the same way.
+func (o *offlineRoot) materializedLink(dir, name string) (target string, ok bool, err error) {
+	target, err = o.childPath(dir, name)
+	if err != nil {
+		// A dangling or escaping link is saved as a link, as before.
+		return "", false, nil
+	}
+	if _, inside := relUnder(dir, target); inside {
+		return target, false, nil
+	}
+	st, err := o.root.Stat(target)
+	if err != nil {
+		return "", false, err
+	}
+	return target, st.Mode().IsRegular(), nil
+}
+
+// mirrorOpenSSLDir mirrors the OpenSSL cert directory at src like mirrorDir,
+// except that a symlink resolving to a regular file outside src is saved as
+// a regular file with the target's bytes.
+func (o *offlineRoot) mirrorOpenSSLDir(src, dst string) error {
+	dir, err := o.open(src)
+	if err != nil {
+		return err
+	}
+	st, err := dir.Stat()
+	_ = dir.Close()
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("%s is not a directory", o.abs(src))
+	}
+	if err := os.MkdirAll(dst, st.Mode().Perm()|0o700); err != nil {
+		return err
+	}
+	entries, err := o.readDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		s := path.Join(src, e.name)
+		d := filepath.Join(dst, e.name)
+		switch {
+		case e.isSymlink():
+			target, materialize, err := o.materializedLink(src, e.name)
+			if err != nil {
+				return err
+			}
+			if materialize {
+				if err := o.copyFile(target, d); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := os.Symlink(e.target, d); err != nil {
+				return err
+			}
+		case e.isDir():
+			if err := o.mirrorDir(s, d); err != nil {
+				return err
+			}
+		case e.mode.IsRegular():
+			if err := o.copyFile(s, d); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// walkOpenSSLDir hashes the OpenSSL cert directory at dir the way
+// mirrorOpenSSLDir saves it.
+func (o *offlineRoot) walkOpenSSLDir(dir, rel string, out *[]backupTrustEntry) error {
+	entries, err := o.readDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		childRel := path.Join(rel, e.name)
+		p := path.Join(dir, e.name)
+		fileAt := ""
+		switch {
+		case e.isSymlink():
+			target, materialize, err := o.materializedLink(dir, e.name)
+			if err != nil {
+				return err
+			}
+			if !materialize {
+				*out = append(*out, backupTrustEntry{fingerprint: treeKey(stateLink, childRel, []byte(e.target)), state: stateLink, uncounted: true})
+				continue
+			}
+			fileAt = target
+		case e.isDir():
+			if err := o.walkOpenSSLDir(p, childRel, out); err != nil {
+				return err
+			}
+			continue
+		case e.mode.IsRegular():
+			fileAt = p
+		default:
+			continue
+		}
+		data, err := o.readFile(fileAt)
+		if err != nil {
+			return err
+		}
+		*out = append(*out, backupTrustEntry{fingerprint: treeKey(stateFile, childRel, data), state: stateFile, uncounted: true})
+		certs, _ := certutil.Decode(data)
+		state := ""
+		for _, c := range certs {
+			if c == nil {
+				continue
+			}
+			if state == "" {
+				state = "trusted"
+			}
+			*out = append(*out, backupTrustEntry{fingerprint: certutil.GetHexSHA256Fingerprint(*c), state: state})
+		}
+	}
+	return nil
 }

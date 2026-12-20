@@ -146,7 +146,7 @@ func (s offlineOpenSSLStore) backupTrustEntries() ([]backupTrustEntry, error) {
 		return trustedEntries(certs), nil
 	}
 	var out []backupTrustEntry
-	err := s.root.walkTree(s.path, "", "", &out)
+	err := s.root.walkOpenSSLDir(s.path, "", &out)
 	return out, err
 }
 
@@ -176,15 +176,19 @@ func (s offlineOpenSSLStore) Backup() error {
 			"record the bundle path in source")
 		return nil
 	}
-	return publishOfflineBackup(s.backups, func(dir string) error {
+	created, err := publishOfflineBackupPath(s.backups, func(dir string) error {
 		if s.isDir {
-			return s.root.mirrorDir(s.path, dir)
+			return s.root.mirrorOpenSSLDir(s.path, dir)
 		}
 		if err := s.root.copyFile(s.path, filepath.Join(dir, opensslBackupFilename)); err != nil {
 			return err
 		}
 		return writeOpenSSLBackupSource(dir, s.root.abs(s.path))
 	})
+	if err != nil || s.isDir || created == "" {
+		return err
+	}
+	return writeOfflineBundleMarker(created)
 }
 
 func (s offlineOpenSSLStore) GetLatestBackup() (string, error) {

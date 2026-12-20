@@ -410,3 +410,24 @@ func relUnder(dir, rel string) (string, bool) {
 	}
 	return "", false
 }
+
+// OfflineStore is implemented by stores opened inside an offline root
+// filesystem. Their paths are used as recorded, without host symlink
+// resolution.
+type OfflineStore interface {
+	offlineStore()
+}
+
+func (offlineLinuxStore) offlineStore()   {}
+func (offlineOpenSSLStore) offlineStore() {}
+func (offlineFileStore) offlineStore()    {}
+
+// NewOfflineBackupIdentity is NewBackupIdentity for an offline store: the
+// path is cleaned but not resolved through host symlinks.
+func NewOfflineBackupIdentity(storeType, storePath string) BackupIdentity {
+	typ := strings.ToLower(strings.TrimSpace(storeType))
+	if storePath == "" {
+		return BackupIdentity{Type: typ}
+	}
+	return BackupIdentity{Type: typ, Path: filepath.Clean(storePath)}
+}

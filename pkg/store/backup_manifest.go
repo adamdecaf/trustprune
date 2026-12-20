@@ -891,13 +891,12 @@ func sourceRecordFor(backup string, id BackupIdentity) sourceRecord {
 	if storePath == "" {
 		return recordNone
 	}
-	if id.Type == "openssl" && id.Path != "" && isOfflineBackupPath(backup) &&
-		(!backupHasRegularFile(backup, opensslBackupFilename) || !backupHasRegularFile(backup, opensslBackupSourceName)) {
+	if id.Type == "openssl" && id.Path != "" && isOfflineBackupPath(backup) && !offlineBundleBackup(backup) {
 		// An offline OpenSSL cert-directory backup is a mirror of the guest
 		// directory. A "source" entry in it is copied guest data, which the
-		// guest controls, not a record of where the backup came from. An
-		// offline PEM bundle backup always holds a regular ca-bundle.pem and
-		// a regular source file it wrote itself.
+		// guest controls, not a record of where the backup came from. Only
+		// the mode marker that an offline PEM bundle backup writes beside
+		// itself, outside the copied data, marks a bundle backup.
 		return recordNone
 	}
 	if st, err := os.Stat(backup); err == nil && st.IsDir() && !dirBackupHasSourceRecord(id.Type) {
@@ -1354,16 +1353,43 @@ func removeOrphanSidecars(parent string, id BackupIdentity) error {
 }
 
 // isOfflineBackupPath reports whether backup is inside an offline root
-// backup namespace, <parent>/roots/<id>/<store>/<backup>.
+// backup namespace of this user's backup parent:
+// <primary parent>/roots/<id>/<store>/<backup>.
 func isOfflineBackupPath(backup string) bool {
-	store := filepath.Dir(backup)
-	id := filepath.Dir(store)
-	return filepath.Base(filepath.Dir(id)) == "roots"
+	home := file.HomeDir()
+	if home == "" {
+		return false
+	}
+	rel, err := filepath.Rel(primaryBackupParent(home), backup)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	return len(parts) == 4 && parts[0] == "roots" && parts[1] != ".." && parts[2] != ".."
 }
 
-// backupHasRegularFile reports whether dir holds a regular file named name,
-// not following a symlink.
-func backupHasRegularFile(dir, name string) bool {
-	st, err := os.Lstat(filepath.Join(dir, name))
+// offlineBundleMarkerSuffix ends the marker written beside an offline
+// OpenSSL PEM bundle backup. It sits in the backup folder, never inside the
+// copied store data, so guest contents cannot supply it.
+const offlineBundleMarkerSuffix = ".offline-bundle"
+
+func offlineBundleMarkerPath(backup string) string {
+	return filepath.Join(filepath.Dir(backup), "."+filepath.Base(backup)+offlineBundleMarkerSuffix)
+}
+
+// offlineBundleBackup reports whether backup is an offline OpenSSL PEM
+// bundle backup, from the marker beside it.
+func offlineBundleBackup(backup string) bool {
+	st, err := os.Lstat(offlineBundleMarkerPath(backup))
 	return err == nil && st.Mode().IsRegular()
+}
+
+// writeOfflineBundleMarker marks backup as an offline OpenSSL PEM bundle
+// backup.
+func writeOfflineBundleMarker(backup string) error {
+	f, err := os.OpenFile(offlineBundleMarkerPath(backup), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
