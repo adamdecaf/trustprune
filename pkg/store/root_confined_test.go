@@ -1,0 +1,393 @@
+// Copyright 2026 Adam Shannon
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package store
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func skipWithoutSymlinks(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+}
+
+func offlineHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	SetDryRun(false)
+	return home
+}
+
+func hostBackupParent(home string) string {
+	return primaryBackupParent(home)
+}
+
+func backupDirsIn(t *testing.T, dir string) []string {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range ents {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "trustprune-backup-") {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out
+}
+
+func debianRoot(t *testing.T, pem []byte) string {
+	t.Helper()
+	root := t.TempDir()
+	writeFileInRoot(t, root, "/etc/ssl/certs/ca-certificates.crt", pem)
+	writeFileInRoot(t, root, "/usr/share/ca-certificates/mozilla/example.crt", pem)
+	return root
+}
+
+func offlineContentHash(t *testing.T, s Store, app string) string {
+	t.Helper()
+	id := NewBackupIdentity(app, s.(Informer).GetInfo().Path)
+	h, _, err := StoreContentHash(s, id)
+	if err != nil {
+		t.Fatalf("StoreContentHash: %v", err)
+	}
+	return h
+}
+
+// Finding: hash the copied directory before --if-changed.
+func TestOfflineLinux_IfChangedHashesCopiedDirectory(t *testing.T) {
+	pem := loadTestBundlePEM(t)
+	other, err := os.ReadFile(filepath.Join("..", "..", "testdata", "localcert.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	offlineHome(t)
+	root := debianRoot(t, pem)
+
+	s, err := PlatformInRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := NewBackupIdentity("linux", s.(Informer).GetInfo().Path)
+	before := offlineContentHash(t, s, "linux")
+	created, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, _, err := BackupContentHash(s, id, created)
+	if err != nil {
+		t.Fatalf("BackupContentHash: %v", err)
+	}
+	if saved != before {
+		t.Fatalf("saved copy hash %s differs from live tree hash %s", saved, before)
+	}
+	// The CLI compares this saved-copy hash with the live hash for
+	// --if-changed; equal hashes mean the backup is skipped.
+
+	// Add a source certificate without regenerating the bundle.
+	writeFileInRoot(t, root, "/usr/share/ca-certificates/mozilla/added.pem", other)
+	s, err = PlatformInRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := offlineContentHash(t, s, "linux")
+	if after == before {
+		t.Fatalf("a certificate added to the copied source directory did not change the hash")
+	}
+	if after == saved {
+		t.Fatalf("changed tree still matches the saved copy, so --if-changed would skip it")
+	}
+}
+
+// Finding: separate offline backups from the host backup namespaces.
+func TestOfflineBackup_SeparateNamespaceFromHost(t *testing.T) {
+	pem := loadTestBundlePEM(t)
+	home := offlineHome(t)
+	rootA := debianRoot(t, pem)
+	rootB := debianRoot(t, pem)
+	parent := hostBackupParent(home)
+
+	var created []string
+	for _, root := range []string{rootA, rootB} {
+		s, err := PlatformInRoot(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := BackupWithPath(s)
+		if err != nil || c == "" {
+			t.Fatalf("offline backup: created=%q err=%v", c, err)
+		}
+		created = append(created, c)
+		latest, err := s.GetLatestBackup()
+		if err != nil || latest != c {
+			t.Fatalf("offline latest=%q err=%v, want %q", latest, err, c)
+		}
+	}
+	for _, c := range created {
+		rel, err := filepath.Rel(parent, c)
+		if err != nil || !strings.HasPrefix(rel, "roots"+string(filepath.Separator)) {
+			t.Fatalf("offline backup %s is not under %s/roots", c, parent)
+		}
+	}
+	if filepath.Dir(filepath.Dir(created[0])) == filepath.Dir(filepath.Dir(created[1])) {
+		t.Fatalf("two different roots share an offline namespace: %v", created)
+	}
+	if got := backupDirsIn(t, filepath.Join(parent, linuxBackupDir)); len(got) != 0 {
+		t.Fatalf("host linux backup directory holds offline backups: %v", got)
+	}
+	host, err := getLatestStoreBackup(linuxBackupDir)
+	if err == nil && host != "" {
+		t.Fatalf("host linux latest backup = %q, want none", host)
+	}
+
+	// OpenSSL and certifi offline backups stay out of the host app namespaces.
+	writeFileInRoot(t, rootA, "/usr/lib/python3/dist-packages/certifi/cacert.pem", pem)
+	for _, app := range []string{"openssl", "certifi"} {
+		s, err := ForAppInRoot(app, rootA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := BackupWithPath(s)
+		if err != nil || c == "" {
+			t.Fatalf("%s offline backup: created=%q err=%v", app, c, err)
+		}
+		rel, _ := filepath.Rel(parent, c)
+		if !strings.HasPrefix(rel, "roots"+string(filepath.Separator)) || filepath.Base(filepath.Dir(c)) != app {
+			t.Fatalf("%s offline backup %s is not in its offline namespace", app, c)
+		}
+		if got := backupDirsIn(t, filepath.Join(parent, app)); len(got) != 0 {
+			t.Fatalf("host %s backup directory holds offline backups: %v", app, got)
+		}
+	}
+}
+
+// Finding: resolve OpenSSL directory entries inside the offline root.
+func TestOfflineOpenSSLDir_ChildSymlinksUseGuestSemantics(t *testing.T) {
+	skipWithoutSymlinks(t)
+	pem := loadTestBundlePEM(t)
+	offlineHome(t)
+
+	hostCert := filepath.Join(t.TempDir(), "host.crt")
+	if err := os.WriteFile(hostCert, pem, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("absolute guest link reads inside root", func(t *testing.T) {
+		root := t.TempDir()
+		writeFileInRoot(t, root, "/usr/share/ca-certificates/mozilla/example.crt", pem)
+		dir := filepath.Join(root, "etc", "ssl", "certs")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/usr/share/ca-certificates/mozilla/example.crt", filepath.Join(dir, "example.pem")); err != nil {
+			t.Fatal(err)
+		}
+		s, err := ForAppInRoot("openssl", root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certs, err := s.List(nil)
+		if err != nil || len(certs) != 1 {
+			t.Fatalf("List: len=%d err=%v, want 1", len(certs), err)
+		}
+	})
+
+	t.Run("link to host path outside root is not read", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "etc", "ssl", "certs")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// Absolute host path: inside the guest it names <root><hostCert>,
+		// which does not exist. Host semantics would read hostCert.
+		if err := os.Symlink(hostCert, filepath.Join(dir, "guest.crt")); err != nil {
+			t.Fatal(err)
+		}
+		s, err := ForAppInRoot("openssl", root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certs, err := s.List(nil)
+		if err == nil && len(certs) > 0 {
+			t.Fatalf("List returned %d certificates through a link to a host path", len(certs))
+		}
+		if _, err := BackupWithPath(s); err == nil {
+			if h := offlineContentHash(t, s, "openssl"); h == "" {
+				t.Fatal("empty hash")
+			}
+		}
+	})
+
+	t.Run("relative link escaping root is refused", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "etc", "ssl", "certs")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		rel, err := filepath.Rel(dir, hostCert)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(rel, filepath.Join(dir, "guest.crt")); err != nil {
+			t.Fatal(err)
+		}
+		s, err := ForAppInRoot("openssl", root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.List(nil); !errors.Is(err, ErrRootEscape) {
+			t.Fatalf("List: err=%v, want ErrRootEscape", err)
+		}
+	})
+}
+
+// Finding: preserve root confinement through file access.
+func TestRootConfinedAccess_RefusesSymlinkSwappedAfterResolution(t *testing.T) {
+	skipWithoutSymlinks(t)
+	pem := loadTestBundlePEM(t)
+	offlineHome(t)
+	hostCert := filepath.Join(t.TempDir(), "host.crt")
+	if err := os.WriteFile(hostCert, pem, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	root := debianRoot(t, pem)
+	canon, err := ValidateRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := ResolveInRoot(root, "/etc/ssl/certs/ca-certificates.crt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Swap the validated bundle for a link to a host file, as a concurrent
+	// writer could between resolution and the read.
+	if err := os.Remove(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(hostCert, bundle); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readRootFile(canon, bundle); err == nil {
+		t.Fatalf("readRootFile followed a symlink swapped in after resolution")
+	}
+	dst := filepath.Join(t.TempDir(), "copy.crt")
+	if err := copyRootFile(canon, bundle, dst); err == nil {
+		t.Fatalf("copyRootFile followed a symlink swapped in after resolution")
+	}
+	if _, err := os.Stat(dst); err == nil {
+		t.Fatalf("copyRootFile wrote %s from outside the root", dst)
+	}
+
+	// An ancestor directory swapped for a link to a host directory.
+	root2 := debianRoot(t, pem)
+	canon2, err := ValidateRoot(root2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcDir, err := ResolveInRoot(root2, "/usr/share/ca-certificates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostDir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(hostDir, "mozilla"), 0o755)
+	if err := os.WriteFile(filepath.Join(hostDir, "mozilla", "host.crt"), pem, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(srcDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(hostDir, srcDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readRootDir(canon2, srcDir); err == nil {
+		t.Fatalf("readRootDir listed a host directory through a swapped ancestor symlink")
+	}
+	backup := t.TempDir()
+	if err := mirrorRootDir(canon2, srcDir, filepath.Join(backup, "m")); err == nil {
+		t.Fatalf("mirrorRootDir copied a host directory through a swapped ancestor symlink")
+	}
+	if _, err := os.Stat(filepath.Join(backup, "m", "mozilla", "host.crt")); err == nil {
+		t.Fatalf("mirrorRootDir copied a host file")
+	}
+}
+
+// A staging directory left by an interrupted offline copy is never selected
+// as the latest backup.
+func TestOfflineBackup_InterruptedStagingNotSelected(t *testing.T) {
+	pem := loadTestBundlePEM(t)
+	home := offlineHome(t)
+	root := debianRoot(t, pem)
+	s, err := PlatformInRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(filepath.Dir(created), offlinePartialPrefix+"stale")
+	if err := os.MkdirAll(filepath.Join(stale, "mozilla"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := s.GetLatestBackup()
+	if err != nil || latest != created {
+		t.Fatalf("latest=%q err=%v, want %q", latest, err, created)
+	}
+	for _, e := range backupDirsIn(t, filepath.Dir(created)) {
+		if strings.Contains(e, offlinePartialPrefix) {
+			t.Fatalf("staging directory published: %s", e)
+		}
+	}
+	_ = home
+}
+
+// Offline OpenSSL directory backups hash the mirrored tree on both sides.
+func TestOfflineOpenSSLDir_SavedCopyHashMatchesLive(t *testing.T) {
+	pem := loadTestBundlePEM(t)
+	offlineHome(t)
+	root := t.TempDir()
+	writeFileInRoot(t, root, "/etc/ssl/certs/example.crt", pem)
+	s, err := ForAppInRoot("openssl", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := offlineContentHash(t, s, "openssl")
+	created, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := NewBackupIdentity("openssl", s.(Informer).GetInfo().Path)
+	saved, _, err := BackupContentHash(s, id, created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved != live {
+		t.Fatalf("saved %s != live %s", saved, live)
+	}
+}

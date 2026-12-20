@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -45,6 +46,55 @@ func setupOfflineRootFixture(t *testing.T) string {
 	return root
 }
 
+// captureProcessStdout runs fn with os.Stdout redirected to a pipe and
+// returns what was written. list --count and backup messages go to
+// os.Stdout directly.
+func captureProcessStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	done := make(chan string)
+	go func() {
+		var b bytes.Buffer
+		_, _ = b.ReadFrom(r)
+		done <- b.String()
+	}()
+	fn()
+	os.Stdout = old
+	_ = w.Close()
+	out := <-done
+	_ = r.Close()
+	return out
+}
+
+// offlineBackupDirs returns the backup directories under home's offline
+// roots namespace for store, across all roots.
+func offlineBackupDirs(t *testing.T, home, storeName string) []string {
+	t.Helper()
+	parent := filepath.Join(home, ".trustprune")
+	if runtime.GOOS == "darwin" {
+		parent = filepath.Join(home, "Library", "trustprune")
+	}
+	roots, _ := filepath.Glob(filepath.Join(parent, "roots", "*", storeName))
+	var out []string
+	for _, dir := range roots {
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range ents {
+			if e.IsDir() && strings.HasPrefix(e.Name(), "trustprune-backup-") {
+				out = append(out, filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	return out
+}
+
 func TestCLI_RootFlag_ListAndBackup(t *testing.T) {
 	root := setupOfflineRootFixture(t)
 	home := t.TempDir()
@@ -66,26 +116,64 @@ func TestCLI_RootFlag_ListAndBackup(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, errBuf bytes.Buffer
-			code := run(tc.args, &out, &errBuf)
+			var code int
+			printed := captureProcessStdout(t, func() {
+				code = run(tc.args, &out, &errBuf)
+			})
 			if code != 0 {
 				t.Fatalf("code=%d stderr=%q stdout=%q", code, errBuf.String(), out.String())
 			}
-			// list --count writes to os.Stdout via ui; verify no error occurred.
 			if strings.Contains(errBuf.String(), "ERROR:") {
 				t.Fatalf("unexpected error: %q", errBuf.String())
+			}
+			// The fixture holds one certificate in each store.
+			if got := strings.TrimSpace(printed + out.String()); got != "1" {
+				t.Fatalf("list --count printed %q, want 1", got)
 			}
 		})
 	}
 
-	// backup --root succeeds and --if-changed skips on the second run.
+	// backup --root succeeds and copies the CA source directory.
 	var out, errBuf bytes.Buffer
 	if code := run([]string{"trustprune", "backup", "--root", root}, &out, &errBuf); code != 0 {
 		t.Fatalf("backup --root: code=%d stderr=%q", code, errBuf.String())
 	}
+	backups := offlineBackupDirs(t, home, "linux")
+	if len(backups) != 1 {
+		t.Fatalf("offline linux backups = %v, want exactly 1", backups)
+	}
+	want, err := os.ReadFile(filepath.Join(root, "usr", "share", "ca-certificates", "example.crt")) //nolint:gosec // a temp test root
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(backups[0], "example.crt")) //nolint:gosec // a temp test backup
+	if err != nil {
+		t.Fatalf("backup does not hold the mirrored source certificate: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("backup example.crt differs from the root's source certificate")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".trustprune", "linux")); !os.IsNotExist(err) {
+		if runtime.GOOS != "darwin" {
+			t.Fatalf("offline backup created the host linux backup directory: %v", err)
+		}
+	}
+
+	// --if-changed skips on the second run and creates no additional backup.
 	out.Reset()
 	errBuf.Reset()
-	if code := run([]string{"trustprune", "backup", "--root", root, "--if-changed"}, &out, &errBuf); code != 0 {
+	var code int
+	printed := captureProcessStdout(t, func() {
+		code = run([]string{"trustprune", "backup", "--root", root, "--if-changed"}, &out, &errBuf)
+	})
+	if code != 0 {
 		t.Fatalf("backup --root --if-changed: code=%d stderr=%q", code, errBuf.String())
+	}
+	if !strings.Contains(printed, "Backup skipped") {
+		t.Fatalf("--if-changed output %q, want a skip message", printed)
+	}
+	if after := offlineBackupDirs(t, home, "linux"); len(after) != 1 {
+		t.Fatalf("offline linux backups after --if-changed = %v, want the same 1", after)
 	}
 }
 
