@@ -35,6 +35,8 @@ heading_anchors: true
 aux_links:
   "GitHub":
     - "https://github.com/adamdecaf/trustprune"
+  "Commercial Support":
+    - "/support"
 
 footer_content: >-
   Changing CA trust stores can break TLS, cut off access and reduce security,
