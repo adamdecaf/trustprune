@@ -74,25 +74,32 @@ func latestOfflineBackup(namespace string) (string, error) {
 }
 
 // PlatformInRoot opens the Linux platform trust store inside an offline root
-// filesystem directory. It never reads or falls back to host paths.
+// filesystem directory. It never reads or falls back to host paths. The
+// returned store holds the offline root open; call CloseOfflineRoot when
+// done with it.
 func PlatformInRoot(root string) (Store, error) {
-	canonRoot, err := ValidateRoot(root)
+	o, err := openOfflineRoot(root)
 	if err != nil {
 		return nil, err
 	}
-	return platformInCanonicalRoot(canonRoot)
+	s, err := platformInOpenRoot(o)
+	if err != nil {
+		_ = o.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
-func platformInCanonicalRoot(canonRoot string) (Store, error) {
+func platformInOpenRoot(o *offlineRoot) (Store, error) {
 	for _, ca := range cadirs {
-		allPath, err := resolveInCanonicalRoot(canonRoot, ca.all)
+		allRel, err := o.resolve(ca.all)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			return nil, err
 		}
-		st, err := os.Stat(allPath) //nolint:gosec // resolved inside validated offline root
+		st, err := o.root.Stat(allRel)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
@@ -102,14 +109,14 @@ func platformInCanonicalRoot(canonRoot string) (Store, error) {
 		if !st.Mode().IsRegular() {
 			continue
 		}
-		s := offlineLinuxStore{root: canonRoot, all: allPath}
+		s := offlineLinuxStore{root: o, all: allRel}
 		if ca.dir != "" {
-			d, derr := resolveInCanonicalRoot(canonRoot, ca.dir)
+			d, derr := o.resolve(ca.dir)
 			if derr != nil && !errors.Is(derr, os.ErrNotExist) {
 				return nil, derr
 			}
 			if derr == nil {
-				if dst, serr := os.Stat(d); serr == nil && dst.IsDir() {
+				if dst, serr := o.root.Stat(d); serr == nil && dst.IsDir() {
 					s.dir = d
 					s.blocklistGuest = ca.blocklist
 				}
@@ -117,59 +124,84 @@ func platformInCanonicalRoot(canonRoot string) (Store, error) {
 		}
 		return s, nil
 	}
-	return nil, storeNotFound("linux", "CA bundle", canonRoot, "no known Linux CA store layout found in root")
+	return nil, storeNotFound("linux", "CA bundle", o.path, "no known Linux CA store layout found in root")
 }
 
 // ForAppInRoot opens app's trust store inside an offline root filesystem
 // directory. An empty app (or "linux") selects the offline Linux platform
 // store. It never falls back to host paths or host environment variables.
+// The returned store holds the offline root open; call CloseOfflineRoot when
+// done with it.
 func ForAppInRoot(app, root string) (Store, error) {
-	canonRoot, err := ValidateRoot(root)
-	if err != nil {
-		return nil, err
-	}
 	key := strings.ToLower(strings.TrimSpace(app))
 	switch key {
-	case "", "linux":
-		return platformInCanonicalRoot(canonRoot)
-	case "openssl":
-		resolved, isDir, err := firstExistingInRoot(canonRoot, offlineOpenSSLPaths)
-		if err != nil {
-			return nil, err
-		}
-		if resolved == "" {
-			return nil, storeNotFound("openssl", "CA bundle", canonRoot, "no OpenSSL CA bundle or cert directory found in root")
-		}
-		return offlineOpenSSLStore{root: canonRoot, path: resolved, isDir: isDir, backups: offlineBackupNamespace(canonRoot, opensslBackupDir)}, nil
-	case "certifi":
-		resolved, _, err := firstExistingInRoot(canonRoot, offlineCertifiPaths)
-		if err != nil {
-			return nil, err
-		}
-		if resolved == "" {
-			return nil, storeNotFound("certifi", "CA bundle", canonRoot, "no certifi cacert.pem found in root")
-		}
-		return offlineFileStore{root: canonRoot, path: resolved, label: "certifi", file: certifiBackupFilename, backups: offlineBackupNamespace(canonRoot, certifiBackupDir)}, nil
+	case "", "linux", "openssl", "certifi":
 	default:
 		if !knownAppName(app) {
 			return nil, unknownAppError(app)
 		}
 		return nil, fmt.Errorf("--root is not supported with --app %s (currently supported: platform/linux, openssl, certifi)", app)
 	}
+	o, err := openOfflineRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	s, err := forAppInOpenRoot(key, o)
+	if err != nil {
+		_ = o.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
-// firstExistingInRoot returns the resolved path of the first guest path that
-// exists, and whether it is a directory. An escaping symlink is an error.
-func firstExistingInRoot(canonRoot string, guestPaths []string) (string, bool, error) {
+func forAppInOpenRoot(key string, o *offlineRoot) (Store, error) {
+	switch key {
+	case "", "linux":
+		return platformInOpenRoot(o)
+	case "openssl":
+		resolved, isDir, err := firstExistingInRoot(o, offlineOpenSSLPaths)
+		if err != nil {
+			return nil, err
+		}
+		if resolved == "" {
+			return nil, storeNotFound("openssl", "CA bundle", o.path, "no OpenSSL CA bundle or cert directory found in root")
+		}
+		return offlineOpenSSLStore{root: o, path: resolved, isDir: isDir, backups: offlineBackupNamespace(o.path, opensslBackupDir)}, nil
+	default: // certifi
+		resolved, _, err := firstExistingInRoot(o, offlineCertifiPaths)
+		if err != nil {
+			return nil, err
+		}
+		if resolved == "" {
+			return nil, storeNotFound("certifi", "CA bundle", o.path, "no certifi cacert.pem found in root")
+		}
+		return offlineFileStore{root: o, path: resolved, label: "certifi", file: certifiBackupFilename, backups: offlineBackupNamespace(o.path, certifiBackupDir)}, nil
+	}
+}
+
+// CloseOfflineRoot releases the offline root directory handle held by a
+// store returned by PlatformInRoot or ForAppInRoot. It does nothing for any
+// other store.
+func CloseOfflineRoot(s Store) error {
+	if c, ok := s.(interface{ closeRoot() error }); ok {
+		return c.closeRoot()
+	}
+	return nil
+}
+
+// firstExistingInRoot returns the resolved relative path of the first guest
+// path that exists, and whether it is a directory. An escaping symlink is an
+// error.
+func firstExistingInRoot(o *offlineRoot, guestPaths []string) (string, bool, error) {
 	for _, gp := range guestPaths {
-		resolved, err := resolveInCanonicalRoot(canonRoot, gp)
+		resolved, err := o.resolve(gp)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			return "", false, err
 		}
-		st, err := os.Stat(resolved) //nolint:gosec // resolved inside validated offline root
+		st, err := o.root.Stat(resolved)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
@@ -184,10 +216,10 @@ func firstExistingInRoot(canonRoot string, guestPaths []string) (string, bool, e
 // offlineLinuxStore is a read/backup-only view of a Linux platform trust store
 // inside an offline root filesystem.
 type offlineLinuxStore struct {
-	root string
-	all  string
-	// dir is the CA source directory Backup mirrors, or "" when the root
-	// has only the bundle.
+	root *offlineRoot
+	all  string // resolved path relative to root
+	// dir is the resolved CA source directory Backup mirrors, relative to
+	// root, or "" when the root has only the bundle.
 	dir string
 	// blocklistGuest is the guest path of the p11-kit blocklist, or "".
 	blocklistGuest string
@@ -204,18 +236,18 @@ var (
 )
 
 func (s offlineLinuxStore) backups() string {
-	return offlineBackupNamespace(s.root, linuxBackupDir)
+	return offlineBackupNamespace(s.root.path, linuxBackupDir)
 }
 
 func (s offlineLinuxStore) GetInfo() *Info {
 	return &Info{
 		Name: "linux-root",
-		Path: s.all,
+		Path: s.root.abs(s.all),
 	}
 }
 
 func (s offlineLinuxStore) List(_ *ListOptions) ([]*x509.Certificate, error) {
-	bs, err := readRootFile(s.root, s.all)
+	bs, err := s.root.readFile(s.all)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +259,7 @@ func (s offlineLinuxStore) List(_ *ListOptions) ([]*x509.Certificate, error) {
 // are recorded by their link text, as the backup copies them.
 func (s offlineLinuxStore) backupTrustEntries() ([]backupTrustEntry, error) {
 	if s.dir == "" {
-		bs, err := readRootFile(s.root, s.all)
+		bs, err := s.root.readFile(s.all)
 		if err != nil {
 			return nil, err
 		}
@@ -239,14 +271,14 @@ func (s offlineLinuxStore) backupTrustEntries() ([]backupTrustEntry, error) {
 	}
 	blocklistRel := ""
 	if s.blocklistGuest != "" {
-		if b, err := resolveInCanonicalRoot(s.root, s.blocklistGuest); err == nil {
-			if rel, rerr := filepath.Rel(s.dir, b); rerr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				blocklistRel = filepath.ToSlash(rel)
+		if b, err := s.root.resolve(s.blocklistGuest); err == nil {
+			if rel, ok := relUnder(s.dir, b); ok {
+				blocklistRel = rel
 			}
 		}
 	}
 	var out []backupTrustEntry
-	err := walkRootTree(s.root, s.dir, "", blocklistRel, &out)
+	err := s.root.walkTree(s.dir, "", blocklistRel, &out)
 	return out, err
 }
 
@@ -254,13 +286,13 @@ func (s offlineLinuxStore) backupTrustEntries() ([]backupTrustEntry, error) {
 // backupTrustEntries.
 func (s offlineLinuxStore) backupContentEntries(backup string) ([]backupTrustEntry, error) {
 	if s.dir == "" {
-		return bundleBackupEntries(backup, filepath.Base(s.all))
+		return bundleBackupEntries(backup, path.Base(s.all))
 	}
 	blocklistRel := ""
 	if s.blocklistGuest != "" {
-		if b, err := resolveInCanonicalRoot(s.root, s.blocklistGuest); err == nil {
-			if rel, rerr := filepath.Rel(s.dir, b); rerr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				blocklistRel = filepath.ToSlash(rel)
+		if b, err := s.root.resolve(s.blocklistGuest); err == nil {
+			if rel, ok := relUnder(s.dir, b); ok {
+				blocklistRel = rel
 			}
 		}
 	}
@@ -284,25 +316,25 @@ func underSlashDir(p, base, rel string) bool {
 	return r == rel || strings.HasPrefix(r, rel+"/")
 }
 
-// walkRootTree collects trust entries of the directory at dirResolved inside
-// root, keyed like treeTrustEntries.
-func walkRootTree(root, dirResolved, rel, blocklistRel string, out *[]backupTrustEntry) error {
-	entries, err := readRootDir(root, dirResolved)
+// walkTree collects trust entries of the directory at the resolved relative
+// path dir, keyed like treeTrustEntries.
+func (o *offlineRoot) walkTree(dir, rel, blocklistRel string, out *[]backupTrustEntry) error {
+	entries, err := o.readDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
 		childRel := path.Join(rel, e.name)
-		p := filepath.Join(dirResolved, e.name)
+		p := path.Join(dir, e.name)
 		switch {
 		case e.isSymlink():
 			*out = append(*out, backupTrustEntry{fingerprint: treeKey(stateLink, childRel, []byte(e.target)), state: stateLink, uncounted: true})
 		case e.isDir():
-			if err := walkRootTree(root, p, childRel, blocklistRel, out); err != nil {
+			if err := o.walkTree(p, childRel, blocklistRel, out); err != nil {
 				return err
 			}
 		case e.mode.IsRegular():
-			data, err := readRootFile(root, p)
+			data, err := o.readFile(p)
 			if err != nil {
 				return err
 			}
@@ -330,26 +362,26 @@ func (s offlineLinuxStore) Backup() error {
 	ns := s.backups()
 	if DryRun() {
 		if s.dir != "" {
-			entries, err := readRootDir(s.root, s.dir)
+			entries, err := s.root.readDir(s.dir)
 			if err != nil {
 				return err
 			}
-			details := []string{fmt.Sprintf("mirror %s into %s/%s/<timestamp>", s.dir, backupParentDisplay(), ns)}
+			details := []string{fmt.Sprintf("mirror %s into %s/%s/<timestamp>", s.root.abs(s.dir), backupParentDisplay(), ns)}
 			for _, e := range entries {
 				details = append(details, fmt.Sprintf("include %s", e.name))
 			}
-			reportDryRun("backup", "linux", s.dir, details...)
+			reportDryRun("backup", "linux", s.root.abs(s.dir), details...)
 			return nil
 		}
-		reportDryRun("backup", "linux", s.all,
-			fmt.Sprintf("copy %s into %s/%s/<timestamp>/%s", s.all, backupParentDisplay(), ns, filepath.Base(s.all)))
+		reportDryRun("backup", "linux", s.root.abs(s.all),
+			fmt.Sprintf("copy %s into %s/%s/<timestamp>/%s", s.root.abs(s.all), backupParentDisplay(), ns, path.Base(s.all)))
 		return nil
 	}
 	return publishOfflineBackup(ns, func(dir string) error {
 		if s.dir != "" {
-			return mirrorRootDir(s.root, s.dir, dir)
+			return s.root.mirrorDir(s.dir, dir)
 		}
-		return copyRootFile(s.root, s.all, filepath.Join(dir, filepath.Base(s.all)))
+		return s.root.copyFile(s.all, filepath.Join(dir, path.Base(s.all)))
 	})
 }
 
@@ -357,6 +389,24 @@ func (s offlineLinuxStore) GetLatestBackup() (string, error) {
 	return latestOfflineBackup(s.backups())
 }
 
+func (s offlineLinuxStore) closeRoot() error { return s.root.Close() }
+
 func (offlineLinuxStore) Add([]*x509.Certificate) error    { return errRootWriteNotSupported }
 func (offlineLinuxStore) Remove(allowlist.Allowlist) error { return errRootWriteNotSupported }
 func (offlineLinuxStore) Restore(string) error             { return errRootWriteNotSupported }
+
+// relUnder returns the slash-separated path of rel relative to dir, both
+// resolved paths relative to the same root, and whether rel is dir or
+// inside it.
+func relUnder(dir, rel string) (string, bool) {
+	if rel == dir {
+		return ".", true
+	}
+	if dir == "." {
+		return rel, true
+	}
+	if strings.HasPrefix(rel, dir+"/") {
+		return strings.TrimPrefix(rel, dir+"/"), true
+	}
+	return "", false
+}

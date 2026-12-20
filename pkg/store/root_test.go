@@ -182,6 +182,7 @@ func TestPlatformInRoot_DistroLayouts(t *testing.T) {
 		writeFileInRoot(t, root, "/usr/share/ca-certificates/example.crt", pem)
 
 		s, err := PlatformInRoot(root)
+		closeOfflineAfter(t, s)
 		if err != nil {
 			t.Fatalf("PlatformInRoot: %v", err)
 		}
@@ -223,6 +224,7 @@ func TestPlatformInRoot_DistroLayouts(t *testing.T) {
 			_ = os.Symlink("/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", compat)
 		}
 		s, err := PlatformInRoot(root)
+		closeOfflineAfter(t, s)
 		if err != nil {
 			t.Fatalf("PlatformInRoot: %v", err)
 		}
@@ -244,6 +246,7 @@ func TestPlatformInRoot_DistroLayouts(t *testing.T) {
 
 		writeFileInRoot(t, root, "/etc/ssl/certs/ca-certificates.crt", pem)
 		s, err := PlatformInRoot(root)
+		closeOfflineAfter(t, s)
 		if err != nil {
 			t.Fatalf("PlatformInRoot: %v", err)
 		}
@@ -302,6 +305,7 @@ func TestForAppInRoot(t *testing.T) {
 	for _, app := range []string{"openssl", "certifi"} {
 		t.Run(app, func(t *testing.T) {
 			s, err := ForAppInRoot(app, root)
+			closeOfflineAfter(t, s)
 			if err != nil {
 				t.Fatalf("ForAppInRoot(%s): %v", app, err)
 			}
@@ -324,5 +328,14 @@ func TestForAppInRoot(t *testing.T) {
 	}
 	if _, err := ForAppInRoot("notanapp", root); err == nil || !strings.Contains(err.Error(), "unknown app") {
 		t.Fatalf("unknown app in root: err=%v, want unknown app", err)
+	}
+}
+
+// closeOfflineAfter releases the offline root handle held by s when the test
+// ends, so open directory handles never block temporary directory removal.
+func closeOfflineAfter(t *testing.T, s Store) {
+	t.Helper()
+	if s != nil {
+		t.Cleanup(func() { _ = CloseOfflineRoot(s) })
 	}
 }

@@ -15,6 +15,7 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -90,6 +91,7 @@ func TestOfflineLinux_IfChangedHashesCopiedDirectory(t *testing.T) {
 	root := debianRoot(t, pem)
 
 	s, err := PlatformInRoot(root)
+	closeOfflineAfter(t, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,6 +114,7 @@ func TestOfflineLinux_IfChangedHashesCopiedDirectory(t *testing.T) {
 	// Add a source certificate without regenerating the bundle.
 	writeFileInRoot(t, root, "/usr/share/ca-certificates/mozilla/added.pem", other)
 	s, err = PlatformInRoot(root)
+	closeOfflineAfter(t, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +138,7 @@ func TestOfflineBackup_SeparateNamespaceFromHost(t *testing.T) {
 	var created []string
 	for _, root := range []string{rootA, rootB} {
 		s, err := PlatformInRoot(root)
+		closeOfflineAfter(t, s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,6 +173,7 @@ func TestOfflineBackup_SeparateNamespaceFromHost(t *testing.T) {
 	writeFileInRoot(t, rootA, "/usr/lib/python3/dist-packages/certifi/cacert.pem", pem)
 	for _, app := range []string{"openssl", "certifi"} {
 		s, err := ForAppInRoot(app, rootA)
+		closeOfflineAfter(t, s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -208,6 +213,7 @@ func TestOfflineOpenSSLDir_ChildSymlinksUseGuestSemantics(t *testing.T) {
 			t.Fatal(err)
 		}
 		s, err := ForAppInRoot("openssl", root)
+		closeOfflineAfter(t, s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,6 +235,7 @@ func TestOfflineOpenSSLDir_ChildSymlinksUseGuestSemantics(t *testing.T) {
 			t.Fatal(err)
 		}
 		s, err := ForAppInRoot("openssl", root)
+		closeOfflineAfter(t, s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -257,6 +264,7 @@ func TestOfflineOpenSSLDir_ChildSymlinksUseGuestSemantics(t *testing.T) {
 			t.Fatal(err)
 		}
 		s, err := ForAppInRoot("openssl", root)
+		closeOfflineAfter(t, s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -277,11 +285,16 @@ func TestRootConfinedAccess_RefusesSymlinkSwappedAfterResolution(t *testing.T) {
 	}
 
 	root := debianRoot(t, pem)
-	canon, err := ValidateRoot(root)
+	o, err := openOfflineRoot(root)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = o.Close() })
 	bundle, err := ResolveInRoot(root, "/etc/ssl/certs/ca-certificates.crt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundleRel, err := o.resolve("/etc/ssl/certs/ca-certificates.crt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,11 +306,11 @@ func TestRootConfinedAccess_RefusesSymlinkSwappedAfterResolution(t *testing.T) {
 	if err := os.Symlink(hostCert, bundle); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readRootFile(canon, bundle); err == nil {
+	if _, err := o.readFile(bundleRel); err == nil {
 		t.Fatalf("readRootFile followed a symlink swapped in after resolution")
 	}
 	dst := filepath.Join(t.TempDir(), "copy.crt")
-	if err := copyRootFile(canon, bundle, dst); err == nil {
+	if err := o.copyFile(bundleRel, dst); err == nil {
 		t.Fatalf("copyRootFile followed a symlink swapped in after resolution")
 	}
 	if _, err := os.Stat(dst); err == nil {
@@ -306,7 +319,12 @@ func TestRootConfinedAccess_RefusesSymlinkSwappedAfterResolution(t *testing.T) {
 
 	// An ancestor directory swapped for a link to a host directory.
 	root2 := debianRoot(t, pem)
-	canon2, err := ValidateRoot(root2)
+	o2, err := openOfflineRoot(root2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = o2.Close() })
+	srcRel, err := o2.resolve("/usr/share/ca-certificates")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,11 +343,11 @@ func TestRootConfinedAccess_RefusesSymlinkSwappedAfterResolution(t *testing.T) {
 	if err := os.Symlink(hostDir, srcDir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readRootDir(canon2, srcDir); err == nil {
+	if _, err := o2.readDir(srcRel); err == nil {
 		t.Fatalf("readRootDir listed a host directory through a swapped ancestor symlink")
 	}
 	backup := t.TempDir()
-	if err := mirrorRootDir(canon2, srcDir, filepath.Join(backup, "m")); err == nil {
+	if err := o2.mirrorDir(srcRel, filepath.Join(backup, "m")); err == nil {
 		t.Fatalf("mirrorRootDir copied a host directory through a swapped ancestor symlink")
 	}
 	if _, err := os.Stat(filepath.Join(backup, "m", "mozilla", "host.crt")); err == nil {
@@ -344,6 +362,7 @@ func TestOfflineBackup_InterruptedStagingNotSelected(t *testing.T) {
 	home := offlineHome(t)
 	root := debianRoot(t, pem)
 	s, err := PlatformInRoot(root)
+	closeOfflineAfter(t, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,6 +393,7 @@ func TestOfflineOpenSSLDir_SavedCopyHashMatchesLive(t *testing.T) {
 	root := t.TempDir()
 	writeFileInRoot(t, root, "/etc/ssl/certs/example.crt", pem)
 	s, err := ForAppInRoot("openssl", root)
+	closeOfflineAfter(t, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,5 +409,83 @@ func TestOfflineOpenSSLDir_SavedCopyHashMatchesLive(t *testing.T) {
 	}
 	if saved != live {
 		t.Fatalf("saved %s != live %s", saved, live)
+	}
+}
+
+// Replacing the offline root directory itself after the store is opened must
+// not redirect reads: the store keeps using the directory it opened.
+func TestOfflineRoot_ReplacedRootDirectoryStaysConfined(t *testing.T) {
+	skipWithoutSymlinks(t)
+	pem := loadTestBundlePEM(t)
+	offlineHome(t)
+	other, err := os.ReadFile(filepath.Join("..", "..", "testdata", "lots.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	parent := t.TempDir()
+	root := filepath.Join(parent, "root")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFileInRoot(t, root, "/etc/ssl/certs/ca-certificates.crt", pem)
+	writeFileInRoot(t, root, "/usr/share/ca-certificates/mozilla/example.crt", pem)
+
+	// The replacement holds a different bundle with more certificates.
+	replacement := filepath.Join(t.TempDir(), "replacement")
+	writeFileInRoot(t, replacement, "/etc/ssl/certs/ca-certificates.crt", other)
+	writeFileInRoot(t, replacement, "/usr/share/ca-certificates/mozilla/example.crt", other)
+
+	s, err := PlatformInRoot(root)
+	closeOfflineAfter(t, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = CloseOfflineRoot(s) })
+	before, err := s.List(nil)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("List before replacement: len=%d err=%v, want 1", len(before), err)
+	}
+
+	// Move the opened root aside and put a symlink to the replacement in
+	// its place, and also try replacing its ancestor.
+	moved := filepath.Join(parent, "moved")
+	if err := os.Rename(root, moved); err != nil {
+		t.Skipf("cannot rename an open root directory: %v", err)
+	}
+	if err := os.Symlink(replacement, root); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := s.List(nil)
+	if err != nil {
+		t.Fatalf("List after root replacement: %v", err)
+	}
+	if len(after) != 1 {
+		t.Fatalf("List after root replacement returned %d certificates, want the 1 from the originally opened root", len(after))
+	}
+	created, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(created, "mozilla", "example.crt"))
+	if err != nil {
+		t.Fatalf("backup missing mirrored certificate: %v", err)
+	}
+	if !bytes.Equal(got, pem) {
+		t.Fatalf("backup after root replacement copied from the replacement directory")
+	}
+
+	// Replace the ancestor directory too.
+	parent2 := filepath.Join(t.TempDir(), "p")
+	if err := os.Rename(parent, parent2); err != nil {
+		t.Skipf("cannot rename an open root ancestor: %v", err)
+	}
+	if err := os.Symlink(filepath.Dir(replacement), parent); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.List(nil)
+	if err != nil || len(again) != 1 {
+		t.Fatalf("List after ancestor replacement: len=%d err=%v, want 1", len(again), err)
 	}
 }

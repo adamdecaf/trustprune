@@ -17,50 +17,147 @@ package store
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
-// rootRelPath returns the slash-separated path of resolved, which
-// ResolveInRoot returned for canonRoot, relative to canonRoot.
-func rootRelPath(canonRoot, resolved string) (string, error) {
-	rel, err := filepath.Rel(canonRoot, resolved)
-	if err != nil {
-		return "", err
-	}
-	rel = filepath.ToSlash(rel)
-	if rel == ".." || strings.HasPrefix(rel, "../") {
-		return "", fmt.Errorf("path %s: %w %s", resolved, ErrRootEscape, canonRoot)
-	}
-	return rel, nil
+// offlineRoot is an offline root filesystem directory opened once, when the
+// offline store is constructed. Every later resolution, read, listing, and
+// copy goes through this handle. The handle refers to the directory that was
+// opened, so replacing the root directory or one of its ancestors later, for
+// example with a symlink to /, does not redirect access: os.OpenRoot follows
+// symlinks in the root pathname itself, so reopening the pathname on each
+// operation would.
+type offlineRoot struct {
+	path string // canonical path at the time the root was opened
+	root *os.Root
 }
 
-// openRooted opens resolved through an os.Root on canonRoot, so the open
-// itself refuses any symlink that leaves the root, even one swapped in after
-// ResolveInRoot checked the path. resolved must name the final target, with
-// every symlink already resolved inside the root: os.Root refuses absolute
-// symlink targets, which an offline rootfs uses for links inside itself.
-func openRooted(canonRoot, resolved string) (*os.File, error) {
-	rel, err := rootRelPath(canonRoot, resolved)
+// openOfflineRoot validates dir and opens it, checking that the opened
+// directory is the one validation saw.
+func openOfflineRoot(dir string) (*offlineRoot, error) {
+	canon, err := ValidateRoot(dir)
 	if err != nil {
 		return nil, err
 	}
-	r, err := os.OpenRoot(canonRoot)
+	before, err := os.Stat(canon) //nolint:gosec // user-selected offline root directory
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("root %s: %w", dir, err)
 	}
-	defer func() { _ = r.Close() }()
-	return r.Open(rel)
+	r, err := os.OpenRoot(canon)
+	if err != nil {
+		return nil, fmt.Errorf("root %s: %w", dir, err)
+	}
+	after, err := r.Stat(".")
+	if err != nil {
+		_ = r.Close()
+		return nil, fmt.Errorf("root %s: %w", dir, err)
+	}
+	if !os.SameFile(before, after) {
+		_ = r.Close()
+		return nil, fmt.Errorf("root %s changed while it was being opened", dir)
+	}
+	o := &offlineRoot{path: canon, root: r}
+	runtime.AddCleanup(o, func(r *os.Root) { _ = r.Close() }, r)
+	return o, nil
 }
 
-// readRootFile reads the regular file at resolved inside canonRoot.
-func readRootFile(canonRoot, resolved string) ([]byte, error) {
-	f, err := openRooted(canonRoot, resolved)
+// Close releases the root handle. It is safe to call more than once.
+func (o *offlineRoot) Close() error {
+	if o == nil || o.root == nil {
+		return nil
+	}
+	return o.root.Close()
+}
+
+// abs returns the display path of the slash-separated relative path rel
+// inside the root, as it was when the root was opened.
+func (o *offlineRoot) abs(rel string) string {
+	if rel == "." || rel == "" {
+		return o.path
+	}
+	return filepath.Join(o.path, filepath.FromSlash(rel))
+}
+
+// resolve resolves guestPath with guest-root semantics, like
+// resolveInCanonicalRoot, but looks up every component through the open root
+// handle. It returns the slash-separated path relative to the root.
+func (o *offlineRoot) resolve(guestPath string) (string, error) {
+	if strings.TrimSpace(guestPath) == "" {
+		return "", errors.New("empty path in root")
+	}
+	if filepath.VolumeName(guestPath) != "" {
+		return "", fmt.Errorf("path %s: %w %s", guestPath, ErrRootEscape, o.path)
+	}
+	remaining := splitGuestPath(guestPath)
+	var stack []string
+	hops := 0
+	rel := func() string {
+		if len(stack) == 0 {
+			return "."
+		}
+		return path.Join(stack...)
+	}
+	for len(remaining) > 0 {
+		seg := remaining[0]
+		remaining = remaining[1:]
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if len(stack) == 0 {
+				return "", fmt.Errorf("path %s: %w %s", guestPath, ErrRootEscape, o.path)
+			}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		cand := path.Join(rel(), seg)
+		fi, err := o.root.Lstat(cand)
+		if err != nil {
+			return "", fmt.Errorf("resolve %s in root %s: %w", guestPath, o.path, err)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			hops++
+			if hops > maxRootSymlinkHops {
+				return "", fmt.Errorf("resolve %s in root %s: too many symlink hops", guestPath, o.path)
+			}
+			target, err := o.root.Readlink(cand)
+			if err != nil {
+				return "", fmt.Errorf("readlink %s in root %s: %w", cand, o.path, err)
+			}
+			if filepath.VolumeName(target) != "" {
+				return "", fmt.Errorf("symlink %s -> %s: %w %s", cand, target, ErrRootEscape, o.path)
+			}
+			tSlash := strings.ReplaceAll(target, "\\", "/")
+			if strings.HasPrefix(tSlash, "/") {
+				stack = nil
+			}
+			remaining = append(splitGuestPath(tSlash), remaining...)
+			continue
+		}
+		if len(remaining) > 0 && !fi.IsDir() {
+			return "", fmt.Errorf("resolve %s in root %s: %s is not a directory", guestPath, o.path, cand)
+		}
+		stack = append(stack, seg)
+	}
+	return rel(), nil
+}
+
+// open opens the resolved relative path rel through the root handle.
+func (o *offlineRoot) open(rel string) (*os.File, error) {
+	return o.root.Open(rel)
+}
+
+// readFile reads the file at the resolved relative path rel.
+func (o *offlineRoot) readFile(rel string) ([]byte, error) {
+	f, err := o.open(rel)
 	if err != nil {
 		return nil, err
 	}
@@ -79,10 +176,10 @@ type rootEntry struct {
 func (e rootEntry) isSymlink() bool { return e.mode&fs.ModeSymlink != 0 }
 func (e rootEntry) isDir() bool     { return e.mode.IsDir() && !e.isSymlink() }
 
-// readRootDir lists the directory at resolved inside canonRoot without
+// readRootDir lists the directory at the resolved relative path rel without
 // following any entry.
-func readRootDir(canonRoot, resolved string) ([]rootEntry, error) {
-	f, err := openRooted(canonRoot, resolved)
+func (o *offlineRoot) readDir(rel string) ([]rootEntry, error) {
+	f, err := o.open(rel)
 	if err != nil {
 		return nil, err
 	}
@@ -91,20 +188,11 @@ func readRootDir(canonRoot, resolved string) ([]rootEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	dirRel, err := rootRelPath(canonRoot, resolved)
-	if err != nil {
-		return nil, err
-	}
-	r, err := os.OpenRoot(canonRoot)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = r.Close() }()
 	out := make([]rootEntry, 0, len(infos))
 	for _, info := range infos {
 		e := rootEntry{name: info.Name(), mode: info.Type()}
 		if e.isSymlink() {
-			target, err := r.Readlink(path.Join(dirRel, info.Name()))
+			target, err := o.root.Readlink(path.Join(rel, info.Name()))
 			if err != nil {
 				return nil, err
 			}
@@ -115,10 +203,10 @@ func readRootDir(canonRoot, resolved string) ([]rootEntry, error) {
 	return out, nil
 }
 
-// copyRootFile copies the regular file at srcResolved inside canonRoot to
-// dst, keeping its permissions.
-func copyRootFile(canonRoot, srcResolved, dst string) error {
-	in, err := openRooted(canonRoot, srcResolved)
+// copyFile copies the regular file at the resolved relative path src to dst,
+// keeping its permissions.
+func (o *offlineRoot) copyFile(src, dst string) error {
+	in, err := o.open(src)
 	if err != nil {
 		return err
 	}
@@ -128,7 +216,7 @@ func copyRootFile(canonRoot, srcResolved, dst string) error {
 		return err
 	}
 	if !st.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", srcResolved)
+		return fmt.Errorf("%s is not a regular file", o.abs(src))
 	}
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, st.Mode().Perm()) //nolint:gosec // a new backup path
 	if err != nil {
@@ -141,33 +229,32 @@ func copyRootFile(canonRoot, srcResolved, dst string) error {
 	return err
 }
 
-// mirrorRootDir copies the directory at srcResolved inside canonRoot into
-// dst, the way file.MirrorDir does: directories, regular files, and symlinks
-// copied as links with their link text. Every read goes through an os.Root
-// on canonRoot. A symlink to a directory is copied as a link, never
-// followed.
-func mirrorRootDir(canonRoot, srcResolved, dst string) error {
-	src, err := openRooted(canonRoot, srcResolved)
+// mirrorDir copies the directory at the resolved relative path src into dst,
+// the way file.MirrorDir does: directories, regular files, and symlinks
+// copied as links with their link text. Every read goes through the root
+// handle. A symlink to a directory is copied as a link, never followed.
+func (o *offlineRoot) mirrorDir(src, dst string) error {
+	dir, err := o.open(src)
 	if err != nil {
 		return err
 	}
-	st, err := src.Stat()
-	_ = src.Close()
+	st, err := dir.Stat()
+	_ = dir.Close()
 	if err != nil {
 		return err
 	}
 	if !st.IsDir() {
-		return fmt.Errorf("%s is not a directory", srcResolved)
+		return fmt.Errorf("%s is not a directory", o.abs(src))
 	}
 	if err := os.MkdirAll(dst, st.Mode().Perm()|0o700); err != nil {
 		return err
 	}
-	entries, err := readRootDir(canonRoot, srcResolved)
+	entries, err := o.readDir(src)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
-		s := filepath.Join(srcResolved, e.name)
+		s := path.Join(src, e.name)
 		d := filepath.Join(dst, e.name)
 		switch {
 		case e.isSymlink():
@@ -175,11 +262,11 @@ func mirrorRootDir(canonRoot, srcResolved, dst string) error {
 				return err
 			}
 		case e.isDir():
-			if err := mirrorRootDir(canonRoot, s, d); err != nil {
+			if err := o.mirrorDir(s, d); err != nil {
 				return err
 			}
 		case e.mode.IsRegular():
-			if err := copyRootFile(canonRoot, s, d); err != nil {
+			if err := o.copyFile(s, d); err != nil {
 				return err
 			}
 		}
@@ -187,15 +274,11 @@ func mirrorRootDir(canonRoot, srcResolved, dst string) error {
 	return nil
 }
 
-// rootChildPath returns the resolved path of name inside the directory at
-// dirResolved, resolving symlinks with guest-root semantics. A missing
-// target returns an error wrapping os.ErrNotExist.
-func rootChildPath(canonRoot, dirResolved, name string) (string, error) {
-	dirRel, err := rootRelPath(canonRoot, dirResolved)
-	if err != nil {
-		return "", err
-	}
-	return resolveInCanonicalRoot(canonRoot, path.Join("/", dirRel, name))
+// childPath returns the resolved relative path of name inside the directory
+// at the resolved relative path dir, resolving symlinks with guest-root
+// semantics. A missing target returns an error wrapping os.ErrNotExist.
+func (o *offlineRoot) childPath(dir, name string) (string, error) {
+	return o.resolve(path.Join("/", dir, name))
 }
 
 // treeKey keys a backed-up file or link the way treeTrustEntries does with an

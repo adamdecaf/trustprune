@@ -17,6 +17,7 @@ package store
 import (
 	"crypto/x509"
 	"fmt"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -28,7 +29,7 @@ import (
 // inside an offline root: a PEM bundle, or the hashed cert directory
 // /etc/ssl/certs when the root has no bundle.
 type offlineOpenSSLStore struct {
-	root    string
+	root    *offlineRoot
 	path    string
 	isDir   bool
 	backups string
@@ -37,7 +38,7 @@ type offlineOpenSSLStore struct {
 // offlineFileStore is a read/backup-only view of a single PEM bundle inside
 // an offline root, used for certifi.
 type offlineFileStore struct {
-	root    string
+	root    *offlineRoot
 	path    string
 	label   string
 	file    string
@@ -62,7 +63,7 @@ var (
 )
 
 func (s offlineOpenSSLStore) GetInfo() *Info {
-	return &Info{Name: "openssl-root", Path: s.path}
+	return &Info{Name: "openssl-root", Path: s.root.abs(s.path)}
 }
 
 // opensslDirCerts lists the certificates of the guest cert directory at
@@ -70,8 +71,8 @@ func (s offlineOpenSSLStore) GetInfo() *Info {
 // symlink that names an absolute guest path is read inside the root, and one
 // that leaves the root is an error. The resolved file is then read through
 // an os.Root on the offline root.
-func (s offlineOpenSSLStore) opensslDirCerts(dirResolved string) ([]*x509.Certificate, error) {
-	entries, err := readRootDir(s.root, dirResolved)
+func (s offlineOpenSSLStore) opensslDirCerts(dirRel string) ([]*x509.Certificate, error) {
+	entries, err := s.root.readDir(dirRel)
 	if err != nil {
 		return nil, err
 	}
@@ -91,17 +92,17 @@ func (s offlineOpenSSLStore) opensslDirCerts(dirResolved string) ([]*x509.Certif
 	sortRootEntries(names)
 	var certs []*x509.Certificate
 	for _, e := range names {
-		target, err := rootChildPath(s.root, dirResolved, e.name)
+		target, err := s.root.childPath(dirRel, e.name)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", filepath.Join(dirResolved, e.name), err)
+			return nil, fmt.Errorf("read %s: %w", s.root.abs(path.Join(dirRel, e.name)), err)
 		}
-		data, err := readRootFile(s.root, target)
+		data, err := s.root.readFile(target)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", filepath.Join(dirResolved, e.name), err)
+			return nil, fmt.Errorf("read %s: %w", s.root.abs(path.Join(dirRel, e.name)), err)
 		}
 		got, err := certutil.ParsePEM(data)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", filepath.Join(dirResolved, e.name), err)
+			return nil, fmt.Errorf("read %s: %w", s.root.abs(path.Join(dirRel, e.name)), err)
 		}
 		certs = append(certs, got...)
 	}
@@ -127,9 +128,9 @@ func (s offlineOpenSSLStore) List(_ *ListOptions) ([]*x509.Certificate, error) {
 	if s.isDir {
 		return s.opensslDirCerts(s.path)
 	}
-	data, err := readRootFile(s.root, s.path)
+	data, err := s.root.readFile(s.path)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", s.path, err)
+		return nil, fmt.Errorf("read %s: %w", s.root.abs(s.path), err)
 	}
 	return certutil.ParsePEM(data)
 }
@@ -145,7 +146,7 @@ func (s offlineOpenSSLStore) backupTrustEntries() ([]backupTrustEntry, error) {
 		return trustedEntries(certs), nil
 	}
 	var out []backupTrustEntry
-	err := walkRootTree(s.root, s.path, "", "", &out)
+	err := s.root.walkTree(s.path, "", "", &out)
 	return out, err
 }
 
@@ -159,30 +160,30 @@ func (s offlineOpenSSLStore) backupContentEntries(backup string) ([]backupTrustE
 func (s offlineOpenSSLStore) Backup() error {
 	if DryRun() {
 		if s.isDir {
-			entries, err := readRootDir(s.root, s.path)
+			entries, err := s.root.readDir(s.path)
 			if err != nil {
 				return err
 			}
-			details := []string{fmt.Sprintf("mirror %s into %s/%s/<timestamp>", s.path, backupParentDisplay(), s.backups)}
+			details := []string{fmt.Sprintf("mirror %s into %s/%s/<timestamp>", s.root.abs(s.path), backupParentDisplay(), s.backups)}
 			for _, e := range entries {
 				details = append(details, fmt.Sprintf("include %s", e.name))
 			}
-			reportDryRun("backup", "openssl", s.path, details...)
+			reportDryRun("backup", "openssl", s.root.abs(s.path), details...)
 			return nil
 		}
-		reportDryRun("backup", "openssl", s.path,
-			fmt.Sprintf("copy %s into %s/%s/<timestamp>/%s", s.path, backupParentDisplay(), s.backups, opensslBackupFilename),
+		reportDryRun("backup", "openssl", s.root.abs(s.path),
+			fmt.Sprintf("copy %s into %s/%s/<timestamp>/%s", s.root.abs(s.path), backupParentDisplay(), s.backups, opensslBackupFilename),
 			"record the bundle path in source")
 		return nil
 	}
 	return publishOfflineBackup(s.backups, func(dir string) error {
 		if s.isDir {
-			return mirrorRootDir(s.root, s.path, dir)
+			return s.root.mirrorDir(s.path, dir)
 		}
-		if err := copyRootFile(s.root, s.path, filepath.Join(dir, opensslBackupFilename)); err != nil {
+		if err := s.root.copyFile(s.path, filepath.Join(dir, opensslBackupFilename)); err != nil {
 			return err
 		}
-		return writeOpenSSLBackupSource(dir, s.path)
+		return writeOpenSSLBackupSource(dir, s.root.abs(s.path))
 	})
 }
 
@@ -190,18 +191,20 @@ func (s offlineOpenSSLStore) GetLatestBackup() (string, error) {
 	return latestOfflineBackup(s.backups)
 }
 
+func (s offlineOpenSSLStore) closeRoot() error { return s.root.Close() }
+
 func (offlineOpenSSLStore) Add([]*x509.Certificate) error    { return errRootWriteNotSupported }
 func (offlineOpenSSLStore) Remove(allowlist.Allowlist) error { return errRootWriteNotSupported }
 func (offlineOpenSSLStore) Restore(string) error             { return errRootWriteNotSupported }
 
 func (s offlineFileStore) GetInfo() *Info {
-	return &Info{Name: s.label + "-root", Path: s.path}
+	return &Info{Name: s.label + "-root", Path: s.root.abs(s.path)}
 }
 
 func (s offlineFileStore) List(_ *ListOptions) ([]*x509.Certificate, error) {
-	data, err := readRootFile(s.root, s.path)
+	data, err := s.root.readFile(s.path)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", s.path, err)
+		return nil, fmt.Errorf("read %s: %w", s.root.abs(s.path), err)
 	}
 	return certutil.ParsePEM(data)
 }
@@ -212,21 +215,23 @@ func (s offlineFileStore) backupContentEntries(backup string) ([]backupTrustEntr
 
 func (s offlineFileStore) Backup() error {
 	if DryRun() {
-		reportDryRun("backup", s.label, s.path,
-			fmt.Sprintf("copy %s into %s/%s/<timestamp>/%s", s.path, backupParentDisplay(), s.backups, s.file))
+		reportDryRun("backup", s.label, s.root.abs(s.path),
+			fmt.Sprintf("copy %s into %s/%s/<timestamp>/%s", s.root.abs(s.path), backupParentDisplay(), s.backups, s.file))
 		return nil
 	}
 	return publishOfflineBackup(s.backups, func(dir string) error {
-		if err := copyRootFile(s.root, s.path, filepath.Join(dir, s.file)); err != nil {
+		if err := s.root.copyFile(s.path, filepath.Join(dir, s.file)); err != nil {
 			return err
 		}
-		return writeCertifiBackupSource(dir, s.path)
+		return writeCertifiBackupSource(dir, s.root.abs(s.path))
 	})
 }
 
 func (s offlineFileStore) GetLatestBackup() (string, error) {
 	return latestOfflineBackup(s.backups)
 }
+
+func (s offlineFileStore) closeRoot() error { return s.root.Close() }
 
 func (offlineFileStore) Add([]*x509.Certificate) error    { return errRootWriteNotSupported }
 func (offlineFileStore) Remove(allowlist.Allowlist) error { return errRootWriteNotSupported }

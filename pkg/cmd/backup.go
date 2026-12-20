@@ -82,6 +82,7 @@ func BackupInRootOpts(app, root string, opts BackupOptions) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = store.CloseOfflineRoot(s) }()
 	label := strings.TrimSpace(app)
 	if label == "" {
 		label = "linux"
