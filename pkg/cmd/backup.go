@@ -242,6 +242,14 @@ func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snap
 		if err != nil {
 			return "", false, backupCheckError(id.Type, err)
 		}
+		if match && verifyRequested() && !store.DryRun() {
+			// The content hash covers certificates and trust state, not
+			// every stored byte (comments and other retained text in a
+			// bundle, for example). A verification run may roll back to
+			// this backup, so it takes a fresh copy and rolls back to
+			// exactly the bytes the store had.
+			match = false
+		}
 		if match {
 			fmt.Fprintf(errOut, "Backup up to date, %s store unchanged since %s\n", id.Type, latest)
 			return latest, false, nil

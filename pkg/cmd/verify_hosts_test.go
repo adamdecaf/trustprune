@@ -136,8 +136,13 @@ func TestAllowlistVerify_ReusedBackupRollsBack(t *testing.T) {
 	if !errors.Is(err, ErrVerifyRolledBack) {
 		t.Fatalf("err=%v, want ErrVerifyRolledBack; stderr=%q", err, stderr)
 	}
-	if !strings.Contains(stderr, "Backup up to date") {
-		t.Fatalf("backup was not reused: %q", stderr)
+	// A verification run takes a fresh copy instead of reusing the matching
+	// backup, so a rollback restores exactly the bytes the store had.
+	if strings.Contains(stderr, "Backup up to date") {
+		t.Fatalf("verification run reused an older backup: %q", stderr)
+	}
+	if got := trustpruneBackups(t, e.backups); len(got) != 2 {
+		t.Fatalf("backups %v, want the earlier one plus a fresh snapshot", got)
 	}
 	if !bytes.Equal(e.contents(t), e.before) {
 		t.Fatal("store is not byte-identical after rollback to the reused backup")

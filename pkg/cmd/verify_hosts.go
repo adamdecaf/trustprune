@@ -129,7 +129,9 @@ func verifyStoreSupported(app string) bool {
 	switch strings.ToLower(strings.TrimSpace(app)) {
 	case "certifi", "openssl", "ssl", "java":
 		return true
-	case "", "linux":
+	case "":
+		return runtime.GOOS == "linux" || runtime.GOOS == "freebsd"
+	case "linux":
 		return runtime.GOOS == "linux"
 	case "freebsd":
 		return runtime.GOOS == "freebsd"
@@ -143,6 +145,13 @@ func verifyStoreSupported(app string) bool {
 func verifyAfterAllowlist(s allowlistTarget, snapshot string, check bool, stdout io.Writer) error {
 	if !verifyRequested() {
 		return nil
+	}
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	// Keep machine-readable stdout (--format json, --count) parseable.
+	if store.AllowlistFormat() == store.AllowlistFormatJSON || store.AllowlistCountOnly() {
+		stdout = os.Stderr
 	}
 	if store.DryRun() || check {
 		prefix := "dry-run: "

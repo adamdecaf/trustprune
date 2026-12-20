@@ -136,10 +136,8 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 			if err := s.Remove(al); err != nil {
 				return err
 			}
-			if err := printAllowlistOutcome(stdout); err != nil {
-				return err
-			}
-			return verifyAfterAllowlist(s, snapshot, false, stdout)
+			printErr := printAllowlistOutcome(stdout)
+			return verifyThenPrintError(verifyAfterAllowlist(s, snapshot, false, stdout), printErr)
 		}
 	}
 
@@ -184,10 +182,20 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 	if err := s.Remove(al); err != nil {
 		return err
 	}
-	if err := printAllowlistOutcome(stdout); err != nil {
-		return err
+	printErr := printAllowlistOutcome(stdout)
+	return verifyThenPrintError(verifyAfterAllowlist(s, snapshot, false, stdout), printErr)
+}
+
+// verifyThenPrintError picks the error to return after the allowlist
+// outcome was printed and verification ran. A verification or rollback
+// error wins, because it describes the store; otherwise a failure to
+// print the outcome is returned. Verification runs even when printing
+// failed, since the store is already changed.
+func verifyThenPrintError(verifyErr, printErr error) error {
+	if verifyErr != nil {
+		return verifyErr
 	}
-	return verifyAfterAllowlist(s, snapshot, false, stdout)
+	return printErr
 }
 
 // allowlistCheckStore plans the allowlist like a dry run and reports
