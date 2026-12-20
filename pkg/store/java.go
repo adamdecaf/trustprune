@@ -333,14 +333,17 @@ func createJavaBackupFile(dir, filename string, unix int64, src string) (string,
 		// Make .source durable before the .bck name can appear.
 		if err := syncDir(dir); err != nil {
 			_ = os.Remove(dst + javaBackupSourceSuffix)
+			_ = os.Remove(dst + javaBackupTargetSuffix)
 			return "", err
 		}
 		if err := javaBackupBeforePublish(); err != nil {
 			_ = os.Remove(dst + javaBackupSourceSuffix)
+			_ = os.Remove(dst + javaBackupTargetSuffix)
 			return "", err
 		}
 		if err := os.Link(tmpName, dst); err != nil {
 			_ = os.Remove(dst + javaBackupSourceSuffix)
+			_ = os.Remove(dst + javaBackupTargetSuffix)
 			if errors.Is(err, os.ErrExist) {
 				continue
 			}
@@ -390,6 +393,13 @@ func javaBackupCounter(name, unixPart string) int {
 // It does not end in .bck, so latest-backup selection skips it.
 const javaBackupSourceSuffix = ".source"
 
+// javaBackupTargetSuffix names the sidecar holding the resolved keystore a
+// new backup was taken from: "<backup>.target". The .source record keeps the
+// lexical path, which older releases read. Rollback uses the target to tell
+// whether a symlinked cacerts still resolves to the keystore it was backed
+// up from. A backup without a .target sidecar predates it.
+const javaBackupTargetSuffix = ".target"
+
 // javaCanonicalPath returns the absolute, cleaned keystore path. Symlinks are
 // not resolved here: some distros ship cacerts as a symlink that a later
 // write replaces with a regular file, which would change the resolved path.
@@ -426,8 +436,45 @@ func writeJavaBackupSource(backup, keystore string) error {
 	}
 	if err != nil {
 		_ = os.Remove(backup + javaBackupSourceSuffix)
+		return err
+	}
+	return writeJavaBackupTarget(backup, keystore)
+}
+
+// writeJavaBackupTarget records the resolved keystore path beside backup.
+func writeJavaBackupTarget(backup, keystore string) error {
+	target := javaCanonicalPath(keystore)
+	if resolved, err := filepath.EvalSymlinks(target); err == nil && resolved != "" {
+		target = resolved
+	}
+	f, err := os.OpenFile(backup+javaBackupTargetSuffix, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(target + "\n")
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(backup + javaBackupTargetSuffix)
 	}
 	return err
+}
+
+// readJavaBackupTarget returns the resolved keystore recorded for backup, or
+// "" when the backup has no .target sidecar.
+func readJavaBackupTarget(backup string) (string, error) {
+	b, err := os.ReadFile(backup + javaBackupTargetSuffix)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return sourceRecordPath(b), nil
 }
 
 // readJavaBackupSource returns the recorded source keystore, or "" when the
@@ -689,15 +736,63 @@ func (s javaStore) RestoreRollback(where string) error {
 			return err
 		}
 	}
-	return s.restoreFrom(src, dst, false)
+	return s.restoreChecked(src, dst, false, true)
+}
+
+// checkJavaRollbackTarget refuses an automatic rollback when dst no longer
+// resolves to the keystore the backup was taken from, as when a symlinked
+// cacerts was retargeted. The .source record holds the lexical path, which
+// stays the same after a retarget, so the .target sidecar decides. Without
+// one, a backup whose lexical source is reached through a symlink cannot
+// show which keystore it came from, and the rollback is refused.
+func checkJavaRollbackTarget(backup, dst string) error {
+	recorded, err := readJavaBackupSource(backup)
+	if err != nil {
+		return fmt.Errorf("store/java: reading source of backup %s: %w", backup, err)
+	}
+	if recorded == "" {
+		return nil
+	}
+	target, err := readJavaBackupTarget(backup)
+	if err != nil {
+		return fmt.Errorf("store/java: reading target of backup %s: %w", backup, err)
+	}
+	k := javaCanonicalPath(dst)
+	current, err := filepath.EvalSymlinks(k)
+	if err != nil || current == "" {
+		current = k
+	}
+	refuse := func(from string) error {
+		return fmt.Errorf("store/java: refusing rollback: backup %s was taken from %s, and %s now resolves to %s; restore it manually with --force if that is intended", backup, from, dst, current)
+	}
+	if target != "" {
+		if target != current {
+			return refuse(target)
+		}
+		return nil
+	}
+	lexical, err := filepath.EvalSymlinks(recorded)
+	if recorded != current || err != nil || lexical != recorded {
+		return refuse(recorded)
+	}
+	return nil
 }
 
 func (s javaStore) restoreFrom(src, dst string, force bool) error {
+	return s.restoreChecked(src, dst, force, false)
+}
+
+func (s javaStore) restoreChecked(src, dst string, force, rollback bool) error {
 	// Never copy a backup over a different keystore than it came from unless
 	// -force is set. An explicit backup without a recorded source is the
 	// operator's choice.
 	if err := checkJavaBackupSource(src, dst, true, force); err != nil {
 		return err
+	}
+	if rollback {
+		if err := checkJavaRollbackTarget(src, dst); err != nil {
+			return err
+		}
 	}
 
 	install := javaInstallPath(dst)

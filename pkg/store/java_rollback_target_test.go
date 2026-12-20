@@ -1,0 +1,118 @@
+// Copyright 2026 Adam Shannon
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package store
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// javaSymlinkEnv makes k1 and k2 with different contents and a cacerts
+// symlink that points at k1.
+func javaSymlinkEnv(t *testing.T) (link, k1, k2, backup string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs extra privileges on Windows")
+	}
+	a, _ := javaSourceTestHome(t)
+	dir := t.TempDir()
+	k1 = a
+	k2 = filepath.Join(dir, "cacerts-k2")
+	if err := os.WriteFile(k2, []byte("K2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link = filepath.Join(dir, "cacerts")
+	if err := os.Symlink(k1, link); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	s := JavaStoreAt(link).(javaStore)
+	if err := s.Backup(); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	backup, err = s.GetLatestBackup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return link, k1, k2, backup
+}
+
+func retarget(t *testing.T, link, to string) {
+	t.Helper()
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(to, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestJavaRollback_RefusesRetargetedSymlink(t *testing.T) {
+	link, k1, k2, backup := javaSymlinkEnv(t)
+	if got, _ := readJavaBackupTarget(backup); got != javaCanonicalPath(mustEval(t, k1)) {
+		t.Fatalf("recorded target %q, want resolved %q", got, k1)
+	}
+	if got, _ := readJavaBackupSource(backup); got != javaCanonicalPath(link) {
+		t.Fatalf("recorded source %q, want lexical %q", got, link)
+	}
+	retarget(t, link, k2)
+	s := JavaStoreAt(link).(javaStore)
+	if err := s.RestoreRollback(backup); err == nil || !strings.Contains(err.Error(), "refusing rollback") {
+		t.Fatalf("RestoreRollback err=%v, want refusing rollback", err)
+	}
+	if got, _ := os.ReadFile(k2); !bytes.Equal(got, []byte("K2")) {
+		t.Fatalf("rollback overwrote K2: %q", got)
+	}
+	// Not retargeted: rollback restores K1.
+	retarget(t, link, k1)
+	if err := os.WriteFile(k1, []byte("MUTATED"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RestoreRollback(backup); err != nil {
+		t.Fatalf("RestoreRollback to the original target: %v", err)
+	}
+	if got, _ := os.ReadFile(k1); !bytes.Equal(got, []byte("ORIG-"+k1)) {
+		t.Fatalf("K1 not restored: %q", got)
+	}
+}
+
+func TestJavaRollback_LegacySymlinkRecordRefused(t *testing.T) {
+	link, _, _, backup := javaSymlinkEnv(t)
+	// A backup from before .target sidecars.
+	if err := os.Remove(backup + javaBackupTargetSuffix); err != nil {
+		t.Fatal(err)
+	}
+	err := JavaStoreAt(link).(javaStore).RestoreRollback(backup)
+	if err == nil || !strings.Contains(err.Error(), "refusing rollback") {
+		t.Fatalf("RestoreRollback err=%v, want refusing rollback for a legacy symlink record", err)
+	}
+	// Explicit restore keeps its existing behavior for legacy records.
+	if err := JavaStoreAt(link).Restore(backup); err != nil {
+		t.Fatalf("explicit Restore of a legacy backup: %v", err)
+	}
+}
+
+func mustEval(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}

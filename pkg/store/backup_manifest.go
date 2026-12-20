@@ -994,15 +994,16 @@ func PruneBackupsOpts(s Saver, id BackupIdentity, keep int, opts PruneOptions) (
 			continue
 		}
 		// An allowlist verification run may still roll back to this backup.
-		if backupPinnedForRollback(c.path) {
+		// Its pin lock is held through the deletion, so the backup cannot
+		// be pinned between this check and removeBackup.
+		entry := c
+		ran, gone, err := removeBackupUnlessPinned(c.path, opts.DryRun, func() (bool, error) {
+			return removeBackup(entry, id)
+		})
+		if !ran {
 			continue
 		}
-		if opts.DryRun {
-			removed = append(removed, c.path)
-			continue
-		}
-		gone, err := removeBackup(c, id)
-		if gone {
+		if opts.DryRun || gone {
 			removed = append(removed, c.path)
 		}
 		if err != nil {
@@ -1111,7 +1112,7 @@ const javaRemovalStaleAfter = time.Hour
 // exists: the .bck, its .source record, its manifest sidecar, or a removal
 // marker. A new backup never reuses such a name.
 func javaBackupNameTaken(bck string) bool {
-	for _, p := range []string{bck, bck + nssBackupSourceSuffix, bck + backupManifestSidecarSuffix, bck + javaRemovingSuffix, bck + javaRecoveringSuffix} {
+	for _, p := range []string{bck, bck + nssBackupSourceSuffix, bck + javaBackupTargetSuffix, bck + backupManifestSidecarSuffix, bck + javaRemovingSuffix, bck + javaRecoveringSuffix} {
 		if _, err := os.Lstat(p); err == nil || !errors.Is(err, os.ErrNotExist) {
 			return true
 		}
@@ -1214,7 +1215,7 @@ var javaSidecarRemove = os.Remove
 // then both removal markers, so the name stays taken until the sidecars are
 // gone.
 func finishSidecarRemoval(bck string) error {
-	for _, p := range []string{bck + nssBackupSourceSuffix, bck + backupManifestSidecarSuffix, bck + javaRemovingSuffix, bck + javaRecoveringSuffix} {
+	for _, p := range []string{bck + nssBackupSourceSuffix, bck + javaBackupTargetSuffix, bck + backupManifestSidecarSuffix, bck + javaRemovingSuffix, bck + javaRecoveringSuffix} {
 		if err := javaSidecarRemove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

@@ -35,20 +35,40 @@ func backupRollbackPinPath(backup string) string {
 
 // PinBackupForRollback protects backup from backup --keep until the returned
 // release runs. release is safe to call more than once. An empty backup pins
-// nothing.
+// nothing. It fails when another process holds the lock, including a
+// retention run that is deleting the backup, and when the backup no longer
+// exists once the lock is held.
 func PinBackupForRollback(backup string) (release func(), err error) {
 	noop := func() {}
 	if backup == "" {
 		return noop, nil
 	}
-	path := backupRollbackPinPath(backup)
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // a sidecar beside a trustprune backup
+	release, locked, err := lockBackupRollbackPin(backup)
 	if err != nil {
 		return noop, fmt.Errorf("protect backup %s from retention: %w", backup, err)
 	}
+	if !locked {
+		return noop, fmt.Errorf("protect backup %s from retention: another trustprune run holds its lock", backup)
+	}
+	if _, err := os.Lstat(backup); err != nil {
+		release()
+		return noop, fmt.Errorf("protect backup %s from retention: %w", backup, err)
+	}
+	return release, nil
+}
+
+// lockBackupRollbackPin tries to take the pin lock of backup without
+// waiting. locked is false when another holder has it.
+func lockBackupRollbackPin(backup string) (release func(), locked bool, err error) {
+	noop := func() {}
+	path := backupRollbackPinPath(backup)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // a sidecar beside a trustprune backup
+	if err != nil {
+		return noop, false, err
+	}
 	if err := tryLockFile(f); err != nil {
 		_ = f.Close()
-		return noop, fmt.Errorf("protect backup %s from retention: %w", backup, err)
+		return noop, false, nil
 	}
 	done := false
 	return func() {
@@ -58,7 +78,29 @@ func PinBackupForRollback(backup string) (release func(), err error) {
 		done = true
 		unlockFile(f)
 		_ = f.Close()
-	}, nil
+	}, true, nil
+}
+
+// removeBackupUnlessPinned runs remove while holding backup's pin lock, so a
+// verification run cannot pin the backup between retention's check and the
+// deletion, and a pin taken first makes retention skip the backup. It
+// reports whether remove ran. With dryRun it only reports whether remove
+// would run, and deletes nothing.
+func removeBackupUnlessPinned(backup string, dryRun bool, remove func() (bool, error)) (ran bool, removed bool, err error) {
+	release, locked, err := lockBackupRollbackPin(backup)
+	if err != nil {
+		// Cannot tell whether the backup is pinned: keep it.
+		return false, false, nil //nolint:nilerr // retention leaves a backup it cannot check
+	}
+	if !locked {
+		return false, false, nil
+	}
+	defer release()
+	if dryRun {
+		return true, false, nil
+	}
+	removed, err = remove()
+	return true, removed, err
 }
 
 // backupPinnedForRollback reports whether a running allowlist verification
