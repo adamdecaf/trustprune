@@ -15,6 +15,7 @@
 package store
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -695,6 +696,9 @@ type backupEntry struct {
 	// info is the backup as it was when scanned. Retention removes a backup
 	// only while the path still names this same file.
 	info os.FileInfo
+	// offlineID is the random id written beside an offline backup when it
+	// was published, or "" for a backup without one.
+	offlineID string
 }
 
 // scanBackups lists the backups in the directory that holds s's newest
@@ -754,6 +758,15 @@ func scanBackupDir(parent string) ([]backupEntry, error) {
 			continue
 		}
 		e := backupEntry{path: filepath.Join(parent, name), key: key, file: isFile}
+		// Read the id before info and the manifest. Removal deletes the
+		// manifest, the id, then the directory, and a new backup of the
+		// name reserves it by creating a new id before its directory
+		// exists. An id read first therefore belongs to the backup scanned
+		// or to an earlier one, never to a later replacement, and
+		// removeBackup skips the entry if the id changed.
+		if !isFile && isOfflineBackupPath(e.path) {
+			e.offlineID, _ = readOfflineBackupID(e.path)
+		}
 		if fi, ierr := ent.Info(); ierr == nil {
 			e.info = fi
 		}
@@ -889,6 +902,14 @@ func dirBackupHasSourceRecord(typ string) bool {
 func sourceRecordFor(backup string, id BackupIdentity) sourceRecord {
 	storePath := id.Path
 	if storePath == "" {
+		return recordNone
+	}
+	if id.Type == "openssl" && id.Path != "" && isOfflineBackupPath(backup) && !offlineBundleBackup(backup) {
+		// An offline OpenSSL cert-directory backup is a mirror of the guest
+		// directory. A "source" entry in it is copied guest data, which the
+		// guest controls, not a record of where the backup came from. Only
+		// the mode marker that an offline PEM bundle backup writes beside
+		// itself, outside the copied data, marks a bundle backup.
 		return recordNone
 	}
 	if st, err := os.Stat(backup); err == nil && st.IsDir() && !dirBackupHasSourceRecord(id.Type) {
@@ -1085,8 +1106,49 @@ func removeBackup(c backupEntry, id BackupIdentity) (removed bool, err error) {
 		if !sameBackupAsScanned(c) || !c.owned(id) {
 			return false, nil
 		}
+		offline := isOfflineBackupPath(c.path)
+		if offline {
+			// A freed directory inode can be reused at once by a newer
+			// backup of the same name, and the modification time can match
+			// too, so the device, inode, and time are not enough. Each
+			// offline backup gets a random id sidecar when it is published;
+			// require the id beside the path to be the one read at the scan.
+			_, err := os.Lstat(c.path)
+			if errors.Is(err, os.ErrNotExist) {
+				// Another run already removed the directory. A newer
+				// backup may hold the name by now, so sidecars left beside
+				// it are not touched; a leftover sidecar keeps the name
+				// occupied instead.
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			cur, err := readOfflineBackupID(c.path)
+			if err != nil {
+				return false, err
+			}
+			if cur != c.offlineID {
+				return false, nil
+			}
+		}
 		if err := RemoveBackupManifest(c.path); err != nil {
 			return false, err
+		}
+		if offline {
+			// Remove the sidecars while the backup directory still holds
+			// the name. No other run can publish a new backup under that
+			// name, or write new sidecars for it, until the directory is
+			// removed, and no sidecar path is touched after that.
+			if err := removeOfflineBundleMarker(c.path); err != nil {
+				return false, err
+			}
+			if err := removeSidecarFile(offlineBackupIDPath(c.path)); err != nil {
+				return false, err
+			}
+			if beforeRemoveBackupDir != nil {
+				beforeRemoveBackupDir(c.path)
+			}
 		}
 		if err := os.RemoveAll(c.path); err != nil {
 			return false, err
@@ -1342,4 +1404,160 @@ func removeOrphanSidecars(parent string, id BackupIdentity) error {
 		}
 	}
 	return nil
+}
+
+// isOfflineBackupPath reports whether backup is inside an offline root
+// backup namespace of this user's backup parent:
+// <primary parent>/roots/<id>/<store>/<backup>.
+func isOfflineBackupPath(backup string) bool {
+	home := file.HomeDir()
+	if home == "" {
+		return false
+	}
+	rel, err := filepath.Rel(primaryBackupParent(home), backup)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	return len(parts) == 4 && parts[0] == "roots" && parts[1] != ".." && parts[2] != ".."
+}
+
+// offlineBundleMarkerSuffix ends the marker written beside an offline
+// OpenSSL PEM bundle backup. It sits in the backup folder, never inside the
+// copied store data, so guest contents cannot supply it.
+const offlineBundleMarkerSuffix = ".offline-bundle"
+
+func offlineBundleMarkerPath(backup string) string {
+	return filepath.Join(filepath.Dir(backup), "."+filepath.Base(backup)+offlineBundleMarkerSuffix)
+}
+
+// offlineBackupIDSuffix ends the sidecar holding a random id written beside
+// an offline backup when it is published. It tells that backup apart from a
+// later backup that takes the same name, even when the directory inode and
+// modification time are reused.
+const offlineBackupIDSuffix = ".offline-id"
+
+func offlineBackupIDPath(backup string) string {
+	return filepath.Join(filepath.Dir(backup), "."+filepath.Base(backup)+offlineBackupIDSuffix)
+}
+
+// writeOfflineBackupID reserves an offline backup name by creating its id
+// sidecar with a new random id, using O_CREATE|O_EXCL. It returns an error
+// matching os.ErrExist when the name is already reserved.
+func writeOfflineBackupID(backup string) error {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(offlineBackupIDPath(backup), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(hex.EncodeToString(b[:]))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// readOfflineBackupID returns the id beside an offline backup, or "" when
+// there is none (a backup made before ids were written).
+func readOfflineBackupID(backup string) (string, error) {
+	p := offlineBackupIDPath(backup)
+	st, err := os.Lstat(p)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !st.Mode().IsRegular() || st.Size() > 128 {
+		return "", nil
+	}
+	b, err := os.ReadFile(p) //nolint:gosec // a sidecar beside a trustprune backup
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	return string(b), err
+}
+
+// removeSidecarFile removes a sidecar file or symlink beside a backup,
+// never a directory and never a symlink's target. A missing sidecar is not
+// an error.
+func removeSidecarFile(p string) error {
+	st, err := os.Lstat(p)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if st.IsDir() {
+		return nil
+	}
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// beforeOfflineBackupRename runs in publishOfflineBackupPath after a name is
+// reserved and before the staging directory is renamed into it. Tests set it.
+var beforeOfflineBackupRename func(candidate string)
+
+// beforeRemoveBackupDir runs in removeBackup after the bundle marker is
+// removed and before the backup directory is removed. Tests set it.
+var beforeRemoveBackupDir func(path string)
+
+// removeOfflineBundleMarker removes the bundle marker beside a removed
+// offline backup, so a later backup that takes the same name cannot inherit
+// it. A missing marker is not an error. Only a regular file or symlink is
+// removed; the symlink itself, never its target.
+func removeOfflineBundleMarker(backup string) error {
+	p := offlineBundleMarkerPath(backup)
+	st, err := os.Lstat(p)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if st.IsDir() {
+		return nil
+	}
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// offlineNameOccupied reports whether a sidecar beside the backup name
+// candidate is left, such as a bundle marker or manifest of an earlier
+// backup of that name, so the name must not be reused.
+func offlineNameOccupied(candidate string) (bool, error) {
+	for _, p := range []string{offlineBundleMarkerPath(candidate), offlineBackupIDPath(candidate), dirManifestPath(candidate)} {
+		if _, err := os.Lstat(p); err == nil {
+			return true, nil
+		} else if !os.IsNotExist(err) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// offlineBundleBackup reports whether backup is an offline OpenSSL PEM
+// bundle backup, from the marker beside it.
+func offlineBundleBackup(backup string) bool {
+	st, err := os.Lstat(offlineBundleMarkerPath(backup))
+	return err == nil && st.Mode().IsRegular()
+}
+
+// writeOfflineBundleMarker marks backup as an offline OpenSSL PEM bundle
+// backup.
+func writeOfflineBundleMarker(backup string) error {
+	f, err := os.OpenFile(offlineBundleMarkerPath(backup), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }

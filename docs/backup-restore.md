@@ -53,6 +53,12 @@ Parent directory (created as needed):
 
 `GetLatestBackup` picks the newest entry in that store’s folder by the time in its name, then by the collision suffix (`-10` is newer than `-9`). Older backups named with a bare unix timestamp (and legacy `cert8.db-<ts>` and `<name>-<ts>.bck` names) are still read and restored. Files named `source` or ending in `.source` are source sidecars, and files ending in `.trustprune-backup.json` are manifests; neither is a backup, and restore never copies them into a live store. Manifests sit beside the backup in the store's backup folder, never inside the copied store data, so a store file that happens to be named `trustprune-backup.json` is backed up, previewed, and restored like any other file.
 
+### Offline roots (`--root`)
+
+`list --root <dir>` and `backup --root <dir>` read the Linux platform store, or with `--app openssl` or `--app certifi` that app's store, inside an offline root filesystem directory such as an extracted image or chroot. Paths and symlinks are resolved relative to that directory, and reads never fall back to the host. Other commands and apps are refused with `--root` for now, and `add`, `allowlist`, and `restore` are not supported with `--root`.
+
+Offline backups are kept apart from host backups, under `roots/<id>/<store>/trustprune-backup-<time>/` in the same parent directory, where `<id>` identifies the root directory by its path. Host restore and host retention never select them, and `--if-changed` and `--keep` for one root only consider that root's backups.
+
 ### Manifest and content hash
 
 Each new backup gets a manifest beside it in the backup folder: `.<backup>.trustprune-backup.json` for a backup directory (for example `.trustprune-backup-20261216T053005Z.trustprune-backup.json`), and `<file>.trustprune-backup.json` next to a Java `.bck` file:

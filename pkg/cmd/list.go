@@ -388,3 +388,21 @@ func ListCertsForAppWithFile(app, storePath string, cfg *ui.Config) error {
 	meta := createMeta(st)
 	return ui.ListCertificatesWithMeta(meta, certificates, cfg)
 }
+
+// ListCertsInRoot lists certificates from an offline root filesystem directory.
+// An empty app selects the offline Linux platform store.
+func ListCertsInRoot(app, root string, cfg *ui.Config) error {
+	st, err := store.ForAppInRoot(app, root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.CloseOfflineRoot(st) }()
+	certificates, err := st.List(&store.ListOptions{
+		Trusted: true,
+	})
+	if err != nil {
+		return err
+	}
+	meta := createMeta(st)
+	return ui.ListCertificatesWithMeta(meta, certificates, cfg)
+}

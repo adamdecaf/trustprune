@@ -34,67 +34,7 @@ import (
 	"github.com/adamdecaf/trustprune/pkg/file"
 )
 
-type cadir struct {
-	// directory for new/custom certificates
-	add string
-
-	// base dir for all ca certs
-	dir string
-
-	// the filepath containing all certs (optional)
-	all string
-
-	// reload/refresh command
-	refresh string
-
-	// p11-kit distrust dir. When set, Remove writes PEM overlays here
-	// instead of rewriting files in dir: update-ca-trust regenerates the
-	// bundle from trust-source, so editing extracted PEMs does not stick.
-	blocklist string
-}
-
-func (ca *cadir) empty() bool {
-	if ca == nil {
-		return false
-	}
-	path, err := filepath.Abs(ca.all)
-	return err != nil || !file.Exists(path)
-}
-
 var (
-	// First matching `all` bundle wins. Fedora/RHEL/Rocky and Arch are
-	// listed before Debian because they also ship
-	// /etc/ssl/certs/ca-certificates.crt as a compatibility symlink.
-	cadirs = []cadir{
-		// Fedora/RHEL/CentOS/Rocky
-		{
-			add:       "/etc/pki/ca-trust/source/anchors",
-			dir:       "/etc/pki/ca-trust/source",
-			all:       "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
-			refresh:   "/usr/bin/update-ca-trust",
-			blocklist: "/etc/pki/ca-trust/source/blocklist",
-		},
-		// Arch (p11-kit)
-		{
-			add:       "/etc/ca-certificates/trust-source/anchors",
-			dir:       "/etc/ca-certificates/trust-source",
-			all:       "/etc/ca-certificates/extracted/tls-ca-bundle.pem",
-			refresh:   "/usr/bin/update-ca-trust",
-			blocklist: "/etc/ca-certificates/trust-source/blocklist",
-		},
-		// Debian/Ubuntu/Alpine/Gentoo (wiki.gentoo.org/wiki/Certificates:
-		// app-misc/ca-certificates + update-ca-certificates; local anchors
-		// live under /usr/local/share/ca-certificates, which may be absent).
-		{
-			add:     "/usr/local/share/ca-certificates",
-			dir:     "/usr/share/ca-certificates",
-			all:     "/etc/ssl/certs/ca-certificates.crt",
-			refresh: "/usr/sbin/update-ca-certificates",
-		},
-	}
-
-	linuxBackupDir = "linux"
-
 	// Public p11-kit trust-source modes. Distro blocklist dirs are 0755
 	// and the PEM overlays must be world-readable for p11-kit clients.
 	linuxPublicDirPerms  os.FileMode = 0o755
@@ -112,15 +52,6 @@ var (
 	_ Saver    = linuxStore{}
 	_ Informer = linuxStore{}
 )
-
-func selectCadir(dirs []cadir) (cadir, bool) {
-	for _, ca := range dirs {
-		if !ca.empty() {
-			return ca, true
-		}
-	}
-	return cadir{}, false
-}
 
 func platform() Store {
 	ca, _ := selectCadir(cadirs)
