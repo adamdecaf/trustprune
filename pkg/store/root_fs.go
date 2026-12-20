@@ -68,13 +68,11 @@ func openOfflineRoot(dir string) (*offlineRoot, error) {
 		_ = r.Close()
 		return nil, fmt.Errorf("root %s is not a directory", dir)
 	}
-	// The canonical path is only a name, used for display and to tell
-	// offline backup namespaces apart. Access never uses it again.
-	canon := abs
-	if c, err := filepath.EvalSymlinks(abs); err == nil {
-		canon = c
-	}
-	o := &offlineRoot{path: filepath.Clean(canon), root: r}
+	// path is only a name, used for display and to tell offline backup
+	// namespaces apart. It is the cleaned absolute path as given, with no
+	// second lookup after the open that could name a different directory
+	// than the one opened. Access never uses it.
+	o := &offlineRoot{path: filepath.Clean(abs), root: r}
 	runtime.AddCleanup(o, func(r *os.Root) { _ = r.Close() }, r)
 	return o, nil
 }

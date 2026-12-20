@@ -891,6 +891,15 @@ func sourceRecordFor(backup string, id BackupIdentity) sourceRecord {
 	if storePath == "" {
 		return recordNone
 	}
+	if id.Type == "openssl" && id.Path != "" && isOfflineBackupPath(backup) &&
+		(!backupHasRegularFile(backup, opensslBackupFilename) || !backupHasRegularFile(backup, opensslBackupSourceName)) {
+		// An offline OpenSSL cert-directory backup is a mirror of the guest
+		// directory. A "source" entry in it is copied guest data, which the
+		// guest controls, not a record of where the backup came from. An
+		// offline PEM bundle backup always holds a regular ca-bundle.pem and
+		// a regular source file it wrote itself.
+		return recordNone
+	}
 	if st, err := os.Stat(backup); err == nil && st.IsDir() && !dirBackupHasSourceRecord(id.Type) {
 		// Linux, FreeBSD, macOS, and ssl directory backups are mirrors or
 		// copies without a source record. A file named "source" in one is
@@ -1342,4 +1351,19 @@ func removeOrphanSidecars(parent string, id BackupIdentity) error {
 		}
 	}
 	return nil
+}
+
+// isOfflineBackupPath reports whether backup is inside an offline root
+// backup namespace, <parent>/roots/<id>/<store>/<backup>.
+func isOfflineBackupPath(backup string) bool {
+	store := filepath.Dir(backup)
+	id := filepath.Dir(store)
+	return filepath.Base(filepath.Dir(id)) == "roots"
+}
+
+// backupHasRegularFile reports whether dir holds a regular file named name,
+// not following a symlink.
+func backupHasRegularFile(dir, name string) bool {
+	st, err := os.Lstat(filepath.Join(dir, name))
+	return err == nil && st.Mode().IsRegular()
 }

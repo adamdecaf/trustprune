@@ -339,7 +339,7 @@ func (o *offlineRoot) walkTree(dir, rel, blocklistRel string, out *[]backupTrust
 				return err
 			}
 			*out = append(*out, backupTrustEntry{fingerprint: treeKey(stateFile, childRel, data), state: stateFile, uncounted: true})
-			certs, _ := certutil.ParsePEM(data)
+			certs, _ := certutil.Decode(data)
 			state := ""
 			for _, c := range certs {
 				if c == nil {

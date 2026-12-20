@@ -573,3 +573,129 @@ func TestOfflineRoot_OpenedOnceAndRetained(t *testing.T) {
 		})
 	}
 }
+
+// A DER certificate in a copied directory is counted on both the live and
+// the saved side, so identical trees hash the same.
+func TestOfflineDirectory_DERCertificateHashesMatch(t *testing.T) {
+	pem := loadTestBundlePEM(t)
+	der, err := os.ReadFile(filepath.Join("..", "..", "testdata", "example.der"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	offlineHome(t)
+
+	check := func(t *testing.T, s Store, app string) {
+		t.Helper()
+		id := NewBackupIdentity(app, s.(Informer).GetInfo().Path)
+		live, n, err := StoreContentHash(s, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n < 2 {
+			t.Fatalf("live hash covers %d certificates, want the PEM and the DER certificate", n)
+		}
+		created, err := BackupWithPath(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, sn, err := BackupContentHash(s, id, created)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved != live || sn != n {
+			t.Fatalf("saved copy hash %s (%d) differs from live tree hash %s (%d)", saved, sn, live, n)
+		}
+	}
+
+	t.Run("linux source directory", func(t *testing.T) {
+		root := debianRoot(t, pem)
+		writeFileInRoot(t, root, "/usr/share/ca-certificates/mozilla/der.crt", der)
+		s, err := PlatformInRoot(root)
+		closeOfflineAfter(t, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, s, "linux")
+	})
+	t.Run("openssl cert directory", func(t *testing.T) {
+		root := t.TempDir()
+		writeFileInRoot(t, root, "/etc/ssl/certs/example.pem", pem)
+		writeFileInRoot(t, root, "/etc/ssl/certs/der.crt", der)
+		s, err := ForAppInRoot("openssl", root)
+		closeOfflineAfter(t, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, s, "openssl")
+	})
+}
+
+// A guest "source" entry in an offline OpenSSL cert directory, including a
+// symlink, is copied store data. The ownership check must not read it as a
+// provenance record.
+func TestOfflineOpenSSLDir_GuestSourceEntryIsNotProvenance(t *testing.T) {
+	pem := loadTestBundlePEM(t)
+	offlineHome(t)
+	outside := filepath.Join(t.TempDir(), "outside-source")
+	if err := os.WriteFile(outside, []byte("/somewhere/else\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	writeFileInRoot(t, root, "/etc/ssl/certs/example.crt", pem)
+	src := filepath.Join(root, "etc", "ssl", "certs", "source")
+	if runtime.GOOS == "windows" {
+		if err := os.WriteFile(src, []byte("/somewhere/else\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.Symlink(outside, src); err != nil {
+		t.Fatal(err)
+	}
+	s, err := ForAppInRoot("openssl", root)
+	closeOfflineAfter(t, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := NewBackupIdentity("openssl", s.(Informer).GetInfo().Path)
+	live, n, err := StoreContentHash(s, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteBackupManifest(created, NewBackupManifest(id, live, n)); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := scanBackupDir(filepath.Dir(created))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("scanned %d backups, want 1", len(entries))
+	}
+	if rec := sourceRecordFor(created, id); rec != recordNone {
+		t.Fatalf("guest source entry read as provenance record %v, want recordNone", rec)
+	}
+	if !entries[0].owned(id) {
+		t.Fatalf("offline OpenSSL directory backup with a guest source entry is not owned")
+	}
+
+	// An offline PEM bundle backup keeps its own source record.
+	root2 := t.TempDir()
+	writeFileInRoot(t, root2, "/etc/ssl/certs/ca-certificates.crt", pem)
+	s2, err := ForAppInRoot("openssl", root2)
+	closeOfflineAfter(t, s2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := BackupWithPath(s2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id2 := NewBackupIdentity("openssl", s2.(Informer).GetInfo().Path)
+	if rec := sourceRecordFor(c2, id2); rec != recordAgrees {
+		t.Fatalf("offline PEM backup source record %v, want recordAgrees", rec)
+	}
+}

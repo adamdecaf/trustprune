@@ -105,6 +105,8 @@ Honest status as of November 2026. Levels match what the code does today.
 
 
 
+`--root <dir>` reads the Linux platform store, or `--app openssl` or `--app certifi`, inside an offline root filesystem directory for `list` and `backup`. See [Offline roots](docs/backup-restore.md#offline-roots---root).
+
 ## Environment
 
 | Variable | Meaning |
