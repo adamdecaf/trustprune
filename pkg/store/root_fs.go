@@ -335,11 +335,20 @@ func publishOfflineBackupPath(namespace string, write func(dir string) error) (s
 	now := backupNow()
 	for seq := highestBackupSeq(parent, now) + 1; seq <= maxBackupNameSeq; seq++ {
 		candidate := filepath.Join(parent, backupDirName(now, seq))
+		occupied := false
 		if _, err := os.Lstat(candidate); err == nil {
-			continue
+			occupied = true
 		} else if !os.IsNotExist(err) {
 			_ = os.RemoveAll(staging)
 			return "", err
+		} else if left, err := offlineNameOccupied(candidate); err != nil {
+			_ = os.RemoveAll(staging)
+			return "", err
+		} else if left {
+			occupied = true
+		}
+		if occupied {
+			continue
 		}
 		if err := os.Rename(staging, candidate); err != nil {
 			if _, lerr := os.Lstat(candidate); lerr == nil {

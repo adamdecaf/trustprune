@@ -1099,6 +1099,9 @@ func removeBackup(c backupEntry, id BackupIdentity) (removed bool, err error) {
 		if err := os.RemoveAll(c.path); err != nil {
 			return false, err
 		}
+		if err := removeOfflineBundleMarker(c.path); err != nil {
+			return true, err
+		}
 		return true, nil
 	}
 	// Hold the cleanup lock from before the payload is removed until its
@@ -1375,6 +1378,42 @@ const offlineBundleMarkerSuffix = ".offline-bundle"
 
 func offlineBundleMarkerPath(backup string) string {
 	return filepath.Join(filepath.Dir(backup), "."+filepath.Base(backup)+offlineBundleMarkerSuffix)
+}
+
+// removeOfflineBundleMarker removes the bundle marker beside a removed
+// offline backup, so a later backup that takes the same name cannot inherit
+// it. A missing marker is not an error. Only a regular file or symlink is
+// removed; the symlink itself, never its target.
+func removeOfflineBundleMarker(backup string) error {
+	p := offlineBundleMarkerPath(backup)
+	st, err := os.Lstat(p)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if st.IsDir() {
+		return nil
+	}
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// offlineNameOccupied reports whether a sidecar beside the backup name
+// candidate is left, such as a bundle marker or manifest of an earlier
+// backup of that name, so the name must not be reused.
+func offlineNameOccupied(candidate string) (bool, error) {
+	for _, p := range []string{offlineBundleMarkerPath(candidate), dirManifestPath(candidate)} {
+		if _, err := os.Lstat(p); err == nil {
+			return true, nil
+		} else if !os.IsNotExist(err) {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 // offlineBundleBackup reports whether backup is an offline OpenSSL PEM

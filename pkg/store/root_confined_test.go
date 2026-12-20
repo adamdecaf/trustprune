@@ -22,6 +22,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func skipWithoutSymlinks(t *testing.T) {
@@ -831,4 +832,104 @@ func TestOfflineOpenSSLDir_LinkOutsideDirectoryIsSaved(t *testing.T) {
 	if after := offlineContentHash(t, s, "openssl"); after == before {
 		t.Fatalf("changing the linked certificate outside the directory did not change the hash")
 	}
+}
+
+// Removing an offline bundle backup removes its marker, and a new backup
+// never takes a name whose marker or manifest is still left.
+func TestOfflineBackup_MarkerCleanedAndNameNotReused(t *testing.T) {
+	pem := loadTestBundlePEM(t)
+	offlineHome(t)
+	orig := backupNow
+	fixed := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	backupNow = func() time.Time { return fixed }
+	t.Cleanup(func() { backupNow = orig })
+
+	root := t.TempDir()
+	writeFileInRoot(t, root, "/etc/ssl/certs/ca-certificates.crt", pem)
+	s, err := ForAppInRoot("openssl", root)
+	closeOfflineAfter(t, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !offlineBundleBackup(created) {
+		t.Fatalf("bundle backup %s has no marker", created)
+	}
+	id := NewBackupIdentity("openssl", s.(Informer).GetInfo().Path)
+	if err := WriteBackupManifest(created, NewBackupManifest(id, mustHash(t, s, id), 1)); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := scanBackupDir(filepath.Dir(created))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("scan: %d entries err=%v", len(entries), err)
+	}
+	removed, err := removeBackup(entries[0], id)
+	if err != nil || !removed {
+		t.Fatalf("removeBackup: removed=%v err=%v", removed, err)
+	}
+	if _, err := os.Lstat(offlineBundleMarkerPath(created)); !os.IsNotExist(err) {
+		t.Fatalf("bundle marker left after removal: %v", err)
+	}
+	// With the clock unchanged, the freed name is available again.
+	again, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != created {
+		t.Fatalf("after cleanup the freed name was not reused: %s vs %s", again, created)
+	}
+
+	// A stray marker or manifest left under a pruned name keeps that name
+	// occupied, so a new directory backup cannot inherit it.
+	dirRoot := t.TempDir()
+	writeFileInRoot(t, dirRoot, "/etc/ssl/certs/example.crt", pem)
+	ds, err := ForAppInRoot("openssl", dirRoot)
+	closeOfflineAfter(t, ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{offlineBundleMarkerSuffix, backupManifestSidecarSuffix} {
+		dcreated, err := BackupWithPath(ds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dparent := filepath.Dir(dcreated)
+		if err := os.RemoveAll(dcreated); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(dirManifestPath(dcreated))
+		leftover := filepath.Join(dparent, "."+filepath.Base(dcreated)+suffix)
+		if err := os.WriteFile(leftover, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		next, err := BackupWithPath(ds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next == dcreated {
+			t.Fatalf("new backup reused name %s with a leftover %s", dcreated, suffix)
+		}
+		if offlineBundleBackup(next) {
+			t.Fatalf("new directory backup %s is marked as a bundle backup", next)
+		}
+		did := NewBackupIdentity("openssl", ds.(Informer).GetInfo().Path)
+		if rec := sourceRecordFor(next, did); rec != recordNone {
+			t.Fatalf("new directory backup source record %v, want recordNone", rec)
+		}
+		_ = os.Remove(leftover)
+		_ = os.RemoveAll(next)
+		_ = os.Remove(dirManifestPath(next))
+	}
+}
+
+func mustHash(t *testing.T, s Store, id BackupIdentity) string {
+	t.Helper()
+	h, _, err := StoreContentHash(s, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
 }
