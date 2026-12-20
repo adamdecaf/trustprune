@@ -428,7 +428,13 @@ func (o *offlineRoot) materializedLink(dir, name string) (target string, ok bool
 	target, left, err := o.resolveFrom(dir, name)
 	if err != nil {
 		// A dangling or escaping link is saved as a link, as before.
-		return "", false, nil
+		// Any other failure, such as a permission error or a symlink
+		// loop, is returned so the backup does not silently save a link
+		// where the target's bytes belong.
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrRootEscape) {
+			return "", false, nil
+		}
+		return "", false, err
 	}
 	_, inside := relUnder(dir, target)
 	if inside && !left {
@@ -446,8 +452,10 @@ func (o *offlineRoot) materializedLink(dir, name string) (target string, ok bool
 // symlink followed, was outside dir.
 func (o *offlineRoot) resolveFrom(dir, name string) (resolved string, left bool, err error) {
 	guestPath := path.Join("/", dir, name)
-	remaining := splitGuestPath(guestPath)
-	var stack []string
+	// Start at dir, so the directories above dir are not counted as
+	// leaving it.
+	remaining := splitGuestPath(name)
+	stack := splitGuestPath(dir)
 	hops := 0
 	rel := func() string {
 		if len(stack) == 0 {
@@ -464,6 +472,9 @@ func (o *offlineRoot) resolveFrom(dir, name string) (resolved string, left bool,
 		if seg == ".." {
 			if len(stack) == 0 {
 				return "", left, fmt.Errorf("path %s: %w %s", guestPath, ErrRootEscape, o.path)
+			}
+			if _, inside := relUnder(dir, rel()); !inside || rel() == dir {
+				left = true
 			}
 			stack = stack[:len(stack)-1]
 			continue

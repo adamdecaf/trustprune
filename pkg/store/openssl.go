@@ -621,6 +621,9 @@ func (s opensslStore) restoreDir(src, dst string) error {
 	if !st.IsDir() {
 		return fmt.Errorf("openssl restore source %s is not a directory; the live store is a cert directory", src)
 	}
+	if err := checkNotOfflineDirMirror(src); err != nil {
+		return err
+	}
 	// PEM file backups write a source sidecar (and ca-bundle.pem). Directory
 	// mirrors never do. Refuse before any write, including an explicit -backup.
 	pemBackup, err := opensslBackupHasSource(src)
@@ -1021,20 +1024,34 @@ func latestOpenSSLPEMBackup() (dir, recorded string, err error) {
 	return best, bestRecorded, nil
 }
 
-// checkNotOfflineDirMirror refuses to restore an offline OpenSSL
-// cert-directory backup into a host PEM bundle. Such a backup mirrors the
-// guest directory, so a ca-bundle.pem or source entry in it is guest data,
-// which the guest controls. Only an offline PEM bundle backup, marked by the
-// bundle marker beside it, can be restored explicitly.
+// checkNotOfflineDirMirror refuses to restore from an offline OpenSSL
+// cert-directory backup into the host store. Such a backup mirrors the
+// guest directory, so its contents, including any ca-bundle.pem or source
+// entry, are guest data, which the guest controls. Only an offline PEM
+// bundle backup, marked by the bundle marker beside it, can be restored
+// explicitly. The enclosing backup is found by walking up from the source
+// path as given and from its symlink-resolved path, so a file in a
+// subdirectory of the mirror, or a symlink alias outside the offline
+// namespace, is refused too.
 func checkNotOfflineDirMirror(src string) error {
 	abs, err := filepath.Abs(src)
 	if err != nil {
 		return err
 	}
-	for _, p := range []string{abs, filepath.Dir(abs)} {
-		if isOfflineBackupPath(p) && !offlineBundleBackup(p) {
-			if st, err := os.Stat(p); err == nil && st.IsDir() {
-				return fmt.Errorf("openssl backup %s is an offline certificate directory backup and cannot restore into a host PEM bundle", src)
+	starts := []string{abs}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil && resolved != abs {
+		starts = append(starts, resolved)
+	}
+	for _, start := range starts {
+		for p := start; ; p = filepath.Dir(p) {
+			if isOfflineBackupPath(p) {
+				if !offlineBundleBackup(p) {
+					return fmt.Errorf("openssl backup %s is inside an offline certificate directory backup and cannot restore into the host store", src)
+				}
+				break
+			}
+			if filepath.Dir(p) == p {
+				break
 			}
 		}
 	}
