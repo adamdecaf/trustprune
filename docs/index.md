@@ -11,6 +11,10 @@ permalink: /
 
 **Your machine trusts hundreds of Certificate Authorities by default. Most of them you have never heard of. One bad CA is enough to break HTTPS for everyone who trusts it.**
 
+trustprune shows you exactly which CAs each store trusts, lets you preview and apply changes with a backup taken first, and rolls them back if something breaks.
+
+> **Chrome's 15 March 2027 P-256 CA distrust deadline.** Starting at 00:00 UTC on 15 March 2027, Chrome 164 and later will reject a TLS server certificate whose chain includes a CA certificate with an ECDSA P-256 key ([details](/2026/12/04/chrome-p256-ca-keys.html)). Use trustprune to audit and test your trust stores ahead of root-program changes. For help with audits, fleet rollouts, commercial support, or compliance evidence, see [Commercial Support & Compliance](support.md) or email [support@trustprune.com](mailto:support@trustprune.com).
+
 `trustprune` is a single CLI to **list**, **backup**, **allowlist** (distrust), **restore**, and **create** PEM bundles, Java truststores, or unsigned Apple configuration profiles from the CA trust stores on your platform and in apps such as Java, Chrome, and Firefox.
 
 Trust should be earned, not defaulted.
@@ -47,6 +51,7 @@ trustprune restore --app java
 | [Backup and restore](backup-restore.md) | Where backups live, NSS file sets, safe swap/rollback |
 | [Basics](basics.md) | Command walkthrough (list, add, backup/restore, connect) |
 | [Allowlists](allowlists.md) | Allowlist format, generating from browser history, the Mozilla included-root baseline, and a Go `x509.CertPool` helper |
+| [Commercial Support](support.md) | Commercial support, advisory, and compliance inquiries |
 | [Why this matters](why.md) | Research and CA incidents that motivate the tool |
 | [Blog](blog.md) | Posts |
 | [Papers](papers/) | Related research PDFs, including [On Removing Unused Certificates](papers/on-removing-unused-certs.pdf) |
