@@ -419,16 +419,19 @@ func latestNamedBackup(dir string) (string, error) {
 
 // materializedLink reports whether the symlink name in the OpenSSL cert
 // directory dir (both resolved paths relative to the root) resolves to a
-// regular file outside dir but inside the root. List reads that target, so
-// backup saves the target's bytes in place of the link, and hashing counts
-// them the same way.
+// regular file, and either ends outside dir or passes through a path outside
+// dir on the way. List reads the final target, so backup saves the target's
+// bytes in place of such a link, and hashing counts them the same way. A
+// link whose chain leaves dir and comes back can change what list reports
+// when an outside hop changes, even though the saved link text would not.
 func (o *offlineRoot) materializedLink(dir, name string) (target string, ok bool, err error) {
-	target, err = o.childPath(dir, name)
+	target, left, err := o.resolveFrom(dir, name)
 	if err != nil {
 		// A dangling or escaping link is saved as a link, as before.
 		return "", false, nil
 	}
-	if _, inside := relUnder(dir, target); inside {
+	_, inside := relUnder(dir, target)
+	if inside && !left {
 		return target, false, nil
 	}
 	st, err := o.root.Stat(target)
@@ -436,6 +439,68 @@ func (o *offlineRoot) materializedLink(dir, name string) (target string, ok bool
 		return "", false, err
 	}
 	return target, st.Mode().IsRegular(), nil
+}
+
+// resolveFrom resolves name inside the directory dir like childPath, and
+// also reports whether any path looked up on the way, including each
+// symlink followed, was outside dir.
+func (o *offlineRoot) resolveFrom(dir, name string) (resolved string, left bool, err error) {
+	guestPath := path.Join("/", dir, name)
+	remaining := splitGuestPath(guestPath)
+	var stack []string
+	hops := 0
+	rel := func() string {
+		if len(stack) == 0 {
+			return "."
+		}
+		return path.Join(stack...)
+	}
+	for len(remaining) > 0 {
+		seg := remaining[0]
+		remaining = remaining[1:]
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if len(stack) == 0 {
+				return "", left, fmt.Errorf("path %s: %w %s", guestPath, ErrRootEscape, o.path)
+			}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		cand := path.Join(rel(), seg)
+		if _, inside := relUnder(dir, cand); !inside {
+			left = true
+		}
+		fi, err := o.root.Lstat(cand)
+		if err != nil {
+			return "", left, fmt.Errorf("resolve %s in root %s: %w", guestPath, o.path, err)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			hops++
+			if hops > maxRootSymlinkHops {
+				return "", left, fmt.Errorf("resolve %s in root %s: too many symlink hops", guestPath, o.path)
+			}
+			target, err := o.root.Readlink(cand)
+			if err != nil {
+				return "", left, fmt.Errorf("readlink %s in root %s: %w", cand, o.path, err)
+			}
+			if filepath.VolumeName(target) != "" {
+				return "", left, fmt.Errorf("symlink %s -> %s: %w %s", cand, target, ErrRootEscape, o.path)
+			}
+			tSlash := strings.ReplaceAll(target, "\\", "/")
+			if strings.HasPrefix(tSlash, "/") {
+				stack = nil
+			}
+			remaining = append(splitGuestPath(tSlash), remaining...)
+			continue
+		}
+		if len(remaining) > 0 && !fi.IsDir() {
+			return "", left, fmt.Errorf("resolve %s in root %s: %s is not a directory", guestPath, o.path, cand)
+		}
+		stack = append(stack, seg)
+	}
+	return rel(), left, nil
 }
 
 // mirrorOpenSSLDir mirrors the OpenSSL cert directory at src like mirrorDir,
@@ -480,7 +545,8 @@ func (o *offlineRoot) mirrorOpenSSLDir(src, dst string) error {
 				return err
 			}
 		case e.isDir():
-			if err := o.mirrorDir(s, d); err != nil {
+			// Subdirectories use the same link policy, as walkOpenSSLDir does.
+			if err := o.mirrorOpenSSLDir(s, d); err != nil {
 				return err
 			}
 		case e.mode.IsRegular():

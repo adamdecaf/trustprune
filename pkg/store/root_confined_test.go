@@ -1108,3 +1108,150 @@ func TestOfflineBackup_ConcurrentPublishersReserveNames(t *testing.T) {
 		t.Errorf("existing empty directory %s was replaced: %v %v", empty, ents, err)
 	}
 }
+
+// A nested alias to a regular file outside its own subdirectory is saved
+// the way it is hashed, so the saved backup hash matches the live hash.
+func TestOfflineOpenSSLDir_NestedAliasSavedAsHashed(t *testing.T) {
+	skipWithoutSymlinks(t)
+	pem := loadTestBundlePEM(t)
+	offlineHome(t)
+	root := t.TempDir()
+	writeFileInRoot(t, root, "/etc/ssl/certs/example.crt", pem)
+	if err := os.MkdirAll(filepath.Join(root, "etc", "ssl", "certs", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../example.crt", filepath.Join(root, "etc", "ssl", "certs", "sub", "alias.pem")); err != nil {
+		t.Fatal(err)
+	}
+	s, err := ForAppInRoot("openssl", root)
+	closeOfflineAfter(t, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := NewBackupIdentity("openssl", s.(Informer).GetInfo().Path)
+	live := offlineContentHash(t, s, "openssl")
+	created, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Lstat(filepath.Join(created, "sub", "alias.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Mode().IsRegular() {
+		t.Errorf("sub/alias.pem saved as %v, want the target's bytes as a regular file", st.Mode())
+	}
+	saved, _, err := BackupContentHash(s, id, created)
+	if err != nil || saved != live {
+		t.Fatalf("saved hash %s err=%v, live hash %s", saved, err, live)
+	}
+}
+
+// A listed entry that links outside the cert directory and then back to a
+// certificate inside it is saved as that certificate's bytes, so changing
+// the outside hop to another certificate changes the backup hash.
+func TestOfflineOpenSSLDir_LinkOutAndBackIsSaved(t *testing.T) {
+	skipWithoutSymlinks(t)
+	pem := loadTestBundlePEM(t)
+	other, err := os.ReadFile(filepath.Join("..", "..", "testdata", "localcert.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	offlineHome(t)
+	root := t.TempDir()
+	writeFileInRoot(t, root, "/etc/ssl/certs/one.crt", pem)
+	writeFileInRoot(t, root, "/etc/ssl/certs/two.crt", other)
+	if err := os.MkdirAll(filepath.Join(root, "outside"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hop := filepath.Join(root, "outside", "hop.crt")
+	if err := os.Symlink("../etc/ssl/certs/one.crt", hop); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/outside/hop.crt", filepath.Join(root, "etc", "ssl", "certs", "alias.crt")); err != nil {
+		t.Fatal(err)
+	}
+	s, err := ForAppInRoot("openssl", root)
+	closeOfflineAfter(t, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := NewBackupIdentity("openssl", s.(Informer).GetInfo().Path)
+	before := offlineContentHash(t, s, "openssl")
+	created, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Lstat(filepath.Join(created, "alias.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Mode().IsRegular() {
+		t.Errorf("alias.crt saved as %v, want the resolved certificate's bytes", st.Mode())
+	}
+	saved, _, err := BackupContentHash(s, id, created)
+	if err != nil || saved != before {
+		t.Fatalf("saved hash %s err=%v, live hash %s", saved, err, before)
+	}
+	if err := os.Remove(hop); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../etc/ssl/certs/two.crt", hop); err != nil {
+		t.Fatal(err)
+	}
+	if after := offlineContentHash(t, s, "openssl"); after == before {
+		t.Fatalf("changing the outside hop to another certificate did not change the hash")
+	}
+}
+
+// Host PEM restore refuses an offline certificate directory backup, even
+// when the guest directory holds ca-bundle.pem and a source entry naming
+// the host bundle. An offline PEM bundle backup can still be restored.
+func TestHostOpenSSLRestore_RefusesOfflineDirMirror(t *testing.T) {
+	pem := loadTestBundlePEM(t)
+	offlineHome(t)
+	root := t.TempDir()
+	writeFileInRoot(t, root, "/etc/ssl/certs/ca-bundle.pem", pem)
+	hostBundle := filepath.Join(t.TempDir(), "ca-bundle.pem")
+	if err := os.WriteFile(hostBundle, pem, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeFileInRoot(t, root, "/etc/ssl/certs/source", []byte(hostBundle+"\n"))
+	s, err := ForAppInRoot("openssl", root)
+	closeOfflineAfter(t, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirror, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := OpenSSLBundleAt(hostBundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Restore(mirror); err == nil || !strings.Contains(err.Error(), "offline certificate directory backup") {
+		t.Fatalf("Restore from offline directory mirror: err=%v, want refusal", err)
+	}
+	if err := host.Restore(filepath.Join(mirror, opensslBackupFilename)); err == nil || !strings.Contains(err.Error(), "offline certificate directory backup") {
+		t.Fatalf("Restore from file inside offline directory mirror: err=%v, want refusal", err)
+	}
+
+	bundleRoot := t.TempDir()
+	writeFileInRoot(t, bundleRoot, "/etc/ssl/certs/ca-certificates.crt", pem)
+	bs, err := ForAppInRoot("openssl", bundleRoot)
+	closeOfflineAfter(t, bs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundleBackup, err := BackupWithPath(bs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !offlineBundleBackup(bundleBackup) {
+		t.Fatalf("offline bundle backup %s has no marker", bundleBackup)
+	}
+	if err := checkNotOfflineDirMirror(bundleBackup); err != nil {
+		t.Fatalf("offline bundle backup refused: %v", err)
+	}
+}

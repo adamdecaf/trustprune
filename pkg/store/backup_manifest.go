@@ -758,14 +758,20 @@ func scanBackupDir(parent string) ([]backupEntry, error) {
 			continue
 		}
 		e := backupEntry{path: filepath.Join(parent, name), key: key, file: isFile}
+		// Read the id before info and the manifest. Removal deletes the
+		// manifest, the id, then the directory, and a new backup of the
+		// name reserves it by creating a new id before its directory
+		// exists. An id read first therefore belongs to the backup scanned
+		// or to an earlier one, never to a later replacement, and
+		// removeBackup skips the entry if the id changed.
+		if !isFile && isOfflineBackupPath(e.path) {
+			e.offlineID, _ = readOfflineBackupID(e.path)
+		}
 		if fi, ierr := ent.Info(); ierr == nil {
 			e.info = fi
 		}
 		if m, merr := ReadBackupManifest(e.path); merr == nil {
 			e.manifest = &m
-		}
-		if !isFile && isOfflineBackupPath(e.path) {
-			e.offlineID, _ = readOfflineBackupID(e.path)
 		}
 		entries = append(entries, e)
 	}

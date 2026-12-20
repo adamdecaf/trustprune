@@ -582,6 +582,9 @@ func (s opensslStore) RestoreRollback(where string) error {
 }
 
 func (s opensslStore) restoreFileForce(src, path string, force bool) error {
+	if err := checkNotOfflineDirMirror(src); err != nil {
+		return err
+	}
 	srcFile, err := opensslBackupFile(src)
 	if err != nil {
 		return err
@@ -1016,6 +1019,26 @@ func latestOpenSSLPEMBackup() (dir, recorded string, err error) {
 		}
 	}
 	return best, bestRecorded, nil
+}
+
+// checkNotOfflineDirMirror refuses to restore an offline OpenSSL
+// cert-directory backup into a host PEM bundle. Such a backup mirrors the
+// guest directory, so a ca-bundle.pem or source entry in it is guest data,
+// which the guest controls. Only an offline PEM bundle backup, marked by the
+// bundle marker beside it, can be restored explicitly.
+func checkNotOfflineDirMirror(src string) error {
+	abs, err := filepath.Abs(src)
+	if err != nil {
+		return err
+	}
+	for _, p := range []string{abs, filepath.Dir(abs)} {
+		if isOfflineBackupPath(p) && !offlineBundleBackup(p) {
+			if st, err := os.Stat(p); err == nil && st.IsDir() {
+				return fmt.Errorf("openssl backup %s is an offline certificate directory backup and cannot restore into a host PEM bundle", src)
+			}
+		}
+	}
+	return nil
 }
 
 func opensslBackupFile(src string) (string, error) {
