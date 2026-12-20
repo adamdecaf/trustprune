@@ -373,7 +373,9 @@ func createJavaBackupFile(dir, filename string, unix int64, src string) (string,
 		// Identify the backup while the cleanup lock is still held, so no
 		// prune can delete it and let another backup take its name before
 		// the identity is captured.
-		recordBackupSnapshot(BackupSnapshotID(dst))
+		if recordingBackupSnapshot() {
+			recordBackupSnapshot(BackupSnapshotID(dst))
+		}
 		return dst, nil
 	}
 	return "", fmt.Errorf("store/java: could not pick a unique backup name for %s in %s", filename, dir)

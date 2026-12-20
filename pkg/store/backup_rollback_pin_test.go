@@ -250,3 +250,51 @@ func TestBackupSnapshotID_DigestFailureIsError(t *testing.T) {
 		t.Fatalf("unreadable entry: id=%v err=%v, want an error and no snapshot", id, err)
 	}
 }
+
+func TestBackupRollbackPinPath_FixedLength(t *testing.T) {
+	dir := t.TempDir()
+	short := backupRollbackPinPath(filepath.Join(dir, "cacerts-1700000000.bck"))
+	long := backupRollbackPinPath(filepath.Join(dir, strings.Repeat("k", 240)+"-1700000000.bck"))
+	if a, b := len(filepath.Base(short)), len(filepath.Base(long)); a != b || a > 255 {
+		t.Fatalf("lock names have lengths %d and %d, want equal and at most 255", a, b)
+	}
+	if short == long {
+		t.Fatal("different backups share a lock name")
+	}
+}
+
+func TestBackupRollbackPin_LongBackupName(t *testing.T) {
+	dir := t.TempDir()
+	backup := filepath.Join(dir, strings.Repeat("k", 240)+".bck")
+	if err := os.WriteFile(backup, []byte("snapshot"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release, err := PinBackupForRollback(backup)
+	if err != nil {
+		t.Fatalf("pin of a backup with a long name: %v", err)
+	}
+	if !backupPinnedForRollback(backup) {
+		release()
+		t.Fatal("pinned backup with a long name reported as not pinned")
+	}
+	name := filepath.Base(backupRollbackPinPath(backup))
+	if len(name) > 255 {
+		t.Fatalf("lock name %q is %d bytes", name, len(name))
+	}
+	if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+		t.Fatalf("lock sidecar: %v", err)
+	}
+	// While pinned, retention keeps the backup.
+	removed := false
+	ran, _, err := removeBackupUnlessPinned(backup, false, func() (bool, error) {
+		removed = true
+		return true, os.Remove(backup)
+	})
+	if err != nil || ran || removed {
+		t.Fatalf("pinned backup with a long name: ran=%v removed=%v err=%v", ran, removed, err)
+	}
+	release()
+	if backupPinnedForRollback(backup) {
+		t.Fatal("released backup still reported as pinned")
+	}
+}

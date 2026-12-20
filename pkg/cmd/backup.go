@@ -261,7 +261,16 @@ func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snap
 		fmt.Fprintf(errOut, "dry-run: would back up the %s store first\n", id.Type)
 		return "", nil, true, nil
 	}
-	created, captured, capturedErr, err := store.BackupWithPathAndSnapshot(s)
+	// Only a verification run pins the snapshot and compares its identity,
+	// so only then is the identity captured while the backup is published.
+	var created string
+	var captured *store.BackupSnapshot
+	var capturedErr error
+	if verifyRequested() {
+		created, captured, capturedErr, err = store.BackupWithPathAndSnapshot(s)
+	} else {
+		created, err = store.BackupWithPath(s)
+	}
 	if err != nil {
 		return "", nil, false, err
 	}

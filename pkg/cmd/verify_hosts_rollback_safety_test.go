@@ -162,3 +162,30 @@ func TestAllowlistVerify_CertifiRollbackRefusesRetargetedSymlink(t *testing.T) {
 		})
 	}
 }
+
+func TestEnsureBackupSnapshot_IdentityOnlyWhenVerifying(t *testing.T) {
+	e := newVerifyEnv(t)
+	s, err := store.ForAppWithStore("certifi", e.bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetDryRun(false)
+
+	SetAllowlistVerify("", "")
+	snapshot, snapID, _, err := ensureBackupSnapshot(s, "certifi", io.Discard)
+	if err != nil || snapshot == "" {
+		t.Fatalf("backup without verification: snapshot %q err=%v", snapshot, err)
+	}
+	if snapID != nil {
+		t.Fatal("snapshot identity captured although verification was not requested")
+	}
+
+	SetAllowlistVerify("example.com", "")
+	snapshot, snapID, _, err = ensureBackupSnapshot(s, "certifi", io.Discard)
+	if err != nil || snapshot == "" {
+		t.Fatalf("backup with verification: snapshot %q err=%v", snapshot, err)
+	}
+	if snapID == nil {
+		t.Fatal("no snapshot identity although verification was requested")
+	}
+}

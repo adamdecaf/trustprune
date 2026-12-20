@@ -236,3 +236,39 @@ func TestJavaBackup_CapturesSnapshotIdentityBeforeReturn(t *testing.T) {
 		t.Fatalf("store without capture: snap=%v err=%v", snap, err)
 	}
 }
+
+func TestBackupWithPath_DoesNotCaptureSnapshotIdentity(t *testing.T) {
+	a, _ := javaSourceTestHome(t)
+	SetDryRun(false)
+	s := JavaStoreAt(a)
+	created, err := BackupWithPath(s)
+	if err != nil || created == "" {
+		t.Fatalf("backup: created %q err=%v", created, err)
+	}
+	if recordingBackupSnapshot() {
+		t.Fatal("snapshot recording still active after BackupWithPath")
+	}
+
+	// Java records the identity only when the caller asked for it.
+	var seen bool
+	orig := javaBackupBeforePublish
+	javaBackupBeforePublish = func() error {
+		seen = recordingBackupSnapshot()
+		return nil
+	}
+	t.Cleanup(func() { javaBackupBeforePublish = orig })
+	if _, err := BackupWithPath(s); err != nil {
+		t.Fatal(err)
+	}
+	if seen {
+		t.Fatal("BackupWithPath asked Java to capture the snapshot identity")
+	}
+	seen = false
+	created, snap, snapErr, err := BackupWithPathAndSnapshot(s)
+	if err != nil || snapErr != nil || created == "" || snap == nil {
+		t.Fatalf("BackupWithPathAndSnapshot: created %q snap=%v snapErr=%v err=%v", created, snap, snapErr, err)
+	}
+	if !seen {
+		t.Fatal("BackupWithPathAndSnapshot did not ask Java to capture the snapshot identity")
+	}
+}

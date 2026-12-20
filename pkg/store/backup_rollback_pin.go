@@ -17,6 +17,7 @@ package store
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"io/fs"
@@ -27,15 +28,27 @@ import (
 
 // backupRollbackPinSuffix names the lock file beside a backup that an
 // allowlist run with --verify-hosts or --verify-file may roll back to:
-// ".<backup>.trustprune-rollback.lock". The run holds an exclusive lock on
-// it from before it changes the store until verification and any rollback
-// finish. The OS releases the lock when the process ends, so a crashed run
-// never protects a backup forever. The file itself is left in place.
+// ".<hash>.trustprune-rollback.lock", where <hash> is the first 16 hex
+// digits of the SHA-256 of the backup's base name. The name has a fixed
+// length, so a long backup name, such as a Java backup of a keystore with a
+// long file name, cannot make the lock file name exceed the file system's
+// limit on one name. The run holds an exclusive lock on it from before it
+// changes the store until verification and any rollback finish. The OS
+// releases the lock when the process ends, so a crashed run never protects
+// a backup forever.
+//
+// The file itself is left in place, including after retention deletes the
+// backup. Unlinking it is not safe: on POSIX, flock locks the open file, so
+// a process that removes the name lets the next process create and lock a
+// new file at the same name while the first still holds the old one, and
+// both would believe they hold the lock. On Windows the open handle also
+// prevents deleting the file.
 const backupRollbackPinSuffix = ".trustprune-rollback.lock"
 
 func backupRollbackPinPath(backup string) string {
 	backup = filepath.Clean(backup)
-	return filepath.Join(filepath.Dir(backup), "."+filepath.Base(backup)+backupRollbackPinSuffix)
+	sum := sha256.Sum256([]byte(filepath.Base(backup)))
+	return filepath.Join(filepath.Dir(backup), "."+hex.EncodeToString(sum[:8])+backupRollbackPinSuffix)
 }
 
 // PinBackupForRollback protects backup from backup --keep until the returned
