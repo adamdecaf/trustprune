@@ -26,14 +26,17 @@ Commercial support, advisory, and compliance inquiries are welcome now at that a
 
 ## Chrome's 15 March 2027 P-256 CA distrust
 
-Starting at 00:00 UTC on 15 March 2027, Chrome 164 and later will reject a TLS server certificate whose chain includes a CA certificate with an ECDSA P-256 key. This is a Chrome policy; other root programs and system stores may not make the same change on the same date. See [Chrome will stop trusting P-256 CA keys on 15 March 2027](/2026/12/04/chrome-p256-ca-keys.html) for the announcement, the affected roots, and what site operators should check.
+Starting at 00:00 UTC on 15 March 2027, Chrome 164 and later will reject a TLS server certificate that chains to a root in the Chrome Root Store if any CA certificate in that chain has an ECDSA P-256 key. This is a Chrome policy; other root programs and system stores may not make the same change on the same date. See [Chrome will stop trusting P-256 CA keys on 15 March 2027](/2026/12/04/chrome-p256-ca-keys.html) for the announcement, the affected roots, and what site operators should check.
 
 For security and platform teams, the deadline is a concrete reason to review which roots and chains their systems depend on, and to test changes before they reach production. trustprune helps with that review:
 
+The features below are on `master` but are not in the current release, v1.1.0. Until a release includes them, build from `master`.
+
 - `list`, `chain`, and `connect` label a CA certificate that uses an ECDSA P-256 key as `p256-ca`.
-- `allowlist --dry-run` and `allowlist --check` preview what an allowlist would remove or distrust without changing the store.
+- `allowlist --check` previews what an allowlist would remove or distrust without changing the store and does not need a backup.
+- `allowlist --dry-run` previews the same changes only when the store has a backup, or when you also pass `--backup`.
 - `allowlist --backup` takes a backup before changing a store, and `restore` rolls it back.
-- `allowlist --verify-hosts` checks hosts against the updated store after the change and rolls back automatically if a host fails certificate verification.
+- `allowlist --verify-hosts` (with `--backup`) checks hosts against the updated store after the change and rolls back automatically if a host fails certificate verification.
 
 ## What we can help with
 
