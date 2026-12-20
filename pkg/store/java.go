@@ -270,6 +270,7 @@ var javaBackupBeforePublish = func() error { return nil }
 // The name is "<filename>-<unix>.bck"; on collision a counter goes before the
 // timestamp ("<filename>.<n>-<unix>.bck") so the timestamp still parses.
 func createJavaBackupFile(dir, filename string, unix int64, src string) (string, error) {
+	targetBefore := javaResolvedPath(src)
 	in, err := os.Open(src)
 	if err != nil {
 		return "", err
@@ -278,6 +279,9 @@ func createJavaBackupFile(dir, filename string, unix int64, src string) (string,
 	st, err := in.Stat()
 	if err != nil {
 		return "", err
+	}
+	if opened, err := os.Stat(targetBefore); err != nil || !os.SameFile(st, opened) || javaResolvedPath(src) != targetBefore {
+		return "", fmt.Errorf("store/java: keystore %s changed while its backup started; retry the backup", src)
 	}
 
 	tmp, err := os.CreateTemp(dir, "."+filename+"-*.partial")
@@ -304,6 +308,12 @@ func createJavaBackupFile(dir, filename string, unix int64, src string) (string,
 	} else if tst.Size() != st.Size() {
 		return "", fmt.Errorf("store/java: short backup copy of %s (%d of %d bytes)", src, tst.Size(), st.Size())
 	}
+	// The .target sidecar records the resolved keystore. If src resolved
+	// elsewhere at any point around the copy, the copy may hold another
+	// keystore's bytes, so refuse rather than record the wrong target.
+	if javaResolvedPath(src) != targetBefore {
+		return "", fmt.Errorf("store/java: keystore %s resolved to a different file while it was copied; retry the backup", src)
+	}
 
 	// Hold the cleanup lock while choosing and publishing the name, so a
 	// cleanup cannot free a name between the check and the publish.
@@ -324,7 +334,10 @@ func createJavaBackupFile(dir, filename string, unix int64, src string) (string,
 		if javaBackupNameTaken(dst) {
 			continue
 		}
-		if err := writeJavaBackupSource(dst, src); err != nil {
+		if javaResolvedPath(src) != targetBefore {
+			return "", fmt.Errorf("store/java: keystore %s resolved to a different file while it was copied; retry the backup", src)
+		}
+		if err := writeJavaBackupSource(dst, src, targetBefore); err != nil {
 			if errors.Is(err, os.ErrExist) {
 				continue
 			}
@@ -333,14 +346,22 @@ func createJavaBackupFile(dir, filename string, unix int64, src string) (string,
 		// Make .source durable before the .bck name can appear.
 		if err := syncDir(dir); err != nil {
 			_ = os.Remove(dst + javaBackupSourceSuffix)
+			_ = os.Remove(dst + javaBackupTargetSuffix)
 			return "", err
 		}
 		if err := javaBackupBeforePublish(); err != nil {
 			_ = os.Remove(dst + javaBackupSourceSuffix)
+			_ = os.Remove(dst + javaBackupTargetSuffix)
 			return "", err
+		}
+		if javaResolvedPath(src) != targetBefore {
+			_ = os.Remove(dst + javaBackupSourceSuffix)
+			_ = os.Remove(dst + javaBackupTargetSuffix)
+			return "", fmt.Errorf("store/java: keystore %s resolved to a different file while it was copied; retry the backup", src)
 		}
 		if err := os.Link(tmpName, dst); err != nil {
 			_ = os.Remove(dst + javaBackupSourceSuffix)
+			_ = os.Remove(dst + javaBackupTargetSuffix)
 			if errors.Is(err, os.ErrExist) {
 				continue
 			}
@@ -349,6 +370,10 @@ func createJavaBackupFile(dir, filename string, unix int64, src string) (string,
 		if err := syncDir(dir); err != nil {
 			return "", err
 		}
+		// Identify the backup while the cleanup lock is still held, so no
+		// prune can delete it and let another backup take its name before
+		// the identity is captured.
+		recordBackupSnapshot(BackupSnapshotID(dst))
 		return dst, nil
 	}
 	return "", fmt.Errorf("store/java: could not pick a unique backup name for %s in %s", filename, dir)
@@ -390,6 +415,13 @@ func javaBackupCounter(name, unixPart string) int {
 // It does not end in .bck, so latest-backup selection skips it.
 const javaBackupSourceSuffix = ".source"
 
+// javaBackupTargetSuffix names the sidecar holding the resolved keystore a
+// new backup was taken from: "<backup>.target". The .source record keeps the
+// lexical path, which older releases read. Rollback uses the target to tell
+// whether a symlinked cacerts still resolves to the keystore it was backed
+// up from. A backup without a .target sidecar predates it.
+const javaBackupTargetSuffix = ".target"
+
 // javaCanonicalPath returns the absolute, cleaned keystore path. Symlinks are
 // not resolved here: some distros ship cacerts as a symlink that a later
 // write replaces with a regular file, which would change the resolved path.
@@ -412,7 +444,10 @@ func sameJavaKeystore(recorded, keystore string) bool {
 	return err1 == nil && err2 == nil && r1 == r2
 }
 
-func writeJavaBackupSource(backup, keystore string) error {
+// target is the resolved keystore whose bytes were copied (targetBefore in
+// createJavaBackupFile). It is recorded as given, not resolved again, so a
+// link that briefly pointed elsewhere cannot record another keystore.
+func writeJavaBackupSource(backup, keystore, target string) error {
 	f, err := os.OpenFile(backup+javaBackupSourceSuffix, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
@@ -426,8 +461,51 @@ func writeJavaBackupSource(backup, keystore string) error {
 	}
 	if err != nil {
 		_ = os.Remove(backup + javaBackupSourceSuffix)
+		return err
+	}
+	if err := writeJavaBackupTarget(backup, target); err != nil {
+		// This attempt created the .source record, and a leftover would
+		// reserve the backup name.
+		_ = os.Remove(backup + javaBackupSourceSuffix)
+		if !errors.Is(err, os.ErrExist) {
+			// A .target that already existed belongs to another backup.
+			_ = os.Remove(backup + javaBackupTargetSuffix)
+		}
+		return err
+	}
+	return nil
+}
+
+// writeJavaBackupTarget records the resolved keystore path target beside backup.
+func writeJavaBackupTarget(backup, target string) error {
+	f, err := os.OpenFile(backup+javaBackupTargetSuffix, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(target + "\n")
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(backup + javaBackupTargetSuffix)
 	}
 	return err
+}
+
+// readJavaBackupTarget returns the resolved keystore recorded for backup, or
+// "" when the backup has no .target sidecar.
+func readJavaBackupTarget(backup string) (string, error) {
+	b, err := os.ReadFile(backup + javaBackupTargetSuffix)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return sourceRecordPath(b), nil
 }
 
 // readJavaBackupSource returns the recorded source keystore, or "" when the
@@ -671,14 +749,102 @@ func (s javaStore) Restore(where string) error {
 			return err
 		}
 	}
+	return s.restoreFrom(src, dst, ForceRestore())
+}
+
+// RestoreRollback restores the backup at where for an automatic rollback.
+// Unlike Restore it never honors --force, so a backup recorded for a
+// different keystore is refused even when allowlist ran with --force.
+func (s javaStore) RestoreRollback(where string) error {
+	dst, err := s.keystorePath()
+	if err != nil {
+		return err
+	}
+	src := where
+	if src == "" {
+		src, err = latestJavaBackupFor(dst, s.keystoreOverride == "")
+		if err != nil {
+			return err
+		}
+	}
+	return s.restoreChecked(src, dst, false, true)
+}
+
+// checkJavaRollbackTarget refuses an automatic rollback when dst no longer
+// resolves to the keystore the backup was taken from, as when a symlinked
+// cacerts was retargeted. The .source record holds the lexical path, which
+// stays the same after a retarget, so the .target sidecar decides. Without
+// one, a backup whose lexical source is reached through a symlink cannot
+// show which keystore it came from, and the rollback is refused.
+// checkJavaRollbackTarget returns the resolved keystore the rollback may
+// install to.
+func checkJavaRollbackTarget(backup, dst string) (string, error) {
+	recorded, err := readJavaBackupSource(backup)
+	if err != nil {
+		return "", fmt.Errorf("store/java: reading source of backup %s: %w", backup, err)
+	}
+	if recorded == "" {
+		return javaInstallPath(dst), nil
+	}
+	target, err := readJavaBackupTarget(backup)
+	if err != nil {
+		return "", fmt.Errorf("store/java: reading target of backup %s: %w", backup, err)
+	}
+	k := javaCanonicalPath(dst)
+	current, err := filepath.EvalSymlinks(k)
+	if err != nil || current == "" {
+		current = k
+	}
+	refuse := func(from string) (string, error) {
+		return "", fmt.Errorf("store/java: refusing rollback: backup %s was taken from %s, and %s now resolves to %s; restore it manually with --force if that is intended", backup, from, dst, current)
+	}
+	if target != "" {
+		if target != current {
+			return refuse(target)
+		}
+		return current, nil
+	}
+	lexical, err := filepath.EvalSymlinks(recorded)
+	if recorded != current || err != nil || lexical != recorded {
+		return refuse(recorded)
+	}
+	return current, nil
+}
+
+// javaResolvedPath is the resolved keystore path, or the absolute cleaned
+// path when it cannot be resolved.
+func javaResolvedPath(p string) string {
+	k := javaCanonicalPath(p)
+	if resolved, err := filepath.EvalSymlinks(k); err == nil && resolved != "" {
+		return resolved
+	}
+	return k
+}
+
+func (s javaStore) restoreFrom(src, dst string, force bool) error {
+	return s.restoreChecked(src, dst, force, false)
+}
+
+func (s javaStore) restoreChecked(src, dst string, force, rollback bool) error {
 	// Never copy a backup over a different keystore than it came from unless
 	// -force is set. An explicit backup without a recorded source is the
 	// operator's choice.
-	if err := checkJavaBackupSource(src, dst, true, ForceRestore()); err != nil {
+	if err := checkJavaBackupSource(src, dst, true, force); err != nil {
 		return err
 	}
-
-	install := javaInstallPath(dst)
+	install := ""
+	if rollback {
+		// Install to the path the check validated, not to a second
+		// resolution of dst, which a retarget could change in between.
+		var err error
+		install, err = checkJavaRollbackTarget(src, dst)
+		if err != nil {
+			return err
+		}
+	}
+	if install == "" {
+		install = javaInstallPath(dst)
+	}
 	st, err := os.Stat(src)
 	if err != nil {
 		return fmt.Errorf("store/java: backup %s: %w", src, err)

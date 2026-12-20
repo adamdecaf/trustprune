@@ -73,6 +73,11 @@ var backupNow = time.Now
 var backupCall struct {
 	mu      sync.Mutex
 	created *string
+	// snapshot and snapshotErr, when set, receive the identity a store
+	// captured for the backup it created, before it released the lock that
+	// keeps the backup name from being reused.
+	snapshot    **BackupSnapshot
+	snapshotErr *error
 }
 
 // recordBackupPath notes the backup the running Backup call just created.
@@ -83,24 +88,54 @@ func recordBackupPath(p string) {
 	}
 }
 
+// recordBackupSnapshot notes the identity of the backup the running Backup
+// call just created. Outside BackupWithPathAndSnapshot it does nothing.
+func recordBackupSnapshot(id *BackupSnapshot, err error) {
+	if backupCall.snapshot != nil {
+		*backupCall.snapshot = id
+		*backupCall.snapshotErr = err
+	}
+}
+
 // BackupWithPath runs s.Backup and returns the backup directory (or Java
 // .bck file) that this call created, or "" when it created none (dry-run, a
 // store that cannot report it, or a failed call). Each call gets its own
 // path, so overlapping calls in one process never see each other's backup.
 // The manifest is written to exactly this path, never to a later lookup.
 func BackupWithPath(s Saver) (created string, err error) {
+	created, _, _, err = backupWithPath(s, false)
+	return created, err
+}
+
+// BackupWithPathAndSnapshot is BackupWithPath and also returns the snapshot
+// identity a store captured for the backup it created, or nil when the store
+// did not capture one. Java captures it while holding the cleanup lock that
+// keeps the new backup name from being pruned and reused.
+func BackupWithPathAndSnapshot(s Saver) (created string, snap *BackupSnapshot, snapErr error, err error) {
+	return backupWithPath(s, true)
+}
+
+func backupWithPath(s Saver, capture bool) (created string, snap *BackupSnapshot, snapErr error, err error) {
 	backupCall.mu.Lock()
 	defer backupCall.mu.Unlock()
 	backupCall.created = &created
 	defer func() { backupCall.created = nil }()
+	if capture {
+		backupCall.snapshot = &snap
+		backupCall.snapshotErr = &snapErr
+		defer func() {
+			backupCall.snapshot = nil
+			backupCall.snapshotErr = nil
+		}()
+	}
 	err = s.Backup()
 	if err != nil {
-		return "", err
+		return "", nil, nil, err
 	}
 	if afterBackupHook != nil && created != "" {
 		afterBackupHook(created)
 	}
-	return created, nil
+	return created, snap, snapErr, nil
 }
 
 // afterBackupHook runs after a Backup made through BackupWithPath created a
@@ -922,7 +957,9 @@ func PruneBackups(s Saver, id BackupIdentity, keep int, dryRun bool) ([]string, 
 // files) in the writable backup folder (see writableBackupParent), whose
 // manifest names id and whose source record (if any) agrees, are
 // candidates. The newest backup, anything without a matching manifest, and
-// anything at or around the live store path are never removed. It returns
+// anything at or around the live store path are never removed, and neither
+// is a backup that a running allowlist verification holds for rollback (see
+// PinBackupForRollback). It returns
 // the paths this call removed (or, with DryRun, would remove); a backup
 // another run removed or replaced first is not listed.
 func PruneBackupsOpts(s Saver, id BackupIdentity, keep int, opts PruneOptions) ([]string, error) {
@@ -991,12 +1028,17 @@ func PruneBackupsOpts(s Saver, id BackupIdentity, keep int, opts PruneOptions) (
 		if opts.Created != "" && samePath(c.path, opts.Created) {
 			continue
 		}
-		if opts.DryRun {
-			removed = append(removed, c.path)
+		// An allowlist verification run may still roll back to this backup.
+		// Its pin lock is held through the deletion, so the backup cannot
+		// be pinned between this check and removeBackup.
+		entry := c
+		ran, gone, err := removeBackupUnlessPinned(c.path, opts.DryRun, func() (bool, error) {
+			return removeBackup(entry, id)
+		})
+		if !ran {
 			continue
 		}
-		gone, err := removeBackup(c, id)
-		if gone {
+		if opts.DryRun || gone {
 			removed = append(removed, c.path)
 		}
 		if err != nil {
@@ -1105,7 +1147,7 @@ const javaRemovalStaleAfter = time.Hour
 // exists: the .bck, its .source record, its manifest sidecar, or a removal
 // marker. A new backup never reuses such a name.
 func javaBackupNameTaken(bck string) bool {
-	for _, p := range []string{bck, bck + nssBackupSourceSuffix, bck + backupManifestSidecarSuffix, bck + javaRemovingSuffix, bck + javaRecoveringSuffix} {
+	for _, p := range []string{bck, bck + nssBackupSourceSuffix, bck + javaBackupTargetSuffix, bck + backupManifestSidecarSuffix, bck + javaRemovingSuffix, bck + javaRecoveringSuffix} {
 		if _, err := os.Lstat(p); err == nil || !errors.Is(err, os.ErrNotExist) {
 			return true
 		}
@@ -1208,7 +1250,7 @@ var javaSidecarRemove = os.Remove
 // then both removal markers, so the name stays taken until the sidecars are
 // gone.
 func finishSidecarRemoval(bck string) error {
-	for _, p := range []string{bck + nssBackupSourceSuffix, bck + backupManifestSidecarSuffix, bck + javaRemovingSuffix, bck + javaRecoveringSuffix} {
+	for _, p := range []string{bck + nssBackupSourceSuffix, bck + javaBackupTargetSuffix, bck + backupManifestSidecarSuffix, bck + javaRemovingSuffix, bck + javaRecoveringSuffix} {
 		if err := javaSidecarRemove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

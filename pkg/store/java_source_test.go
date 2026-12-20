@@ -238,7 +238,7 @@ func TestJavaBackup_SameSecondDoesNotOverwrite(t *testing.T) {
 		t.Fatalf("counter name %s does not parse to timestamp: %d %v", second, ts, ok)
 	}
 	// Writing a sidecar a second time must not overwrite the first record.
-	if err := writeJavaBackupSource(first, "/other/cacerts"); err == nil {
+	if err := writeJavaBackupSource(first, "/other/cacerts", javaResolvedPath("/other/cacerts")); err == nil {
 		t.Fatal("expected O_EXCL failure on existing .source")
 	}
 	if got, _ := readJavaBackupSource(first); got != javaCanonicalPath(a) {
@@ -276,7 +276,7 @@ func TestJavaLatestBackup_IgnoresSourceSidecars(t *testing.T) {
 	if err := os.WriteFile(bck, []byte("B"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJavaBackupSource(bck, a); err != nil {
+	if err := writeJavaBackupSource(bck, a, javaResolvedPath(a)); err != nil {
 		t.Fatal(err)
 	}
 	// A stray, newer-looking sidecar must never be selected as a backup.

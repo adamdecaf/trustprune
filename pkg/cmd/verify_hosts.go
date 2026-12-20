@@ -67,9 +67,28 @@ var verifyDialContext = verify.Options{}.DialContext
 // the default. Intended for tests.
 func SetVerifyDialContext(d verify.Options) { verifyDialContext = d.DialContext }
 
+// rollbackRestorer is implemented by stores whose Restore honors --force
+// (certifi, openssl, java). Automatic rollback uses RestoreRollback, which
+// never honors --force: allowlist --force overrides the NSS backup check
+// before the change, not the recorded-source check of a rollback. If a
+// symlink was retargeted to another bundle while hosts were checked, the
+// rollback is refused instead of writing the snapshot into that bundle.
+type rollbackRestorer interface {
+	RestoreRollback(where string) error
+}
+
+// restoreForRollback restores the backup at path into s without honoring
+// --force when s supports it.
+func restoreForRollback(s store.Saver, path string) error {
+	if r, ok := s.(rollbackRestorer); ok {
+		return r.RestoreRollback(path)
+	}
+	return s.Restore(path)
+}
+
 // verifyRestore restores the backup at path into s. Tests replace it to make
 // a rollback fail.
-var verifyRestore = func(s store.Saver, path string) error { return s.Restore(path) }
+var verifyRestore = restoreForRollback
 
 // PrepareAllowlistVerify validates --verify-hosts and --verify-file before
 // anything is read or written: verification needs --backup, the hosts and

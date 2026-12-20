@@ -531,13 +531,64 @@ func (s opensslStore) Restore(where string) error {
 }
 
 func (s opensslStore) restoreFile(src, path string) error {
+	return s.restoreFileForce(src, path, ForceRestore())
+}
+
+// RestoreRollback restores the backup at where for an automatic rollback.
+// Unlike Restore it never honors --force on any branch, so a PEM backup
+// recorded for a different bundle is refused even when allowlist ran with
+// --force. The live path is classified once, and the restore uses that same
+// path, so a path that changes type between lookups cannot route the
+// rollback through Restore and its --force override. A PEM backup is not
+// rolled back onto a cert directory, and a cert directory backup is not
+// rolled back onto a PEM bundle.
+func (s opensslStore) RestoreRollback(where string) error {
+	path, err := s.certPath()
+	if err != nil {
+		return err
+	}
+	src := where
+	if src == "" {
+		src, err = s.GetLatestBackup()
+		if err != nil {
+			return err
+		}
+		if src == "" {
+			return s.MissingBackupError()
+		}
+	}
+	liveIsDir, err := opensslPathIsDir(path)
+	if err != nil {
+		return err
+	}
+	if liveIsDir {
+		return s.restoreDir(src, path)
+	}
+	// A backup directory is a PEM backup only if it records its source.
+	// A cert directory backup can hold a file named ca-bundle.pem, so the
+	// file name alone does not make it a PEM backup. A legacy PEM backup
+	// without a source record is refused here too, because it cannot be
+	// told apart from a cert directory backup.
+	if st, err := os.Stat(src); err == nil && st.IsDir() {
+		pemBackup, err := opensslBackupHasSource(src)
+		if err != nil {
+			return fmt.Errorf("openssl backup %s: %w", src, err)
+		}
+		if !pemBackup {
+			return fmt.Errorf("openssl backup %s is not a PEM backup with a source record and cannot restore into PEM bundle %s during automatic rollback", src, path)
+		}
+	}
+	return s.restoreFileForce(src, path, false)
+}
+
+func (s opensslStore) restoreFileForce(src, path string, force bool) error {
 	srcFile, err := opensslBackupFile(src)
 	if err != nil {
 		return err
 	}
 	// Discovery and explicit PEM restores both refuse a backup recorded for a
 	// different file unless -force. Source-less backups stay allowed.
-	if err := checkOpenSSLBackupSource(src, path, true, ForceRestore()); err != nil {
+	if err := checkOpenSSLBackupSource(src, path, true, force); err != nil {
 		return err
 	}
 	certs, err := certutil.FromFile(srcFile)
