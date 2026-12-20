@@ -88,6 +88,15 @@ func recordBackupPath(p string) {
 	}
 }
 
+// recordingBackupSnapshot reports whether the running Backup call wants the
+// identity of the backup it creates. It is false for BackupWithPath, so a
+// store can skip reading and hashing the backup when nothing will compare
+// its identity. It is called from Backup while backupWithPath holds
+// backupCall.mu.
+func recordingBackupSnapshot() bool {
+	return backupCall.snapshot != nil
+}
+
 // recordBackupSnapshot notes the identity of the backup the running Backup
 // call just created. Outside BackupWithPathAndSnapshot it does nothing.
 func recordBackupSnapshot(id *BackupSnapshot, err error) {
