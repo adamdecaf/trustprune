@@ -41,10 +41,17 @@ Install the current release, v1.1.0; see [Install](/install.html). Listing and i
 trustprune list
 trustprune list --app java
 
-# Inspect a site's certificate and presented chain
-trustprune connect https://example.com
+# Inspect a site's certificate and verified chain
+trustprune connect -v https://example.com
 trustprune chain --remote https://example.com
+
+# Retrieve the certificates the server presents
+openssl s_client -connect example.com:443 -servername example.com -showcerts </dev/null
 ```
+
+On success, plain `trustprune connect` prints only a one-line summary. `connect -v` also prints the verified chain.
+
+`chain --remote` looks up the server's TLS chain only when no local chain is found. In v1.1.0 and on `master`, if the selected store holds a certificate whose name matches the host, `chain` builds the chain from that local certificate instead of contacting the server. A stale local chain can therefore hide a P-256 CA in the chain the server currently presents. To see what the server presents, use `openssl s_client -showcerts` as above.
 
 On macOS and Windows, `list --app chrome` reads the built-in Chrome Root Store snapshot, not the operating system's store. That store is list-only.
 
@@ -56,7 +63,7 @@ Do not strip Amazon Root CA 3, GlobalSign ECC Root CA - R4, or e-Szigno Root CA 
 
 The features below are on `master` but are not in the current release, v1.1.0. Until a release includes them, build from `master`.
 
-- `list`, `chain`, and `connect` label a CA certificate that uses an ECDSA P-256 key as `p256-ca`, so affected CAs show up without checking key types by hand.
+- `list` and `chain` label a CA certificate that uses an ECDSA P-256 key as `p256-ca`, so affected CAs show up without checking key types by hand. `connect -v` shows the same label in the verified chain it prints after the summary; plain `connect` prints only the summary on success and does not show `p256-ca`.
 - `allowlist --drop-p256-ca` (alias `--strict`) drops CA certificates that use an ECDSA P-256 key, even when the allowlist names them. The default is off. See [Usage](/usage.html#allowlist).
 - `allowlist --check` previews what an allowlist would remove or distrust without changing the store and does not need a backup.
 - `allowlist --backup` takes a backup before changing a store, and `restore` rolls it back.
