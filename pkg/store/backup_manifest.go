@@ -1435,9 +1435,9 @@ func offlineBackupIDPath(backup string) string {
 	return filepath.Join(filepath.Dir(backup), "."+filepath.Base(backup)+offlineBackupIDSuffix)
 }
 
-// writeOfflineBackupID writes a new random id beside a just published
-// offline backup. The backup directory already holds the name, so no other
-// run can publish under it.
+// writeOfflineBackupID reserves an offline backup name by creating its id
+// sidecar with a new random id, using O_CREATE|O_EXCL. It returns an error
+// matching os.ErrExist when the name is already reserved.
 func writeOfflineBackupID(backup string) error {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -1494,6 +1494,10 @@ func removeSidecarFile(p string) error {
 	}
 	return nil
 }
+
+// beforeOfflineBackupRename runs in publishOfflineBackupPath after a name is
+// reserved and before the staging directory is renamed into it. Tests set it.
+var beforeOfflineBackupRename func(candidate string)
 
 // beforeRemoveBackupDir runs in removeBackup after the bundle marker is
 // removed and before the backup directory is removed. Tests set it.

@@ -350,15 +350,38 @@ func publishOfflineBackupPath(namespace string, write func(dir string) error) (s
 		if occupied {
 			continue
 		}
+		// Claim the name atomically by creating its id sidecar with
+		// O_CREATE|O_EXCL. Only one publisher can create it, so only that
+		// publisher goes on to rename into the name. On Linux, renaming a
+		// directory over another empty directory replaces it.
+		if err := writeOfflineBackupID(candidate); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			_ = os.RemoveAll(staging)
+			return "", fmt.Errorf("reserve backup name %s: %w", candidate, err)
+		}
+		release := func() { _ = removeSidecarFile(offlineBackupIDPath(candidate)) }
+		// The name may have been taken by a backup without an id sidecar,
+		// or removed and replaced, between the checks above and the claim.
+		if _, err := os.Lstat(candidate); err == nil {
+			release()
+			continue
+		} else if !os.IsNotExist(err) {
+			release()
+			_ = os.RemoveAll(staging)
+			return "", err
+		}
+		if beforeOfflineBackupRename != nil {
+			beforeOfflineBackupRename(candidate)
+		}
 		if err := os.Rename(staging, candidate); err != nil {
+			release()
 			if _, lerr := os.Lstat(candidate); lerr == nil {
 				continue
 			}
 			_ = os.RemoveAll(staging)
 			return "", fmt.Errorf("create backup dir %s: %w", candidate, err)
-		}
-		if err := writeOfflineBackupID(candidate); err != nil {
-			return "", fmt.Errorf("write backup id for %s: %w", candidate, err)
 		}
 		recordBackupPath(candidate)
 		return candidate, nil

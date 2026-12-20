@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -1014,5 +1015,96 @@ func TestOfflineBackup_MarkerRemovedBeforeDirectory(t *testing.T) {
 	}
 	if _, err := os.Lstat(newer); err != nil {
 		t.Fatalf("newer backup removed: %v", err)
+	}
+}
+
+// Two publishers that pick the same name at the same time never both take
+// it, and a publisher never replaces an existing empty directory backup.
+func TestOfflineBackup_ConcurrentPublishersReserveNames(t *testing.T) {
+	offlineHome(t)
+	orig := backupNow
+	fixed := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	backupNow = func() time.Time { return fixed }
+	t.Cleanup(func() { backupNow = orig })
+
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "etc/ssl/certs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := ForAppInRoot("openssl", root)
+	closeOfflineAfter(t, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := BackupWithPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Dir(first)
+
+	// An existing empty directory backup at the next name, without sidecars.
+	empty := filepath.Join(parent, backupDirName(fixed, 2))
+	if err := os.Mkdir(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	const n = 8
+	// Hold every publisher after it reserved a name until all have tried,
+	// so they race for the same names.
+	var mu sync.Mutex
+	arrived := 0
+	release := make(chan struct{})
+	beforeOfflineBackupRename = func(string) {
+		mu.Lock()
+		arrived++
+		if arrived == n {
+			close(release)
+		}
+		mu.Unlock()
+		select {
+		case <-release:
+		case <-time.After(5 * time.Second):
+		}
+	}
+	t.Cleanup(func() { beforeOfflineBackupRename = nil })
+
+	paths := make([]string, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			// Call publication directly: BackupWithPath serializes calls
+			// within one process, and the race is between processes.
+			// An empty certificate-directory backup: on Linux, renaming an
+			// empty staging directory over another empty directory replaces
+			// it, so a lost race would go unnoticed by the rename itself.
+			paths[i], errs[i] = publishOfflineBackupPath(parent, func(string) error { return nil })
+		}(i)
+	}
+	wg.Wait()
+	beforeOfflineBackupRename = nil
+
+	seen := map[string]int{}
+	for i := 0; i < n; i++ {
+		if errs[i] != nil {
+			t.Fatalf("publisher %d: %v", i, errs[i])
+		}
+		if paths[i] == empty || paths[i] == first {
+			t.Fatalf("publisher %d took an existing backup name %s", i, paths[i])
+		}
+		seen[paths[i]]++
+		if id, _ := readOfflineBackupID(paths[i]); id == "" {
+			t.Errorf("backup %s has no id sidecar", paths[i])
+		}
+	}
+	for p, c := range seen {
+		if c != 1 {
+			t.Errorf("backup name %s published %d times", p, c)
+		}
+	}
+	if ents, err := os.ReadDir(empty); err != nil || len(ents) != 0 {
+		t.Errorf("existing empty directory %s was replaced: %v %v", empty, ents, err)
 	}
 }
