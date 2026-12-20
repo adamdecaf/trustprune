@@ -24,6 +24,7 @@ Changing a trust store can break TLS. Back up first. A change in one store does 
 - https://trustprune.com/papers/
 - https://trustprune.com/research/
 - https://trustprune.com/support: commercial support, advisory, and compliance inquiries (support@trustprune.com)
+- https://trustprune.com/chrome-p256-2027: readiness guide for Chrome's 15 March 2027 P-256 CA distrust
 
 ## Research notes
 
