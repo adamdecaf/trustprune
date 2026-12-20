@@ -240,6 +240,17 @@ func (s certifiStore) Remove(al allowlist.Allowlist) error {
 }
 
 func (s certifiStore) Restore(where string) error {
+	return s.restore(where, ForceRestore())
+}
+
+// RestoreRollback restores the backup at where for an automatic rollback.
+// Unlike Restore it never honors --force, so a backup recorded for a
+// different bundle is refused even when allowlist ran with --force.
+func (s certifiStore) RestoreRollback(where string) error {
+	return s.restore(where, false)
+}
+
+func (s certifiStore) restore(where string, force bool) error {
 	path, err := s.certPath()
 	if err != nil {
 		return err
@@ -258,7 +269,7 @@ func (s certifiStore) Restore(where string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkCertifiBackupSource(src, path, true, ForceRestore()); err != nil {
+	if err := checkCertifiBackupSource(src, path, true, force); err != nil {
 		return err
 	}
 	certs, err := certutil.FromFile(srcFile)

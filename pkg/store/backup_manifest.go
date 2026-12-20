@@ -922,7 +922,9 @@ func PruneBackups(s Saver, id BackupIdentity, keep int, dryRun bool) ([]string, 
 // files) in the writable backup folder (see writableBackupParent), whose
 // manifest names id and whose source record (if any) agrees, are
 // candidates. The newest backup, anything without a matching manifest, and
-// anything at or around the live store path are never removed. It returns
+// anything at or around the live store path are never removed, and neither
+// is a backup that a running allowlist verification holds for rollback (see
+// PinBackupForRollback). It returns
 // the paths this call removed (or, with DryRun, would remove); a backup
 // another run removed or replaced first is not listed.
 func PruneBackupsOpts(s Saver, id BackupIdentity, keep int, opts PruneOptions) ([]string, error) {
@@ -989,6 +991,10 @@ func PruneBackupsOpts(s Saver, id BackupIdentity, keep int, opts PruneOptions) (
 			continue
 		}
 		if opts.Created != "" && samePath(c.path, opts.Created) {
+			continue
+		}
+		// An allowlist verification run may still roll back to this backup.
+		if backupPinnedForRollback(c.path) {
 			continue
 		}
 		if opts.DryRun {

@@ -81,6 +81,10 @@
 
 ### Fixed
 
+- `backup --keep` no longer removes the backup that a running `allowlist --verify-hosts` or `--verify-file` may roll back to. The verification run protects that backup from before it changes the store until verification and any rollback finish, so a separate `backup --keep` of the same store cannot delete the recovery point while host checks are running. The protection ends when the run ends, including when it crashes.
+
+- Automatic rollback after `allowlist --verify-hosts` or `--verify-file` no longer honors `--force`. For `certifi`, `openssl`, and `java`, if the store path now resolves to a different bundle or keystore than the one the backup was taken from (for example a symlink retargeted while hosts were checked), the rollback is refused, the other file is left unchanged, and trustprune exits 1 and names the backup for manual recovery.
+
 - `gen-allowlist --from safari` applies the 90-day window using the real visit times in `History.db`. It stamped every address with the current time before, so old history was never cut off. An address with no recorded visit is skipped.
 
 - `list --ui web` shuts its local server down with a 5-second limit instead of waiting without one.

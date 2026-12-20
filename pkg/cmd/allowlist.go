@@ -119,11 +119,22 @@ func allowlistStore(s allowlistTarget, app, path string, opts allowlist.FetchOpt
 	}
 
 	snapshot := ""
+	unpin := func() {}
+	defer func() { unpin() }()
 	if allowlistBackupFirst {
 		snap, wouldBackup, err := ensureBackupSnapshot(s, app, os.Stderr)
 		snapshot = snap
 		if err != nil {
 			return err
+		}
+		if verifyRequested() && !store.DryRun() && !check && snapshot != "" {
+			// Keep backup --keep from deleting the recovery point until
+			// verification and any rollback finish.
+			release, err := store.PinBackupForRollback(snapshot)
+			if err != nil {
+				return err
+			}
+			unpin = release
 		}
 		if wouldBackup {
 			// Dry-run with --backup: the backup would exist before Remove.

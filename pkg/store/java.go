@@ -671,10 +671,32 @@ func (s javaStore) Restore(where string) error {
 			return err
 		}
 	}
+	return s.restoreFrom(src, dst, ForceRestore())
+}
+
+// RestoreRollback restores the backup at where for an automatic rollback.
+// Unlike Restore it never honors --force, so a backup recorded for a
+// different keystore is refused even when allowlist ran with --force.
+func (s javaStore) RestoreRollback(where string) error {
+	dst, err := s.keystorePath()
+	if err != nil {
+		return err
+	}
+	src := where
+	if src == "" {
+		src, err = latestJavaBackupFor(dst, s.keystoreOverride == "")
+		if err != nil {
+			return err
+		}
+	}
+	return s.restoreFrom(src, dst, false)
+}
+
+func (s javaStore) restoreFrom(src, dst string, force bool) error {
 	// Never copy a backup over a different keystore than it came from unless
 	// -force is set. An explicit backup without a recorded source is the
 	// operator's choice.
-	if err := checkJavaBackupSource(src, dst, true, ForceRestore()); err != nil {
+	if err := checkJavaBackupSource(src, dst, true, force); err != nil {
 		return err
 	}
 

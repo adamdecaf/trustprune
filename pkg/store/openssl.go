@@ -531,13 +531,36 @@ func (s opensslStore) Restore(where string) error {
 }
 
 func (s opensslStore) restoreFile(src, path string) error {
+	return s.restoreFileForce(src, path, ForceRestore())
+}
+
+// RestoreRollback restores the backup at where for an automatic rollback.
+// Unlike Restore it never honors --force, so a PEM backup recorded for a
+// different bundle is refused even when allowlist ran with --force. A
+// directory store (hashed certificates) is restored as Restore does.
+func (s opensslStore) RestoreRollback(where string) error {
+	path, err := s.certPath()
+	if err != nil {
+		return err
+	}
+	liveIsDir, err := opensslPathIsDir(path)
+	if err != nil {
+		return err
+	}
+	if liveIsDir || where == "" {
+		return s.Restore(where)
+	}
+	return s.restoreFileForce(where, path, false)
+}
+
+func (s opensslStore) restoreFileForce(src, path string, force bool) error {
 	srcFile, err := opensslBackupFile(src)
 	if err != nil {
 		return err
 	}
 	// Discovery and explicit PEM restores both refuse a backup recorded for a
 	// different file unless -force. Source-less backups stay allowed.
-	if err := checkOpenSSLBackupSource(src, path, true, ForceRestore()); err != nil {
+	if err := checkOpenSSLBackupSource(src, path, true, force); err != nil {
 		return err
 	}
 	certs, err := certutil.FromFile(srcFile)
