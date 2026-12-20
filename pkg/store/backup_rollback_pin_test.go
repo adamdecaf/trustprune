@@ -130,37 +130,86 @@ func TestRemoveBackupUnlessPinned_DryRunCreatesNoLockFile(t *testing.T) {
 }
 
 func TestPinBackupSnapshot_RefusesReusedName(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		successor string
+	}{
+		{"different content", "successor"},
+		{"same size, different content", "snapshoT"},
+		{"same content, new file", "snapshot"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			backup := filepath.Join(dir, "cacerts-1700000000.bck")
+			if err := os.WriteFile(backup, []byte("snapshot"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			id := BackupSnapshotID(backup)
+			if id == nil {
+				t.Fatal("no snapshot id")
+			}
+			// The same backup still pins.
+			release, err := PinBackupSnapshotForRollback(backup, id)
+			if err != nil {
+				t.Fatalf("pin of the unchanged backup: %v", err)
+			}
+			release()
+
+			// Retention deletes the snapshot, and another backup takes the
+			// name. Write the successor elsewhere and rename it into place,
+			// so it cannot reuse the deleted file's inode.
+			successor := filepath.Join(dir, "successor")
+			if err := os.WriteFile(successor, []byte(tc.successor), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(backup); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(successor, backup); err != nil {
+				t.Fatal(err)
+			}
+			release, err = PinBackupSnapshotForRollback(backup, id)
+			if err == nil {
+				release()
+				t.Fatalf("pinned the successor %q, want refusal", tc.successor)
+			}
+			if !strings.Contains(err.Error(), "replaced") {
+				t.Fatalf("err=%v, want refusal of the successor", err)
+			}
+			if backupPinnedForRollback(backup) {
+				t.Fatal("refused pin left the lock held")
+			}
+			release, err = PinBackupSnapshotForRollback(backup, BackupSnapshotID(backup))
+			if err != nil {
+				t.Fatalf("pin of the current backup: %v", err)
+			}
+			release()
+		})
+	}
+}
+
+func TestPinBackupSnapshot_DirectoryBackup(t *testing.T) {
 	dir := t.TempDir()
-	backup := filepath.Join(dir, "cacerts-1700000000.bck")
-	if err := os.WriteFile(backup, []byte("snapshot"), 0o600); err != nil {
+	backup := filepath.Join(dir, "trustprune-backup-20261220T000000Z")
+	if err := os.MkdirAll(filepath.Join(backup, "certs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backup, "certs", "a.pem"), []byte("A"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	id := BackupSnapshotID(backup)
-	if id == nil {
-		t.Fatal("no snapshot id")
-	}
-	// Retention deletes the snapshot, and another backup takes the name.
-	// Write the successor elsewhere and rename it into place, so it cannot
-	// reuse the deleted file's inode.
-	successor := filepath.Join(dir, "successor")
-	if err := os.WriteFile(successor, []byte("successor"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(backup); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(successor, backup); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := PinBackupSnapshotForRollback(backup, id); err == nil || !strings.Contains(err.Error(), "replaced") {
-		t.Fatalf("err=%v, want refusal of the successor", err)
-	}
-	if backupPinnedForRollback(backup) {
-		t.Fatal("refused pin left the lock held")
-	}
-	release, err := PinBackupSnapshotForRollback(backup, BackupSnapshotID(backup))
+	release, err := PinBackupSnapshotForRollback(backup, id)
 	if err != nil {
-		t.Fatalf("pin of the current backup: %v", err)
+		t.Fatalf("pin of the unchanged directory backup: %v", err)
 	}
 	release()
+	// A successor directory with different contents under the same name.
+	if err := os.WriteFile(filepath.Join(backup, "certs", "a.pem"), []byte("B"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release, err = PinBackupSnapshotForRollback(backup, id)
+	if err == nil {
+		release()
+		t.Fatal("pinned a directory backup whose contents changed")
+	}
 }

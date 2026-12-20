@@ -15,9 +15,14 @@
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 )
 
 // backupRollbackPinSuffix names the lock file beside a backup that an
@@ -42,12 +47,20 @@ func PinBackupForRollback(backup string) (release func(), err error) {
 	return PinBackupSnapshotForRollback(backup, nil)
 }
 
+// BackupSnapshot identifies a backup by its file identity and its content,
+// so a later pin can tell it from another backup that took the same name.
+type BackupSnapshot struct {
+	info   os.FileInfo
+	digest [sha256.Size]byte
+}
+
 // PinBackupSnapshotForRollback is PinBackupForRollback and also checks, while
 // holding the lock, that backup is still the snapshot identified by id, as
 // returned by BackupSnapshotID. A Java backup name can be reused after
 // retention deletes the snapshot and before it is pinned; the successor is a
-// different file, so the check refuses it. A nil id skips the identity check.
-func PinBackupSnapshotForRollback(backup string, id os.FileInfo) (release func(), err error) {
+// different file or has different content, so the check refuses it. A nil id
+// skips the identity check.
+func PinBackupSnapshotForRollback(backup string, id *BackupSnapshot) (release func(), err error) {
 	noop := func() {}
 	if backup == "" {
 		return noop, nil
@@ -64,9 +77,16 @@ func PinBackupSnapshotForRollback(backup string, id os.FileInfo) (release func()
 		release()
 		return noop, fmt.Errorf("protect backup %s from retention: %w", backup, err)
 	}
-	if id != nil && !os.SameFile(id, now) {
-		release()
-		return noop, fmt.Errorf("protect backup %s from retention: it was replaced by another backup", backup)
+	if id != nil {
+		same := os.SameFile(id.info, now)
+		if same {
+			current, err := snapshotDigest(backup, now)
+			same = err == nil && current == id.digest
+		}
+		if !same {
+			release()
+			return noop, fmt.Errorf("protect backup %s from retention: it was replaced by another backup", backup)
+		}
 	}
 	return release, nil
 }
@@ -74,7 +94,13 @@ func PinBackupSnapshotForRollback(backup string, id os.FileInfo) (release func()
 // BackupSnapshotID identifies the backup at path, so a later pin can tell it
 // from another backup that took the same name. It is nil when path is empty
 // or cannot be inspected.
-func BackupSnapshotID(path string) os.FileInfo {
+//
+// The file identity is loaded now, while the backup still exists. On
+// Windows, a FileInfo from Lstat loads its volume and file index from its
+// path the first time os.SameFile uses it, so loading it later could read a
+// successor that took the same path. The content digest also catches a
+// successor even if the file system reused the file identity.
+func BackupSnapshotID(path string) *BackupSnapshot {
 	if path == "" {
 		return nil
 	}
@@ -82,7 +108,82 @@ func BackupSnapshotID(path string) os.FileInfo {
 	if err != nil {
 		return nil
 	}
-	return info
+	_ = os.SameFile(info, info)
+	digest, err := snapshotDigest(path, info)
+	if err != nil {
+		return nil
+	}
+	return &BackupSnapshot{info: info, digest: digest}
+}
+
+// snapshotDigest hashes a backup: the content of a file backup, or for a
+// directory backup every entry's relative path, type, and, for regular
+// files, size and content, in sorted order.
+func snapshotDigest(path string, info os.FileInfo) ([sha256.Size]byte, error) {
+	h := sha256.New()
+	if !info.IsDir() {
+		if err := hashSnapshotFile(h, path, info); err != nil {
+			return [sha256.Size]byte{}, err
+		}
+	} else {
+		var paths []string
+		err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			paths = append(paths, p)
+			return nil
+		})
+		if err != nil {
+			return [sha256.Size]byte{}, err
+		}
+		sort.Strings(paths)
+		for _, p := range paths {
+			rel, err := filepath.Rel(path, p)
+			if err != nil {
+				return [sha256.Size]byte{}, err
+			}
+			fi, err := os.Lstat(p)
+			if err != nil {
+				return [sha256.Size]byte{}, err
+			}
+			fmt.Fprintf(h, "%q type=%s\n", filepath.ToSlash(rel), fi.Mode().Type())
+			switch {
+			case fi.Mode().IsRegular():
+				if err := hashSnapshotFile(h, p, fi); err != nil {
+					return [sha256.Size]byte{}, err
+				}
+			case fi.Mode()&os.ModeSymlink != 0:
+				target, err := os.Readlink(p)
+				if err != nil {
+					return [sha256.Size]byte{}, err
+				}
+				fmt.Fprintf(h, "-> %q\n", target)
+			}
+		}
+	}
+	var out [sha256.Size]byte
+	copy(out[:], h.Sum(nil))
+	return out, nil
+}
+
+func hashSnapshotFile(h io.Writer, path string, info os.FileInfo) error {
+	f, err := os.Open(path) //nolint:gosec // a trustprune backup path
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	size := info.Size()
+	if size < 0 {
+		size = 0
+	}
+	var sizeBuf [8]byte
+	binary.BigEndian.PutUint64(sizeBuf[:], uint64(size))
+	if _, err := h.Write(sizeBuf[:]); err != nil {
+		return err
+	}
+	_, err = io.Copy(h, f)
+	return err
 }
 
 // lockBackupRollbackPin tries to take the pin lock of backup without

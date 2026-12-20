@@ -225,7 +225,7 @@ func pruneBackups(s store.Saver, id store.BackupIdentity, keep int, pending bool
 // the store as it was before allowlist: the backup just written, or the
 // existing newest backup that already matched. It is "" under dry-run or when
 // the backup did not report its path.
-func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snapshot string, snapID os.FileInfo, wouldBackup bool, err error) {
+func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snapshot string, snapID *store.BackupSnapshot, wouldBackup bool, err error) {
 	if err := store.BackupUnsupported(s); err != nil {
 		return "", nil, false, err
 	}
