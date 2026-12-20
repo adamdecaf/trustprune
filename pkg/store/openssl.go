@@ -564,13 +564,18 @@ func (s opensslStore) RestoreRollback(where string) error {
 	if liveIsDir {
 		return s.restoreDir(src, path)
 	}
+	// A backup directory is a PEM backup only if it records its source.
+	// A cert directory backup can hold a file named ca-bundle.pem, so the
+	// file name alone does not make it a PEM backup. A legacy PEM backup
+	// without a source record is refused here too, because it cannot be
+	// told apart from a cert directory backup.
 	if st, err := os.Stat(src); err == nil && st.IsDir() {
 		pemBackup, err := opensslBackupHasSource(src)
 		if err != nil {
 			return fmt.Errorf("openssl backup %s: %w", src, err)
 		}
-		if !pemBackup && !file.Exists(filepath.Join(src, opensslBackupFilename)) {
-			return fmt.Errorf("openssl backup %s is a cert directory backup and cannot restore into PEM bundle %s", src, path)
+		if !pemBackup {
+			return fmt.Errorf("openssl backup %s is not a PEM backup with a source record and cannot restore into PEM bundle %s during automatic rollback", src, path)
 		}
 	}
 	return s.restoreFileForce(src, path, false)

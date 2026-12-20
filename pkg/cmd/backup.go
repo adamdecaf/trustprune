@@ -261,7 +261,7 @@ func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snap
 		fmt.Fprintf(errOut, "dry-run: would back up the %s store first\n", id.Type)
 		return "", nil, true, nil
 	}
-	created, err := store.BackupWithPath(s)
+	created, captured, capturedErr, err := store.BackupWithPathAndSnapshot(s)
 	if err != nil {
 		return "", nil, false, err
 	}
@@ -281,11 +281,21 @@ func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snap
 	if created != "" {
 		fmt.Fprintf(errOut, "Backup written to %s\n", created)
 	}
+	if !verifyRequested() {
+		// Only a verification run pins the snapshot and compares its
+		// identity, so other runs do not depend on identifying it.
+		return created, nil, false, nil
+	}
 	// Identify the snapshot now, so the pin can refuse a different backup
 	// that took the same name before the pin. A backup that cannot be
 	// identified is an error: pinning it without an identity would skip
 	// the replacement check.
-	snapID, err = store.BackupSnapshotID(created)
+	// A store that captured the identity while it published the backup
+	// (Java) is trusted over a later lookup by path.
+	snapID, err = captured, capturedErr
+	if captured == nil && capturedErr == nil {
+		snapID, err = store.BackupSnapshotID(created)
+	}
 	if err != nil {
 		return "", nil, false, err
 	}

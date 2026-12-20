@@ -192,3 +192,47 @@ func TestJavaBackup_TargetRecordsCopiedKeystore(t *testing.T) {
 		t.Fatalf(".source = %q, want lexical %q", got, link)
 	}
 }
+
+func TestJavaBackup_CapturesSnapshotIdentityBeforeReturn(t *testing.T) {
+	a, _ := javaSourceTestHome(t)
+	SetDryRun(false)
+	s := JavaStoreAt(a)
+	created, snap, snapErr, err := BackupWithPathAndSnapshot(s)
+	if err != nil || snapErr != nil {
+		t.Fatalf("backup: err=%v snapErr=%v", err, snapErr)
+	}
+	if created == "" || snap == nil {
+		t.Fatalf("created %q snap=%v, want the backup and its captured identity", created, snap)
+	}
+	release, err := PinBackupSnapshotForRollback(created, snap)
+	if err != nil {
+		t.Fatalf("pin of the unchanged backup: %v", err)
+	}
+	release()
+
+	// The backup is pruned and another backup takes its name after Backup
+	// returned. The identity captured during publication still refuses it.
+	successor := created + ".successor"
+	if err := os.WriteFile(successor, []byte("successor"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(created); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(successor, created); err != nil {
+		t.Fatal(err)
+	}
+	release, err = PinBackupSnapshotForRollback(created, snap)
+	if err == nil {
+		release()
+		t.Fatal("pinned the successor, want refusal")
+	}
+	if !strings.Contains(err.Error(), "replaced") {
+		t.Fatalf("err=%v, want refusal of the successor", err)
+	}
+
+	// A plain Backup does not record an identity for a later call.
+	if _, snap, _, err := BackupWithPathAndSnapshot(recordingSaver{}); err != nil || snap != nil {
+		t.Fatalf("store without capture: snap=%v err=%v", snap, err)
+	}
+}

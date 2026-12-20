@@ -77,7 +77,7 @@ func TestOpenSSLRestoreRollback_DirectoryBackupOntoPEMRefused(t *testing.T) {
 	SetForceRestore(true)
 	t.Cleanup(func() { SetForceRestore(false) })
 	err := opensslStoreAt(pathB).RestoreRollback(dirBackup)
-	if err == nil || !strings.Contains(err.Error(), "cert directory backup") {
+	if err == nil || !strings.Contains(err.Error(), "not a PEM backup with a source record") {
 		t.Fatalf("directory backup onto PEM with --force: %v, want refusal", err)
 	}
 	if got, _ := os.ReadFile(pathB); !bytes.Equal(got, origB) {
@@ -85,7 +85,7 @@ func TestOpenSSLRestoreRollback_DirectoryBackupOntoPEMRefused(t *testing.T) {
 	}
 }
 
-func TestOpenSSLRestoreRollback_ReclassifiedPathKeepsNoForce(t *testing.T) {
+func TestOpenSSLRestoreRollback_RetargetedToOtherBundleBeforeCallRefused(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating symlinks needs extra privileges on Windows")
 	}
@@ -98,8 +98,9 @@ func TestOpenSSLRestoreRollback_ReclassifiedPathKeepsNoForce(t *testing.T) {
 	if err != nil || latestA == "" {
 		t.Fatalf("backup A: %q err=%v", latestA, err)
 	}
-	// The configured path is a symlink to a cert directory while rollback
-	// classifies it, and points at another bundle, B, afterwards.
+	// The configured path is a symlink. It pointed at a cert directory
+	// earlier, and points at another bundle, B, before rollback starts.
+	// The rollback classifies the path as it is when called.
 	certsDir := t.TempDir()
 	link := filepath.Join(t.TempDir(), "ca.pem")
 	if err := os.Symlink(certsDir, link); err != nil {
@@ -107,8 +108,8 @@ func TestOpenSSLRestoreRollback_ReclassifiedPathKeepsNoForce(t *testing.T) {
 	}
 	SetForceRestore(true)
 	t.Cleanup(func() { SetForceRestore(false) })
-	// Classify as a directory, then retarget before the restore runs, as a
-	// second lookup inside Restore would have seen.
+	// Check that the link resolved to a directory before it was retargeted,
+	// then retarget it to B before calling RestoreRollback.
 	live := opensslStoreAt(link)
 	path, err := live.certPath()
 	if err != nil {
@@ -136,5 +137,39 @@ func TestOpenSSLRestoreRollback_ReclassifiedPathKeepsNoForce(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(pathB); !bytes.Equal(got, origB) {
 		t.Fatal("rollback mutated B")
+	}
+}
+
+func TestOpenSSLRestoreRollback_SourceLessDirWithBundleNameRefused(t *testing.T) {
+	_, _, pathB, origA, origB := opensslPEMPair(t)
+	SetForceRestore(true)
+	t.Cleanup(func() { SetForceRestore(false) })
+	for _, tc := range []struct {
+		name  string
+		files map[string][]byte
+	}{
+		// A cert directory backup whose mirrored files include ca-bundle.pem.
+		{"cert directory backup", map[string][]byte{"ca-bundle.pem": origA, "other.pem": origA}},
+		// A legacy PEM backup without a source record.
+		{"legacy PEM backup", map[string][]byte{"ca-bundle.pem": origA}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dirBackup := filepath.Join(t.TempDir(), "trustprune-backup-20200101T000000Z")
+			if err := os.MkdirAll(dirBackup, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for name, data := range tc.files {
+				if err := os.WriteFile(filepath.Join(dirBackup, name), data, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := opensslStoreAt(pathB).RestoreRollback(dirBackup)
+			if err == nil || !strings.Contains(err.Error(), "not a PEM backup with a source record") {
+				t.Fatalf("RestoreRollback err=%v, want refusal of a backup without a source record", err)
+			}
+			if got, _ := os.ReadFile(pathB); !bytes.Equal(got, origB) {
+				t.Fatal("refused rollback mutated B")
+			}
+		})
 	}
 }

@@ -73,6 +73,11 @@ var backupNow = time.Now
 var backupCall struct {
 	mu      sync.Mutex
 	created *string
+	// snapshot and snapshotErr, when set, receive the identity a store
+	// captured for the backup it created, before it released the lock that
+	// keeps the backup name from being reused.
+	snapshot    **BackupSnapshot
+	snapshotErr *error
 }
 
 // recordBackupPath notes the backup the running Backup call just created.
@@ -83,24 +88,54 @@ func recordBackupPath(p string) {
 	}
 }
 
+// recordBackupSnapshot notes the identity of the backup the running Backup
+// call just created. Outside BackupWithPathAndSnapshot it does nothing.
+func recordBackupSnapshot(id *BackupSnapshot, err error) {
+	if backupCall.snapshot != nil {
+		*backupCall.snapshot = id
+		*backupCall.snapshotErr = err
+	}
+}
+
 // BackupWithPath runs s.Backup and returns the backup directory (or Java
 // .bck file) that this call created, or "" when it created none (dry-run, a
 // store that cannot report it, or a failed call). Each call gets its own
 // path, so overlapping calls in one process never see each other's backup.
 // The manifest is written to exactly this path, never to a later lookup.
 func BackupWithPath(s Saver) (created string, err error) {
+	created, _, _, err = backupWithPath(s, false)
+	return created, err
+}
+
+// BackupWithPathAndSnapshot is BackupWithPath and also returns the snapshot
+// identity a store captured for the backup it created, or nil when the store
+// did not capture one. Java captures it while holding the cleanup lock that
+// keeps the new backup name from being pruned and reused.
+func BackupWithPathAndSnapshot(s Saver) (created string, snap *BackupSnapshot, snapErr error, err error) {
+	return backupWithPath(s, true)
+}
+
+func backupWithPath(s Saver, capture bool) (created string, snap *BackupSnapshot, snapErr error, err error) {
 	backupCall.mu.Lock()
 	defer backupCall.mu.Unlock()
 	backupCall.created = &created
 	defer func() { backupCall.created = nil }()
+	if capture {
+		backupCall.snapshot = &snap
+		backupCall.snapshotErr = &snapErr
+		defer func() {
+			backupCall.snapshot = nil
+			backupCall.snapshotErr = nil
+		}()
+	}
 	err = s.Backup()
 	if err != nil {
-		return "", err
+		return "", nil, nil, err
 	}
 	if afterBackupHook != nil && created != "" {
 		afterBackupHook(created)
 	}
-	return created, nil
+	return created, snap, snapErr, nil
 }
 
 // afterBackupHook runs after a Backup made through BackupWithPath created a
