@@ -933,3 +933,86 @@ func mustHash(t *testing.T, s Store, id BackupIdentity) string {
 	}
 	return h
 }
+
+// The bundle marker is removed while the backup directory still holds the
+// name, and a marker belonging to a newer backup that took the name is never
+// removed by a removal of the earlier backup.
+func TestOfflineBackup_MarkerRemovedBeforeDirectory(t *testing.T) {
+	pem := loadTestBundlePEM(t)
+	offlineHome(t)
+	orig := backupNow
+	fixed := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	backupNow = func() time.Time { return fixed }
+	t.Cleanup(func() { backupNow = orig })
+
+	root := t.TempDir()
+	writeFileInRoot(t, root, "/etc/ssl/certs/ca-certificates.crt", pem)
+	s, err := ForAppInRoot("openssl", root)
+	closeOfflineAfter(t, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := NewBackupIdentity("openssl", s.(Informer).GetInfo().Path)
+	backup := func() (string, backupEntry) {
+		t.Helper()
+		created, err := BackupWithPath(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !offlineBundleBackup(created) {
+			t.Fatalf("bundle backup %s has no marker", created)
+		}
+		if err := WriteBackupManifest(created, NewBackupManifest(id, mustHash(t, s, id), 1)); err != nil {
+			t.Fatal(err)
+		}
+		entries, err := scanBackupDir(filepath.Dir(created))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if e.path == created {
+				return created, e
+			}
+		}
+		t.Fatalf("backup %s not scanned", created)
+		return "", backupEntry{}
+	}
+
+	_, entry := backup()
+	called := false
+	beforeRemoveBackupDir = func(p string) {
+		called = true
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("backup directory %s already removed before its marker was: %v", p, err)
+		}
+		if _, err := os.Lstat(offlineBundleMarkerPath(p)); !os.IsNotExist(err) {
+			t.Errorf("marker of %s still present before the directory is removed: %v", p, err)
+		}
+	}
+	t.Cleanup(func() { beforeRemoveBackupDir = nil })
+	removed, err := removeBackup(entry, id)
+	beforeRemoveBackupDir = nil
+	if err != nil || !removed || !called {
+		t.Fatalf("removeBackup: removed=%v err=%v hook called=%v", removed, err, called)
+	}
+
+	// An entry scanned earlier whose directory another run already removed,
+	// after which a newer bundle backup took the same name.
+	stalePath, stale := backup()
+	if removed, err := removeBackup(stale, id); err != nil || !removed {
+		t.Fatalf("removeBackup: removed=%v err=%v", removed, err)
+	}
+	newer, _ := backup()
+	if newer != stalePath {
+		t.Fatalf("newer backup %s did not reuse %s", newer, stalePath)
+	}
+	// The stale removal runs again (another cleanup that scanned the old
+	// entry). Its directory is gone and the name now belongs to newer.
+	_, _ = removeBackup(stale, id)
+	if !offlineBundleBackup(newer) {
+		t.Fatalf("removal of the earlier backup deleted the newer backup's marker")
+	}
+	if _, err := os.Lstat(newer); err != nil {
+		t.Fatalf("newer backup removed: %v", err)
+	}
+}

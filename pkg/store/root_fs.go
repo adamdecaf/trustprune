@@ -357,6 +357,9 @@ func publishOfflineBackupPath(namespace string, write func(dir string) error) (s
 			_ = os.RemoveAll(staging)
 			return "", fmt.Errorf("create backup dir %s: %w", candidate, err)
 		}
+		if err := writeOfflineBackupID(candidate); err != nil {
+			return "", fmt.Errorf("write backup id for %s: %w", candidate, err)
+		}
 		recordBackupPath(candidate)
 		return candidate, nil
 	}
