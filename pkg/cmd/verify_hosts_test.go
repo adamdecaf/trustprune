@@ -314,15 +314,18 @@ func TestPrepareAllowlistVerify_UsageErrors(t *testing.T) {
 			t.Errorf("%s: err=%v, want usage error containing %q", tc.name, err, tc.want)
 		}
 	}
-	if runtime.GOOS != "darwin" {
-		SetAllowlistVerify("example.com", "")
-		if err := PrepareAllowlistVerify("", true); runtime.GOOS != "linux" && err == nil {
-			t.Errorf("platform store on %s accepted", runtime.GOOS)
+	// The default platform store is supported on Linux and FreeBSD only.
+	SetAllowlistVerify("example.com", "")
+	err := PrepareAllowlistVerify("", true)
+	switch runtime.GOOS {
+	case "linux", "freebsd":
+		if err != nil {
+			t.Errorf("platform store on %s rejected: %v", runtime.GOOS, err)
 		}
-	} else {
-		SetAllowlistVerify("example.com", "")
-		if err := PrepareAllowlistVerify("", true); err == nil {
-			t.Error("macOS platform store accepted")
+	default:
+		var vu ErrVerifyUsage
+		if !errors.As(err, &vu) {
+			t.Errorf("platform store on %s: err=%v, want a usage error", runtime.GOOS, err)
 		}
 	}
 	// Supported stores and combined, deduplicated hosts.
