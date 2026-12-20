@@ -40,16 +40,21 @@ type offlineRoot struct {
 	root *os.Root
 }
 
+// afterRootValidated runs between validating the offline root and opening
+// it. Tests set it to replace the root in that window.
+var afterRootValidated func()
+
 // openOfflineRoot validates dir and opens it, checking that the opened
-// directory is the one validation saw.
+// directory is the one validation saw. The identity comes from the FileInfo
+// validation captured, not from a new lookup, so a replacement between
+// validation and opening is detected.
 func openOfflineRoot(dir string) (*offlineRoot, error) {
-	canon, err := ValidateRoot(dir)
+	canon, validated, err := validateRoot(dir)
 	if err != nil {
 		return nil, err
 	}
-	before, err := os.Stat(canon) //nolint:gosec // user-selected offline root directory
-	if err != nil {
-		return nil, fmt.Errorf("root %s: %w", dir, err)
+	if afterRootValidated != nil {
+		afterRootValidated()
 	}
 	r, err := os.OpenRoot(canon)
 	if err != nil {
@@ -60,7 +65,7 @@ func openOfflineRoot(dir string) (*offlineRoot, error) {
 		_ = r.Close()
 		return nil, fmt.Errorf("root %s: %w", dir, err)
 	}
-	if !os.SameFile(before, after) {
+	if !os.SameFile(validated, after) {
 		_ = r.Close()
 		return nil, fmt.Errorf("root %s changed while it was being opened", dir)
 	}

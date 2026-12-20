@@ -33,33 +33,40 @@ const maxRootSymlinkHops = 40
 // ValidateRoot checks that dir names an existing directory and returns its
 // canonical absolute path (with any symlinks in dir itself resolved).
 func ValidateRoot(dir string) (string, error) {
+	canon, _, err := validateRoot(dir)
+	return canon, err
+}
+
+// validateRoot is ValidateRoot plus the FileInfo of the directory it
+// validated, so a later open can check that it opened that same directory.
+func validateRoot(dir string) (string, os.FileInfo, error) {
 	trimmed := strings.TrimSpace(dir)
 	if trimmed == "" {
-		return "", errors.New("--root path is empty")
+		return "", nil, errors.New("--root path is empty")
 	}
 	abs, err := filepath.Abs(trimmed)
 	if err != nil {
-		return "", fmt.Errorf("root %s: %w", dir, err)
+		return "", nil, fmt.Errorf("root %s: %w", dir, err)
 	}
 	st, err := os.Stat(abs) //nolint:gosec // user-selected offline root directory
 	if err != nil {
-		return "", fmt.Errorf("root %s: %w", dir, err)
+		return "", nil, fmt.Errorf("root %s: %w", dir, err)
 	}
 	if !st.IsDir() {
-		return "", fmt.Errorf("root %s is not a directory", dir)
+		return "", nil, fmt.Errorf("root %s is not a directory", dir)
 	}
 	canon, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		return "", fmt.Errorf("root %s: %w", dir, err)
+		return "", nil, fmt.Errorf("root %s: %w", dir, err)
 	}
 	st, err = os.Stat(canon) //nolint:gosec // canonicalized offline root directory
 	if err != nil {
-		return "", fmt.Errorf("root %s: %w", dir, err)
+		return "", nil, fmt.Errorf("root %s: %w", dir, err)
 	}
 	if !st.IsDir() {
-		return "", fmt.Errorf("root %s is not a directory", dir)
+		return "", nil, fmt.Errorf("root %s is not a directory", dir)
 	}
-	return filepath.Clean(canon), nil
+	return filepath.Clean(canon), st, nil
 }
 
 // ResolveInRoot resolves guestPath strictly inside the offline root directory

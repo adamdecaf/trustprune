@@ -489,3 +489,58 @@ func TestOfflineRoot_ReplacedRootDirectoryStaysConfined(t *testing.T) {
 		t.Fatalf("List after ancestor replacement: len=%d err=%v, want 1", len(again), err)
 	}
 }
+
+// Replacing the offline root between validation and opening must be
+// refused: the opened directory is compared with the one validation saw.
+func TestOfflineRoot_ReplacedBetweenValidationAndOpen(t *testing.T) {
+	pem := loadTestBundlePEM(t)
+	offlineHome(t)
+	other, err := os.ReadFile(filepath.Join("..", "..", "testdata", "lots.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		replace func(t *testing.T, root, replacement string)
+	}{
+		{"symlink to another root", func(t *testing.T, root, replacement string) {
+			skipWithoutSymlinks(t)
+			if err := os.Rename(root, root+"-moved"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(replacement, root); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"another directory in its place", func(t *testing.T, root, replacement string) {
+			if err := os.Rename(root, root+"-moved"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(replacement, root); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := t.TempDir()
+			root := filepath.Join(parent, "root")
+			writeFileInRoot(t, root, "/etc/ssl/certs/ca-certificates.crt", pem)
+			replacement := filepath.Join(parent, "replacement")
+			writeFileInRoot(t, replacement, "/etc/ssl/certs/ca-certificates.crt", other)
+
+			afterRootValidated = func() { tc.replace(t, root, replacement) }
+			t.Cleanup(func() { afterRootValidated = nil })
+
+			s, err := PlatformInRoot(root)
+			if err == nil {
+				_ = CloseOfflineRoot(s)
+				certs, lerr := s.List(nil)
+				t.Fatalf("PlatformInRoot succeeded after the root was replaced between validation and opening (list len=%d err=%v)", len(certs), lerr)
+			}
+			if !strings.Contains(err.Error(), "changed while it was being opened") {
+				t.Fatalf("err=%v, want changed while it was being opened", err)
+			}
+		})
+	}
+}
