@@ -40,36 +40,41 @@ type offlineRoot struct {
 	root *os.Root
 }
 
-// afterRootValidated runs between validating the offline root and opening
-// it. Tests set it to replace the root in that window.
-var afterRootValidated func()
-
-// openOfflineRoot validates dir and opens it, checking that the opened
-// directory is the one validation saw. The identity comes from the FileInfo
-// validation captured, not from a new lookup, so a replacement between
-// validation and opening is detected.
+// openOfflineRoot opens dir once and validates it through that handle, which
+// the returned offlineRoot keeps for every later access. There is no earlier
+// path lookup whose result the open would have to match, so no comparison of
+// directory identities is needed: whatever directory the path named when it
+// was opened is the root, and replacing the path afterwards does not change
+// the opened directory.
 func openOfflineRoot(dir string) (*offlineRoot, error) {
-	canon, validated, err := validateRoot(dir)
-	if err != nil {
-		return nil, err
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		return nil, errors.New("--root path is empty")
 	}
-	if afterRootValidated != nil {
-		afterRootValidated()
-	}
-	r, err := os.OpenRoot(canon)
+	abs, err := filepath.Abs(trimmed)
 	if err != nil {
 		return nil, fmt.Errorf("root %s: %w", dir, err)
 	}
-	after, err := r.Stat(".")
+	r, err := os.OpenRoot(abs)
+	if err != nil {
+		return nil, fmt.Errorf("root %s: %w", dir, err)
+	}
+	st, err := r.Stat(".")
 	if err != nil {
 		_ = r.Close()
 		return nil, fmt.Errorf("root %s: %w", dir, err)
 	}
-	if !os.SameFile(validated, after) {
+	if !st.IsDir() {
 		_ = r.Close()
-		return nil, fmt.Errorf("root %s changed while it was being opened", dir)
+		return nil, fmt.Errorf("root %s is not a directory", dir)
 	}
-	o := &offlineRoot{path: canon, root: r}
+	// The canonical path is only a name, used for display and to tell
+	// offline backup namespaces apart. Access never uses it again.
+	canon := abs
+	if c, err := filepath.EvalSymlinks(abs); err == nil {
+		canon = c
+	}
+	o := &offlineRoot{path: filepath.Clean(canon), root: r}
 	runtime.AddCleanup(o, func(r *os.Root) { _ = r.Close() }, r)
 	return o, nil
 }

@@ -490,9 +490,12 @@ func TestOfflineRoot_ReplacedRootDirectoryStaysConfined(t *testing.T) {
 	}
 }
 
-// Replacing the offline root between validation and opening must be
-// refused: the opened directory is compared with the one validation saw.
-func TestOfflineRoot_ReplacedBetweenValidationAndOpen(t *testing.T) {
+// The offline root is opened once and validated through that handle, so a
+// directory that replaced the original before opening is simply the root
+// that was selected, and replacing the path after opening never redirects
+// the store. On Windows an open directory handle prevents renaming the
+// opened directory, which enforces the same guarantee.
+func TestOfflineRoot_OpenedOnceAndRetained(t *testing.T) {
 	pem := loadTestBundlePEM(t)
 	offlineHome(t)
 	other, err := os.ReadFile(filepath.Join("..", "..", "testdata", "lots.crt"))
@@ -500,46 +503,72 @@ func TestOfflineRoot_ReplacedBetweenValidationAndOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Run("replaced before opening", func(t *testing.T) {
+		parent := t.TempDir()
+		root := filepath.Join(parent, "root")
+		writeFileInRoot(t, root, "/etc/ssl/certs/ca-certificates.crt", pem)
+		replacement := filepath.Join(parent, "replacement")
+		writeFileInRoot(t, replacement, "/etc/ssl/certs/ca-certificates.crt", other)
+		if err := os.Rename(root, root+"-moved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(replacement, root); err != nil {
+			t.Fatal(err)
+		}
+		s, err := PlatformInRoot(root)
+		closeOfflineAfter(t, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certs, err := s.List(nil)
+		if err != nil || len(certs) != 5 {
+			t.Fatalf("List: len=%d err=%v, want the 5 certificates of the directory present when opened", len(certs), err)
+		}
+	})
+
 	for _, tc := range []struct {
 		name    string
-		replace func(t *testing.T, root, replacement string)
+		symlink bool
 	}{
-		{"symlink to another root", func(t *testing.T, root, replacement string) {
-			skipWithoutSymlinks(t)
-			if err := os.Rename(root, root+"-moved"); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(replacement, root); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"another directory in its place", func(t *testing.T, root, replacement string) {
-			if err := os.Rename(root, root+"-moved"); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Rename(replacement, root); err != nil {
-				t.Fatal(err)
-			}
-		}},
+		{"another directory in its place after opening", false},
+		{"symlink to another root after opening", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.symlink {
+				skipWithoutSymlinks(t)
+			}
 			parent := t.TempDir()
 			root := filepath.Join(parent, "root")
 			writeFileInRoot(t, root, "/etc/ssl/certs/ca-certificates.crt", pem)
 			replacement := filepath.Join(parent, "replacement")
 			writeFileInRoot(t, replacement, "/etc/ssl/certs/ca-certificates.crt", other)
 
-			afterRootValidated = func() { tc.replace(t, root, replacement) }
-			t.Cleanup(func() { afterRootValidated = nil })
-
 			s, err := PlatformInRoot(root)
-			if err == nil {
-				_ = CloseOfflineRoot(s)
-				certs, lerr := s.List(nil)
-				t.Fatalf("PlatformInRoot succeeded after the root was replaced between validation and opening (list len=%d err=%v)", len(certs), lerr)
+			closeOfflineAfter(t, s)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if !strings.Contains(err.Error(), "changed while it was being opened") {
-				t.Fatalf("err=%v, want changed while it was being opened", err)
+			moved := root + "-moved"
+			if err := os.Rename(root, moved); err != nil {
+				if runtime.GOOS == "windows" {
+					// The open handle prevents replacing the directory.
+					return
+				}
+				t.Fatal(err)
+			}
+			if tc.symlink {
+				if err := os.Symlink(replacement, root); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Rename(replacement, root); err != nil {
+				t.Fatal(err)
+			}
+			certs, err := s.List(nil)
+			if err != nil {
+				t.Fatalf("List after replacement: %v", err)
+			}
+			if len(certs) != 1 {
+				t.Fatalf("List after replacement returned %d certificates, want the 1 from the originally opened root", len(certs))
 			}
 		})
 	}
