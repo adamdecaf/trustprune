@@ -5,7 +5,7 @@ description: "Get ready for Chrome's 15 March 2027 P-256 CA distrust: what the p
 permalink: /chrome-p256-2027
 redirect_from:
   - /chrome-p256-2027/
-nav_order: 11
+nav_order: 13
 ---
 
 # Chrome's 15 March 2027 P-256 CA distrust: readiness guide

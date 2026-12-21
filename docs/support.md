@@ -5,7 +5,7 @@ description: "Commercial support, advisory, and compliance inquiries for trustpr
 permalink: /support
 redirect_from:
   - /support/
-nav_order: 10
+nav_order: 12
 ---
 
 # Commercial Support
@@ -32,7 +32,7 @@ For security and platform teams, the deadline is a concrete reason to review whi
 
 The features below are on `master` but are not in the current release, v1.1.0. Until a release includes them, build from `master`.
 
-- `list`, `chain`, and `connect` label a CA certificate that uses an ECDSA P-256 key as `p256-ca`.
+- `list`, `chain`, and `connect -v` label a CA certificate that uses an ECDSA P-256 key as `p256-ca`.
 - `allowlist --check` previews what an allowlist would remove or distrust without changing the store and does not need a backup.
 - `allowlist --dry-run` previews the same changes only when the store has a backup, or when you also pass `--backup`.
 - `allowlist --backup` takes a backup before changing a store, and `restore` rolls it back.
