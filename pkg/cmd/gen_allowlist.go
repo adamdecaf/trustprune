@@ -86,6 +86,11 @@ func GenerateAllowlist(opts GenerateAllowlistOptions) error {
 	if err := file.CheckOutDestination(output); err != nil {
 		return file.OutWriteError(opts.Output, err)
 	}
+	// Report a missing --out directory before any scanning.
+	// #nosec G703 -- --out is the user-requested output path
+	if _, err := os.Stat(filepath.Dir(output)); err != nil {
+		return file.OutWriteError(opts.Output, err)
+	}
 
 	started := time.Now()
 	var stats *gen.ScanStats
