@@ -430,11 +430,12 @@ func (s offlineLinuxStore) regenerateDebian() error {
 	if err != nil {
 		return err
 	}
+	if err := checkDebianLinkNameCollisions(sources); err != nil {
+		return err
+	}
 	bundleRel := path.Join(etcRel, debianBundleName)
 	bundleLink := false
 	bundleMode := os.FileMode(0o644)
-	var bundleOld []byte
-	bundleOldReadable := false
 	if st, err := o.root.Lstat(bundleRel); err == nil && st.Mode()&os.ModeSymlink != 0 {
 		bundleLink = true
 		// Capture the mode of the symlink's target before any link
@@ -443,16 +444,6 @@ func (s offlineLinuxStore) regenerateDebian() error {
 		if target, rerr := o.resolve("/" + bundleRel); rerr == nil {
 			if tst, serr := o.root.Stat(target); serr == nil && tst.Mode().IsRegular() {
 				bundleMode = tst.Mode().Perm()
-				// Keep the current bundle content. If the symlink reaches
-				// its content through a certificate link that this rebuild
-				// removes, the symlink is replaced by a regular copy of
-				// that content before any link changes, so the old bundle
-				// stays readable until the new one is published.
-				if data, derr := o.readFile(target); derr == nil {
-					bundleOld, bundleOldReadable = data, true
-				} else {
-					return derr
-				}
 			}
 		} else if !errors.Is(rerr, os.ErrNotExist) && !errors.Is(rerr, ErrRootEscape) {
 			return rerr
@@ -471,31 +462,48 @@ func (s offlineLinuxStore) regenerateDebian() error {
 		}
 		bundle = append(bundle, data...)
 	}
+	// Decide whether to preserve a bundle symlink before any preflight,
+	// so the preflights model the directory the rebuild will produce. If
+	// the symlink reaches its content through a certificate link that this
+	// rebuild removes, it is replaced by a regular copy of that content
+	// before any link changes, so the old bundle stays readable until the
+	// new one is published. The old content is read only when preservation
+	// is needed; if it cannot be read, the symlink is left for the final
+	// replacement, as before.
+	preserveBundle := false
+	var bundleOld []byte
+	if bundleLink {
+		depends, err := o.bundleLinkDependsOnChanges(bundleRel, etcRel, sources, disabled)
+		if err != nil {
+			return err
+		}
+		if depends {
+			if target, rerr := o.resolve("/" + bundleRel); rerr == nil {
+				if data, derr := o.readFile(target); derr == nil {
+					preserveBundle, bundleOld = true, data
+				}
+			}
+		}
+	}
 	// Refuse hash-link conflicts before any link changes, so a refusal
 	// leaves /etc/ssl/certs and the bundle as they were.
-	if err := o.preflightRehash(etcRel, sources, disabled); err != nil {
+	if err := o.preflightRehash(etcRel, sources, disabled, preserveBundle); err != nil {
 		return err
 	}
 	// Refuse before any link changes when a selected source would stop
 	// resolving to the file read for the bundle once the link changes are
 	// applied, for example a source that is a symlink through a managed
 	// link this rebuild removes.
-	if err := o.preflightSources(etcRel, sources, disabled); err != nil {
+	if err := o.preflightSources(etcRel, sources, disabled, preserveBundle); err != nil {
 		return err
 	}
-	if bundleLink && bundleOldReadable {
-		depends, err := o.bundleLinkDependsOnChanges(bundleRel, etcRel, sources, disabled)
-		if err != nil {
+	if preserveBundle {
+		if err := o.writeFileAtomicMode(bundleRel, bundleOld, bundleMode); err != nil {
 			return err
 		}
-		if depends {
-			if err := o.writeFileAtomicMode(bundleRel, bundleOld, bundleMode); err != nil {
-				return err
-			}
-			bundleLink = false
-			if s.all != nil {
-				*s.all = bundleRel
-			}
+		bundleLink = false
+		if s.all != nil {
+			*s.all = bundleRel
 		}
 	}
 	if err := o.removeDisabledDebianLinks(etcRel, disabled); err != nil {
@@ -560,10 +568,27 @@ func (s offlineLinuxStore) regenerateDebian() error {
 	return nil
 }
 
+// checkDebianLinkNameCollisions refuses when two distinct selected sources
+// map to the same generated /etc/ssl/certs link name, for example
+// mozilla/My Root.crt and local/My_Root.crt, which both become My_Root.pem.
+// The bundle would hold both certificates, but the link could point to only
+// one of them.
+func checkDebianLinkNameCollisions(sources []debianSource) error {
+	byName := map[string]string{}
+	for _, src := range sources {
+		name := debianLinkName(src.guest)
+		if prev, ok := byName[name]; ok && prev != src.guest {
+			return fmt.Errorf("%s and %s both map to /%s/%s; refusing to rebuild", prev, src.guest, debianEtcCertDir, name)
+		}
+		byName[name] = src.guest
+	}
+	return nil
+}
+
 // modeledDebianLinks returns the certificate directory model that
 // preflightRehash uses: the directory after disabled links are removed and
 // source links are created.
-func (o *offlineRoot) modeledDebianLinks(etcRel string, sources []debianSource, disabled []string) (map[string]rootEntry, error) {
+func (o *offlineRoot) modeledDebianLinks(etcRel string, sources []debianSource, disabled []string, preserveBundle bool) (map[string]rootEntry, error) {
 	entries, err := o.readDir(etcRel)
 	if err != nil {
 		return nil, err
@@ -592,15 +617,23 @@ func (o *offlineRoot) modeledDebianLinks(etcRel string, sources []debianSource, 
 		}
 		model[name] = rootEntry{name: name, mode: fs.ModeSymlink, target: src.guest}
 	}
+	if preserveBundle {
+		// The bundle symlink is replaced by a regular copy of its content
+		// before the link changes.
+		model[debianBundleName] = rootEntry{name: debianBundleName}
+	}
 	return model, nil
 }
 
 // preflightSources checks that every selected source still resolves, after
-// the modeled link changes, to the file whose content was read for the
-// bundle.
-func (o *offlineRoot) preflightSources(etcRel string, sources []debianSource, disabled []string) error {
-	model, err := o.modeledDebianLinks(etcRel, sources, disabled)
+// the modeled link changes and the hash-link reconciliation, to the file
+// whose content was read for the bundle.
+func (o *offlineRoot) preflightSources(etcRel string, sources []debianSource, disabled []string, preserveBundle bool) error {
+	model, err := o.modeledDebianLinks(etcRel, sources, disabled, preserveBundle)
 	if err != nil {
+		return err
+	}
+	if err := o.rehashModel(etcRel, model, false); err != nil {
 		return err
 	}
 	for _, src := range sources {
@@ -627,7 +660,7 @@ func (o *offlineRoot) bundleLinkDependsOnChanges(bundleRel, etcRel string, sourc
 		}
 		return false, err
 	}
-	model, err := o.modeledDebianLinks(etcRel, sources, disabled)
+	model, err := o.modeledDebianLinks(etcRel, sources, disabled, false)
 	if err != nil {
 		return false, err
 	}
@@ -648,8 +681,8 @@ func (o *offlineRoot) bundleLinkDependsOnChanges(bundleRel, etcRel string, sourc
 // resolved against that modeled directory, so the preflight sees what the
 // rehash will see. The bundle is not modeled as changed: it is replaced
 // only after the rehash, so the rehash sees a bundle symlink as it is.
-func (o *offlineRoot) preflightRehash(etcRel string, sources []debianSource, disabled []string) error {
-	model, err := o.modeledDebianLinks(etcRel, sources, disabled)
+func (o *offlineRoot) preflightRehash(etcRel string, sources []debianSource, disabled []string, preserveBundle bool) error {
+	model, err := o.modeledDebianLinks(etcRel, sources, disabled, preserveBundle)
 	if err != nil {
 		return err
 	}
@@ -796,8 +829,17 @@ func (o *offlineRoot) rehashModel(etcRel string, model map[string]rootEntry, app
 	// resolveEntry resolves an entry of the modeled directory against the
 	// model, which can differ from the directory on disk during preflight.
 	resolveEntry := func(name string) (string, error) {
-		if _, ok := model[name]; !ok {
+		e, ok := model[name]
+		if !ok {
 			return "", fmt.Errorf("resolve %s: %w", name, os.ErrNotExist)
+		}
+		if !e.isSymlink() && name == debianBundleName {
+			// A preserved bundle is modeled as a regular file while the
+			// bundle path on disk is still the symlink. Read the content
+			// the symlink reaches.
+			if st, err := o.root.Lstat(path.Join(etcRel, name)); err == nil && st.Mode()&os.ModeSymlink != 0 {
+				return o.resolve("/" + path.Join(etcRel, name))
+			}
 		}
 		return o.resolveModeled("/"+path.Join(etcRel, name), etcRel, model)
 	}
@@ -941,6 +983,8 @@ func (o *offlineRoot) rehashModel(etcRel string, model map[string]rootEntry, app
 				if err := o.removeSymlinkOnly(path.Join(etcRel, l.name)); err != nil {
 					return err
 				}
+			} else if e, ok := model[l.name]; ok && e.isSymlink() {
+				delete(model, l.name)
 			}
 		}
 		for idx := 0; idx < n; idx++ {
@@ -968,6 +1012,8 @@ func (o *offlineRoot) rehashModel(etcRel string, model map[string]rootEntry, app
 				if err := o.root.Symlink(final[idx], p); err != nil {
 					return err
 				}
+			} else {
+				model[name] = rootEntry{name: name, mode: fs.ModeSymlink, target: final[idx]}
 			}
 		}
 	}

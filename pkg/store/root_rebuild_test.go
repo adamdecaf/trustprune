@@ -1127,3 +1127,169 @@ func TestOfflineRebuild_RefusesSourceThroughRemovedLink(t *testing.T) {
 	}
 	_, _ = a, b
 }
+
+func TestOfflineRebuild_UnreadableBundleSymlinkTargetNotFatal(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("symlinks and file permissions")
+	}
+	offlineHome(t)
+	// The bundle symlink points to an unreadable file that is not selected.
+	root, _, b := debianTestRoot(t)
+	secret := filepath.Join(root, "etc/ssl/private/secret.pem")
+	writeRootFile(t, root, "etc/ssl/private/secret.pem", []byte("unreadable"))
+	if err := os.Chmod(secret, 0); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(certs(root), "ca-certificates.crt")
+	if err := os.Remove(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../private/secret.pem", bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	st, err := os.Lstat(bundle)
+	if err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("bundle is not a regular file: %v", err)
+	}
+	_ = b
+
+	// The bundle symlink reaches an unreadable target through Local.pem,
+	// which the rebuild removes because Local is disabled. Preservation
+	// cannot read the content, so the rebuild falls back to replacing the
+	// symlink at the end.
+	root2, a2, b2 := debianTestRoot(t)
+	writeRootFile(t, root2, "etc/ca-certificates.conf", []byte("!mozilla/Local.crt\nmozilla/Example.crt\n"))
+	symlinkForTest(t, root2, "etc/ssl/certs/Local.pem", "/usr/share/ca-certificates/mozilla/Local.crt")
+	if err := os.Chmod(filepath.Join(root2, "usr/share/ca-certificates/mozilla/Local.crt"), 0); err != nil {
+		t.Fatal(err)
+	}
+	bundle2 := filepath.Join(certs(root2), "ca-certificates.crt")
+	if err := os.Remove(bundle2); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("Local.pem", bundle2); err != nil {
+		t.Fatal(err)
+	}
+	if err := regenerateInRoot(t, root2); err != nil {
+		t.Fatalf("regenerateDebian with unreadable dependent bundle target: %v", err)
+	}
+	st, err = os.Lstat(bundle2)
+	if err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("bundle is not a regular file: %v", err)
+	}
+	if err := os.Chmod(bundle2, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(bundle2)
+	if err != nil || !bytes.Equal(bytes.TrimSpace(got), bytes.TrimSpace(b2)) {
+		t.Errorf("bundle should hold only Example")
+	}
+	_ = a2
+}
+
+func TestOfflineRebuild_PreservedBundleConflictRefusesBeforeChanges(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	// ca-certificates.crt -> Local.pem -> Local.crt, Local disabled. The
+	// bundle is preserved as a regular copy holding Local, so rehash needs
+	// Local's hash link, and 17306e7d.0 is a regular file.
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("!mozilla/Local.crt\nmozilla/Example.crt\n"))
+	symlinkForTest(t, root, "etc/ssl/certs/Local.pem", "/usr/share/ca-certificates/mozilla/Local.crt")
+	bundle := filepath.Join(certs(root), "ca-certificates.crt")
+	if err := os.Remove(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("Local.pem", bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(certs(root), "17306e7d.0"), []byte("occupied"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotRootTree(t, root)
+	err := regenerateInRoot(t, root)
+	if err == nil || !strings.Contains(err.Error(), "not a symlink") {
+		t.Fatalf("regenerateDebian = %v, want hash link conflict", err)
+	}
+	after := snapshotRootTree(t, root)
+	for p, v := range before {
+		if after[p] != v {
+			t.Errorf("refused rebuild changed %s", p)
+		}
+	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			t.Errorf("refused rebuild created %s", p)
+		}
+	}
+}
+
+func TestOfflineRebuild_RefusesSourceThroughRenumberedHashLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	// Example.crt is a symlink to 17306e7d.1 -> Local.pem. Local's bucket
+	// ends with one link, so rehash removes 17306e7d.1 and creates
+	// 17306e7d.0, and Example.crt would dangle.
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("mozilla/Local.crt\nmozilla/Example.crt\n"))
+	symlinkForTest(t, root, "etc/ssl/certs/Local.pem", "/usr/share/ca-certificates/mozilla/Local.crt")
+	symlinkForTest(t, root, "etc/ssl/certs/17306e7d.1", "Local.pem")
+	ex := filepath.Join(root, "usr/share/ca-certificates/mozilla/Example.crt")
+	if err := os.Remove(ex); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/ssl/certs/17306e7d.1", ex); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotRootTree(t, root)
+	err := regenerateInRoot(t, root)
+	if err == nil || !strings.Contains(err.Error(), "would no longer resolve") {
+		t.Fatalf("regenerateDebian = %v, want refusal for the source through 17306e7d.1", err)
+	}
+	after := snapshotRootTree(t, root)
+	for p, v := range before {
+		if after[p] != v {
+			t.Errorf("refused rebuild changed %s", p)
+		}
+	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			t.Errorf("refused rebuild created %s", p)
+		}
+	}
+}
+
+func TestOfflineRebuild_RefusesDuplicateGeneratedLinkName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	// mozilla/My Root.crt and local/My_Root.crt both map to My_Root.pem.
+	writeRootFile(t, root, "usr/share/ca-certificates/mozilla/My Root.crt", a)
+	writeRootFile(t, root, "usr/local/share/ca-certificates/My_Root.crt", b)
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("mozilla/My Root.crt\nmozilla/Example.crt\n"))
+	before := snapshotRootTree(t, root)
+	err := regenerateInRoot(t, root)
+	if err == nil || !strings.Contains(err.Error(), "both map to") {
+		t.Fatalf("regenerateDebian = %v, want refusal for duplicate link name", err)
+	}
+	after := snapshotRootTree(t, root)
+	for p, v := range before {
+		if after[p] != v {
+			t.Errorf("refused rebuild changed %s", p)
+		}
+	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			t.Errorf("refused rebuild created %s", p)
+		}
+	}
+}
