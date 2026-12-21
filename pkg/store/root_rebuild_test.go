@@ -853,3 +853,156 @@ func TestOfflineRebuild_PreflightRefusesConflictThroughAlias(t *testing.T) {
 		}
 	}
 }
+
+func TestOfflineRebuild_BundleSymlinkChainDanglingAfterRehash(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	// ca-certificates.crt -> Local.pem -> Local.crt, and Local is disabled.
+	// The rebuild removes Local.pem, so the bundle symlink dangles and the
+	// rehash removes it before the bundle is written.
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("!mozilla/Local.crt\nmozilla/Example.crt\n"))
+	symlinkForTest(t, root, "etc/ssl/certs/Local.pem", "/usr/share/ca-certificates/mozilla/Local.crt")
+	bundle := filepath.Join(certs(root), "ca-certificates.crt")
+	if err := os.Remove(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("Local.pem", bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	st, err := os.Lstat(bundle)
+	if err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("bundle is not a regular file: %v", err)
+	}
+	got, _ := os.ReadFile(bundle)
+	if !bytes.Equal(bytes.TrimSpace(got), bytes.TrimSpace(b)) {
+		t.Errorf("bundle should hold only Example")
+	}
+	if src, err := os.ReadFile(filepath.Join(root, "usr/share/ca-certificates/mozilla/Local.crt")); err != nil || !bytes.Equal(src, a) {
+		t.Errorf("Local.crt changed: %v", err)
+	}
+	entries, _ := os.ReadDir(certs(root))
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".trustprune-tmp-") {
+			t.Errorf("temporary file %s left behind", e.Name())
+		}
+	}
+}
+
+func TestOfflineRebuild_BundleSymlinkKeepsTargetMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks and modes")
+	}
+	offlineHome(t)
+	root, a, _ := debianTestRoot(t)
+	src := filepath.Join(root, "usr/share/ca-certificates/mozilla/Local.crt")
+	if err := os.Chmod(src, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(certs(root), "ca-certificates.crt")
+	if err := os.Remove(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/usr/share/ca-certificates/mozilla/Local.crt", bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	st, err := os.Lstat(bundle)
+	if err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("bundle is not a regular file: %v", err)
+	}
+	if st.Mode().Perm() != 0o640 {
+		t.Errorf("bundle mode = %o, want 640 from the symlink target", st.Mode().Perm())
+	}
+	if sst, _ := os.Stat(src); sst.Mode().Perm() != 0o640 {
+		t.Errorf("Local.crt mode = %o, want 640", sst.Mode().Perm())
+	}
+	if got, _ := os.ReadFile(src); !bytes.Equal(got, a) {
+		t.Errorf("Local.crt changed")
+	}
+}
+
+func TestOfflineRebuild_SameInstanceReadsReplacedBundle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	// The bundle is a symlink to Local.crt, and Local is disabled, so the
+	// new bundle holds only Example.
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("!mozilla/Local.crt\nmozilla/Example.crt\n"))
+	bundle := filepath.Join(certs(root), "ca-certificates.crt")
+	if err := os.Remove(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/usr/share/ca-certificates/mozilla/Local.crt", bundle); err != nil {
+		t.Fatal(err)
+	}
+	s, err := PlatformInRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = CloseOfflineRoot(s) }()
+	ls := s.(offlineLinuxStore)
+	before, err := ls.List(nil)
+	if err != nil || len(before) != 1 || !bytes.Equal(before[0].Raw, pemCertificates(a)[0].Raw) {
+		t.Fatalf("List before rebuild = %d certs, %v; want Local", len(before), err)
+	}
+	if err := ls.regenerateDebian(); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	after, err := ls.List(nil)
+	if err != nil {
+		t.Fatalf("List after rebuild: %v", err)
+	}
+	if len(after) != 1 || !bytes.Equal(after[0].Raw, pemCertificates(b)[0].Raw) {
+		t.Errorf("List after rebuild returned %d certs, want only Example", len(after))
+	}
+	info := ls.GetInfo()
+	if info == nil || filepath.Clean(info.Path) != filepath.Clean(bundle) {
+		t.Errorf("GetInfo path = %+v, want %s", info, bundle)
+	}
+	if src, _ := os.ReadFile(filepath.Join(root, "usr/share/ca-certificates/mozilla/Local.crt")); !bytes.Equal(src, a) {
+		t.Errorf("Local.crt changed")
+	}
+}
+
+func TestOfflineRebuild_BangKeepsUnrelatedLinkWithNormalizedName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	// "My Root.crt" is disabled; its normalized link name is My_Root.pem.
+	// My_Root.pem belongs to the unlisted mozilla/My_Root.crt instead.
+	writeRootFile(t, root, "usr/share/ca-certificates/mozilla/My Root.crt", a)
+	writeRootFile(t, root, "usr/share/ca-certificates/mozilla/My_Root.crt", b)
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("!mozilla/My Root.crt\nmozilla/Example.crt\n"))
+	symlinkForTest(t, root, "etc/ssl/certs/My_Root.pem", "/usr/share/ca-certificates/mozilla/My_Root.crt")
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	target, err := os.Readlink(filepath.Join(certs(root), "My_Root.pem"))
+	if err != nil || target != "/usr/share/ca-certificates/mozilla/My_Root.crt" {
+		t.Errorf("My_Root.pem = %q, %v; want the unlisted My_Root.crt link kept", target, err)
+	}
+
+	// The disabled certificate's own normalized link is still removed.
+	root2, a2, _ := debianTestRoot(t)
+	writeRootFile(t, root2, "usr/share/ca-certificates/mozilla/My Root.crt", a2)
+	writeRootFile(t, root2, "etc/ca-certificates.conf", []byte("!mozilla/My Root.crt\nmozilla/Example.crt\n"))
+	symlinkForTest(t, root2, "etc/ssl/certs/My_Root.pem", "/usr/share/ca-certificates/mozilla/My Root.crt")
+	if err := regenerateInRoot(t, root2); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(certs(root2), "My_Root.pem")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("normalized link of the disabled certificate remains: %v", err)
+	}
+}

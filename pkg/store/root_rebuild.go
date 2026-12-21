@@ -48,7 +48,7 @@ var errRootP11KitLayout = errors.New("--root write operations support the Debian
 // debianLayout reports whether s is a Debian-style offline Linux store that
 // offline writes can update, and returns an error for other layouts.
 func (s offlineLinuxStore) debianLayout() error {
-	if s.blocklistGuest != "" || strings.HasPrefix(s.all, "etc/pki/") || strings.HasPrefix(s.all, "etc/ca-certificates/") {
+	if s.blocklistGuest != "" || strings.HasPrefix(s.bundlePath(), "etc/pki/") || strings.HasPrefix(s.bundlePath(), "etc/ca-certificates/") {
 		return errRootP11KitLayout
 	}
 	if s.dir == "" {
@@ -80,6 +80,15 @@ func (o *offlineRoot) writeFileAtomic(rel string, data []byte, mode os.FileMode)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	return o.writeFileAtomicMode(rel, data, mode)
+}
+
+// writeFileAtomicMode writes data to the relative path rel with mode, through
+// a temporary file in the same directory that is renamed over rel. It does
+// not follow a symlink at rel: the rename replaces the directory entry
+// itself, so a symlink at rel is replaced by the new regular file and its
+// target is left alone.
+func (o *offlineRoot) writeFileAtomicMode(rel string, data []byte, mode os.FileMode) error {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return err
@@ -258,9 +267,46 @@ func disabledDebianLinkNames(entry string) []string {
 	return names
 }
 
+// disabledLinkTargetMatches reports whether the symlink at link points to
+// the source of the disabled entry, directly or through other links. The
+// normalized name of a disabled certificate can be the managed link name of
+// a different certificate, for example "My_Root.pem" for both
+// "My Root.crt" and "My_Root.crt". Such a link is left alone unless it
+// points to the disabled certificate.
+func (o *offlineRoot) disabledLinkTargetMatches(link, etcRel, entry string) (bool, error) {
+	target, err := o.root.Readlink(link)
+	if err != nil {
+		return false, err
+	}
+	guest := strings.ReplaceAll(target, "\\", "/")
+	if !strings.HasPrefix(guest, "/") {
+		guest = "/" + path.Join(etcRel, guest)
+	}
+	want := path.Join("/"+debianCertsDir, entry)
+	if path.Clean(guest) == path.Clean(want) {
+		return true, nil
+	}
+	gotRel, err := o.resolve(guest)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrRootEscape) {
+			return false, nil
+		}
+		return false, err
+	}
+	wantRel, err := o.resolve(want)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrRootEscape) {
+			return false, nil
+		}
+		return false, err
+	}
+	return gotRel == wantRel, nil
+}
+
 // removeDisabledDebianLinks removes the symlinks named by
-// disabledDebianLinkNames for each disabled certificate. Only symlinks are
-// removed. A certificate that is also added later gets its link back.
+// disabledDebianLinkNames for each disabled certificate. Only symlinks
+// that point to the disabled certificate's source are removed. A
+// certificate that is also added later gets its link back.
 func (o *offlineRoot) removeDisabledDebianLinks(etcRel string, disabled []string) error {
 	for _, entry := range disabled {
 		for _, name := range disabledDebianLinkNames(entry) {
@@ -273,6 +319,13 @@ func (o *offlineRoot) removeDisabledDebianLinks(etcRel string, disabled []string
 				return err
 			}
 			if st.Mode()&os.ModeSymlink == 0 {
+				continue
+			}
+			match, err := o.disabledLinkTargetMatches(link, etcRel, entry)
+			if err != nil {
+				return err
+			}
+			if !match {
 				continue
 			}
 			if err := o.root.Remove(link); err != nil {
@@ -313,8 +366,19 @@ func (s offlineLinuxStore) regenerateDebian() error {
 	}
 	bundleRel := path.Join(etcRel, debianBundleName)
 	bundleLink := false
+	bundleMode := os.FileMode(0o644)
 	if st, err := o.root.Lstat(bundleRel); err == nil && st.Mode()&os.ModeSymlink != 0 {
 		bundleLink = true
+		// Capture the mode of the symlink's target before any link
+		// changes, so the replacement bundle keeps it. A dangling or
+		// unresolvable target falls back to 0644.
+		if target, rerr := o.resolve("/" + bundleRel); rerr == nil {
+			if tst, serr := o.root.Stat(target); serr == nil && tst.Mode().IsRegular() {
+				bundleMode = tst.Mode().Perm()
+			}
+		} else if !errors.Is(rerr, os.ErrNotExist) && !errors.Is(rerr, ErrRootEscape) {
+			return rerr
+		}
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -371,12 +435,17 @@ func (s offlineLinuxStore) regenerateDebian() error {
 	// leaves the previous bundle in place. Certificate links may already
 	// reflect the new configuration; rerunning the rebuild completes it.
 	if bundleLink {
-		// The bundle path is a symlink. Replace the link itself with the
-		// new bundle instead of writing through it, which could overwrite
-		// a CA source file it resolves to.
-		if err := o.root.Remove(bundleRel); err != nil {
+		// The bundle path was a symlink. Rename the new bundle over the
+		// link itself instead of writing through it, which could overwrite
+		// a CA source file it resolves to. The rename also succeeds when
+		// the rehash already removed the symlink because it dangled.
+		if err := o.writeFileAtomicMode(bundleRel, bundle, bundleMode); err != nil {
 			return err
 		}
+		if s.all != nil {
+			*s.all = bundleRel
+		}
+		return nil
 	}
 	return o.writeFileAtomic(bundleRel, bundle, 0o644)
 }
@@ -400,7 +469,13 @@ func (o *offlineRoot) preflightRehash(etcRel string, sources []debianSource, dis
 	for _, entry := range disabled {
 		for _, name := range disabledDebianLinkNames(entry) {
 			if e, ok := model[name]; ok && e.isSymlink() {
-				delete(model, name)
+				match, err := o.disabledLinkTargetMatches(path.Join(etcRel, name), etcRel, entry)
+				if err != nil {
+					return err
+				}
+				if match {
+					delete(model, name)
+				}
 			}
 		}
 	}
