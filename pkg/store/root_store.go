@@ -123,7 +123,45 @@ func platformInOpenRoot(o *offlineRoot) (Store, error) {
 		}
 		return s, nil
 	}
+	// A Debian/Ubuntu/Alpine root whose bundle is missing, for example
+	// after an interrupted rebuild removed a dangling bundle symlink
+	// before publishing the new bundle, can still be opened when its
+	// certificate directory and CA source directory exist, so a retry can
+	// recreate the bundle.
+	if s, ok := o.debianStoreWithoutBundle(); ok {
+		return s, nil
+	}
 	return nil, storeNotFound("linux", "CA bundle", o.path, "no known Linux CA store layout found in root")
+}
+
+// debianStoreWithoutBundle returns a Debian-style offline store for a root
+// with no readable bundle, when /etc/ssl/certs and
+// /usr/share/ca-certificates are directories and the root has no p11-kit
+// layout.
+func (o *offlineRoot) debianStoreWithoutBundle() (offlineLinuxStore, bool) {
+	isDir := func(guest string) (string, bool) {
+		rel, err := o.resolve(guest)
+		if err != nil {
+			return "", false
+		}
+		st, err := o.root.Stat(rel)
+		return rel, err == nil && st.IsDir()
+	}
+	for _, p11 := range []string{"/etc/pki/ca-trust", "/etc/ca-certificates"} {
+		if _, ok := isDir(p11); ok {
+			return offlineLinuxStore{}, false
+		}
+	}
+	etcRel, ok := isDir("/" + debianEtcCertDir)
+	if !ok {
+		return offlineLinuxStore{}, false
+	}
+	dirRel, ok := isDir("/" + debianCertsDir)
+	if !ok {
+		return offlineLinuxStore{}, false
+	}
+	allRel := path.Join(etcRel, debianBundleName)
+	return offlineLinuxStore{root: o, all: &allRel, dir: dirRel}, true
 }
 
 // ForAppInRoot opens app's trust store inside an offline root filesystem

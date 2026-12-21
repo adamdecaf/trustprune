@@ -447,6 +447,11 @@ func (s offlineLinuxStore) regenerateDebian() error {
 		if target, rerr := o.resolve("/" + bundleRel); rerr == nil {
 			if tst, serr := o.root.Stat(target); serr == nil && tst.Mode().IsRegular() {
 				bundleMode = tst.Mode().Perm()
+				if bundleMode&0o444 == 0 {
+					// An unreadable target, such as one with mode 0000,
+					// would make the published bundle unreadable too.
+					bundleMode = 0o644
+				}
 			}
 		} else if !errors.Is(rerr, os.ErrNotExist) && !errors.Is(rerr, ErrRootEscape) {
 			return rerr
