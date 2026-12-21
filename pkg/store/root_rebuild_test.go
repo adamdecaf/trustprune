@@ -636,3 +636,137 @@ func TestOfflineRebuild_RefusesRegularFileAtHashLink(t *testing.T) {
 		t.Errorf("regular file 17306e7d.0 was modified")
 	}
 }
+
+func TestOfflineRebuild_NoncanonicalHashLinkNameKeepsRegularFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("mozilla/Local.crt\n"))
+	symlinkForTest(t, root, "etc/ssl/certs/Local.pem", "/usr/share/ca-certificates/mozilla/Local.crt")
+	// Parsed as index 1, but named .01. The canonical .1 is a regular file.
+	symlinkForTest(t, root, "etc/ssl/certs/17306e7d.01", "Local.pem")
+	regular := filepath.Join(certs(root), "17306e7d.1")
+	if err := os.WriteFile(regular, []byte("keep me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	st, err := os.Lstat(regular)
+	if err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("regular 17306e7d.1 was removed or replaced: %v", err)
+	}
+	if got, _ := os.ReadFile(regular); string(got) != "keep me" {
+		t.Errorf("regular 17306e7d.1 changed: %q", got)
+	}
+	links := hashAndPemLinks(t, certs(root))
+	if links["17306e7d.0"] != "Local.pem" {
+		t.Errorf("links = %v, want 17306e7d.0 -> Local.pem", links)
+	}
+}
+
+func TestOfflineRebuild_HashLinkConflictRefusesBeforeChanges(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	// Example is disabled and still linked; Local is listed but not linked
+	// yet. 17306e7d.0 is a regular file, so creating Local's hash link fails.
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("mozilla/Local.crt\n!mozilla/Example.crt\n"))
+	symlinkForTest(t, root, "etc/ssl/certs/Example.pem", "/usr/share/ca-certificates/mozilla/Example.crt")
+	if err := os.WriteFile(filepath.Join(certs(root), "17306e7d.0"), []byte("occupied"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeRootFile(t, root, "etc/ssl/certs/ca-certificates.crt", append(append([]byte{}, a...), b...))
+	before := snapshotRootTree(t, root)
+	err := regenerateInRoot(t, root)
+	if err == nil || !strings.Contains(err.Error(), "not a symlink") {
+		t.Fatalf("regenerateDebian = %v, want hash link conflict", err)
+	}
+	after := snapshotRootTree(t, root)
+	for p, v := range before {
+		if after[p] != v {
+			t.Errorf("refused rebuild changed %s: %q -> %q", p, v, after[p])
+		}
+	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			t.Errorf("refused rebuild created %s", p)
+		}
+	}
+}
+
+func TestOfflineRebuild_BangRemovalOfNormalizedLinkName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	name := "My Root (1),x.crt"
+	writeRootFile(t, root, "usr/share/ca-certificates/mozilla/"+name, a)
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("mozilla/"+name+"\nmozilla/Example.crt\n"))
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatal(err)
+	}
+	links := hashAndPemLinks(t, certs(root))
+	if links["My_Root_=1=_x.pem"] == "" || links["17306e7d.0"] != "My_Root_=1=_x.pem" {
+		t.Fatalf("normalized link missing after install: %v", links)
+	}
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("!mozilla/"+name+"\nmozilla/Example.crt\n"))
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatal(err)
+	}
+	links = hashAndPemLinks(t, certs(root))
+	if _, ok := links["My_Root_=1=_x.pem"]; ok {
+		t.Errorf("normalized link of the disabled certificate remains: %v", links)
+	}
+	for n, target := range links {
+		if strings.HasPrefix(n, "17306e7d.") {
+			t.Errorf("hash link %s -> %s still indexes the disabled certificate", n, target)
+		}
+	}
+	got, _ := os.ReadFile(filepath.Join(certs(root), "ca-certificates.crt"))
+	if !bytes.Equal(bytes.TrimSpace(got), bytes.TrimSpace(b)) {
+		t.Errorf("bundle should hold only Example")
+	}
+}
+
+func TestOfflineRebuild_BundleSymlinkToSourceKeepsSource(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	bundle := filepath.Join(certs(root), "ca-certificates.crt")
+	if err := os.Remove(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/usr/share/ca-certificates/mozilla/Local.crt", bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	src, err := os.ReadFile(filepath.Join(root, "usr/share/ca-certificates/mozilla/Local.crt"))
+	if err != nil || !bytes.Equal(src, a) {
+		t.Fatalf("CA source Local.crt was overwritten: %v", err)
+	}
+	st, err := os.Lstat(bundle)
+	if err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("bundle is not a regular file: %v", err)
+	}
+	got, _ := os.ReadFile(bundle)
+	if !bytes.Equal(got, append(append([]byte{}, a...), b...)) {
+		t.Errorf("bundle does not hold Local and Example")
+	}
+	// A second rebuild stays stable.
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatal(err)
+	}
+	if src, _ := os.ReadFile(filepath.Join(root, "usr/share/ca-certificates/mozilla/Local.crt")); !bytes.Equal(src, a) {
+		t.Errorf("CA source Local.crt changed on the second rebuild")
+	}
+}
