@@ -439,6 +439,12 @@ func markUncounted(entries []backupTrustEntry) []backupTrustEntry {
 // keyed by its relative path and target (the backup copies the link). A missing
 // dir is an error unless missingOK.
 func treeTrustEntries(dir, label string, followLinks, missingOK bool, stateFor func(path string) string) ([]backupTrustEntry, error) {
+	return treeTrustEntriesExcept(dir, label, followLinks, missingOK, nil, stateFor)
+}
+
+// treeTrustEntriesExcept is treeTrustEntries and skips top-level entries of
+// dir whose names match skipTop, when skipTop is not nil.
+func treeTrustEntriesExcept(dir, label string, followLinks, missingOK bool, skipTop func(string) bool, stateFor func(path string) string) ([]backupTrustEntry, error) {
 	if _, err := os.Stat(dir); err != nil {
 		if missingOK && errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -468,6 +474,9 @@ func treeTrustEntries(dir, label string, followLinks, missingOK bool, stateFor f
 			return err
 		}
 		for _, e := range ents {
+			if skipTop != nil && d == dir && skipTop(e.Name()) {
+				continue
+			}
 			p := filepath.Join(d, e.Name())
 			rel, err := filepath.Rel(dir, p)
 			if err != nil {

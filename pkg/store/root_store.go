@@ -326,8 +326,11 @@ func (s offlineLinuxStore) backupTrustEntries() ([]backupTrustEntry, error) {
 		}
 	}
 	var out []backupTrustEntry
-	err := s.root.walkTree(s.dir, "", blocklistRel, &out)
-	return out, err
+	if err := s.root.walkTree(s.dir, "", blocklistRel, &out); err != nil {
+		return nil, err
+	}
+	local, conf, err := s.backupExtraEntries()
+	return append(append(out, local...), conf...), err
 }
 
 // backupContentEntries hashes a backup Backup made with the same rules as
@@ -344,12 +347,25 @@ func (s offlineLinuxStore) backupContentEntries(backup string) ([]backupTrustEnt
 			}
 		}
 	}
-	return treeTrustEntries(backup, "", false, false, func(p string) string {
+	var scanSkip func(string) bool
+	if has, err := debianBackupHasSidecars(backup); err != nil {
+		return nil, err
+	} else if has {
+		// Skip the sidecars that record the other trust sources; they
+		// are hashed separately below.
+		scanSkip = isDebianBackupSidecar
+	}
+	out, err := treeTrustEntriesExcept(backup, "", false, false, scanSkip, func(p string) string {
 		if underSlashDir(p, backup, blocklistRel) {
 			return "distrusted"
 		}
 		return "trusted"
 	})
+	if err != nil {
+		return nil, err
+	}
+	local, conf, err := debianBackupExtraContentEntries(backup)
+	return append(append(out, local...), conf...), err
 }
 
 func underSlashDir(p, base, rel string) bool {
@@ -427,7 +443,10 @@ func (s offlineLinuxStore) Backup() error {
 	}
 	return publishOfflineBackup(ns, func(dir string) error {
 		if s.dir != "" {
-			return s.root.mirrorDir(s.dir, dir)
+			if err := s.root.mirrorDir(s.dir, dir); err != nil {
+				return err
+			}
+			return s.writeBackupExtras(dir)
 		}
 		return s.root.copyFile(s.bundlePath(), filepath.Join(dir, path.Base(s.bundlePath())))
 	})

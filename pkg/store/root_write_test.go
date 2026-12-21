@@ -127,15 +127,18 @@ func TestOfflineRootWrite_AddAndRestore(t *testing.T) {
 		}
 	})
 	// Example is in the restored source directory but not listed in
-	// /etc/ca-certificates.conf, so it stays untrusted. The backup mirrors
-	// /usr/share/ca-certificates only, as on the host, so the added local
-	// certificate stays and is bundled again.
+	// /etc/ca-certificates.conf, so it stays untrusted. The backup also
+	// records /usr/local/share/ca-certificates, so the added local
+	// certificate is removed again.
 	got := map[string]bool{}
 	for _, c := range bundleCerts(t, root) {
 		got[certutil.GetHexSHA256Fingerprint(*c)] = true
 	}
-	if !got[fingerprintOf(t, a)] || got[fingerprintOf(t, b)] || !got[fp] || len(got) != 2 {
-		t.Fatalf("bundle after restore has Local=%v Example=%v added=%v (%d certs); want Local and the added local cert", got[fingerprintOf(t, a)], got[fingerprintOf(t, b)], got[fp], len(got))
+	if !got[fingerprintOf(t, a)] || got[fingerprintOf(t, b)] || got[fp] || len(got) != 1 {
+		t.Fatalf("bundle after restore has Local=%v Example=%v added=%v (%d certs); want only Local", got[fingerprintOf(t, a)], got[fingerprintOf(t, b)], got[fp], len(got))
+	}
+	if _, err := os.Stat(filepath.Join(root, "usr/local/share/ca-certificates", fp+".crt")); !os.IsNotExist(err) {
+		t.Errorf("added local certificate still present after restore: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "usr/share/ca-certificates/mozilla/Example.crt")); err != nil {
 		t.Errorf("Example.crt not restored to the source directory: %v", err)
@@ -158,9 +161,22 @@ func TestOfflineRootWrite_MatchesUpdateCaCertificates(t *testing.T) {
 	if err := copyTreeForTest(root, ref); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(tool, "--sysroot", ref, "--fresh") //nolint:gosec // test reference tool
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("update-ca-certificates --sysroot failed: %v: %s", err, out)
+	// Point the tool at the reference tree with the per-path options.
+	// Ubuntu's update-ca-certificates has no --sysroot: it prints its usage
+	// and exits 0, leaving the tree unchanged.
+	cmd := exec.Command(tool, "--fresh", //nolint:gosec // test reference tool
+		"--certsconf", filepath.Join(ref, "etc/ca-certificates.conf"),
+		"--certsdir", filepath.Join(ref, "usr/share/ca-certificates"),
+		"--localcertsdir", filepath.Join(ref, "usr/local/share/ca-certificates"),
+		"--etccertsdir", filepath.Join(ref, "etc/ssl/certs"),
+		"--hooksdir", filepath.Join(ref, "etc/ca-certificates/update.d"),
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Skipf("update-ca-certificates on the reference tree failed: %v: %s", err, out)
+	}
+	if !strings.Contains(string(out), "Updating certificates in") {
+		t.Skipf("update-ca-certificates did not process the reference tree: %s", out)
 	}
 	// Restore from the backup of the unchanged root regenerates the bundle
 	// and links from the same inputs update-ca-certificates used.
@@ -192,7 +208,7 @@ func TestOfflineRootWrite_MatchesUpdateCaCertificates(t *testing.T) {
 			t.Errorf("link %s missing; update-ca-certificates made it -> %s", name, target)
 			continue
 		}
-		// --sysroot writes absolute targets inside the sysroot.
+		// The tool writes absolute targets inside the reference tree.
 		if strings.HasPrefix(target, ref) {
 			target = strings.TrimPrefix(target, ref)
 			target = "/" + strings.TrimLeft(target, "/")

@@ -535,7 +535,7 @@ func (s offlineLinuxStore) regenerateDebian() error {
 				return err
 			}
 		}
-		if err := o.root.Symlink(src.guest, link); err != nil {
+		if err := o.symlinkGuest(src.guest, link); err != nil {
 			return err
 		}
 	}
@@ -1017,7 +1017,7 @@ func (o *offlineRoot) rehashModel(etcRel string, model map[string]rootEntry, app
 				return err
 			}
 			if apply {
-				if err := o.root.Symlink(final[idx], p); err != nil {
+				if err := o.symlinkGuest(final[idx], p); err != nil {
 					return err
 				}
 			} else {
@@ -1132,6 +1132,14 @@ func (o *offlineRoot) debianCAFiles(dir string) ([]debianCAFile, error) {
 					return err
 				}
 			case e.isSymlink():
+				// A symlink to a directory, such as alias -> mozilla, is
+				// not a certificate file. Directories inside the tree are
+				// walked on their own.
+				if resolved, err := o.resolve("/" + child); err == nil {
+					if st, serr := o.root.Stat(resolved); serr == nil && st.IsDir() {
+						continue
+					}
+				}
 				out = append(out, debianCAFile{rel: child, isLink: true, linkText: e.target})
 			case e.mode.IsRegular():
 				out = append(out, debianCAFile{rel: child})
@@ -1167,6 +1175,17 @@ func (s offlineLinuxStore) Remove(al allowlist.Allowlist) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	// Only certificates that are currently trusted count as pending
+	// removals: selected configuration entries and local certificates.
+	// Certificates that are disabled or not listed are already untrusted.
+	trusted := map[string]bool{}
+	sources, _, err := s.debianTrustedSources()
+	if err != nil {
+		return err
+	}
+	for _, src := range sources {
+		trusted[src.rel] = true
+	}
 	for _, d := range dirs {
 		files, err := o.debianCAFiles(d)
 		if err != nil {
@@ -1195,12 +1214,15 @@ func (s offlineLinuxStore) Remove(al allowlist.Allowlist) error {
 			}
 			parsed := certutil.ParsePEMResult(data)
 			kept, removed := parsed.KeepMatching(al.Matches)
+			if !trusted[target] {
+				continue
+			}
+			keptCerts = append(keptCerts, kept.Certs...)
+			removedCerts = append(removedCerts, removed...)
 			if len(removed) == 0 {
 				continue
 			}
 			items = append(items, item{rel: target, kept: kept})
-			keptCerts = append(keptCerts, kept.Certs...)
-			removedCerts = append(removedCerts, removed...)
 		}
 	}
 	if finishAllowlist(al, "linux", o.abs(s.dir), keptCerts, removedCerts, nil, []string{"then regenerate the bundle in the root"}, nil) {
@@ -1285,10 +1307,23 @@ func (o *offlineRoot) mkdirAll(guest string, mode os.FileMode) error {
 	return nil
 }
 
-// Restore replaces the CA source directory in the root with the contents of
-// an offline backup of this root, then regenerates the bundle and links
-// in-process. The replacement is built in a sibling directory and swapped
-// in, so a failed copy leaves the live directory untouched.
+// restoreEntry is one directory or file in the root that Restore replaces.
+// guest is its guest path. src is the host path copied into it, or "" when
+// the backup records that it did not exist.
+type restoreEntry struct {
+	guest string
+	src   string
+	dir   bool
+}
+
+// Restore replaces the CA source directories in the root
+// (/usr/share/ca-certificates and, when the backup records it,
+// /usr/local/share/ca-certificates) and /etc/ca-certificates.conf with the
+// contents of an offline backup of this root, then regenerates the bundle
+// and links in-process. Each replacement is built beside its target and
+// swapped in under a name unique to this run. If any step fails, every
+// entry already swapped, and /etc/ssl/certs, is put back, so a failed
+// restore leaves the root as it was.
 func (s offlineLinuxStore) Restore(where string) error {
 	if err := s.debianLayout(); err != nil {
 		return err
@@ -1308,34 +1343,267 @@ func (s offlineLinuxStore) Restore(where string) error {
 	if err := offlineLinuxBackupHasFiles(dir, o.abs(s.dir)); err != nil {
 		return err
 	}
+	entries := []restoreEntry{{guest: s.dir, src: dir, dir: true}}
+	if _, err := os.Lstat(filepath.Join(dir, debianBackupLocalName)); err == nil {
+		entries = append(entries, restoreEntry{guest: debianLocalDir, src: filepath.Join(dir, debianBackupLocalName), dir: true})
+	} else if _, err := os.Lstat(filepath.Join(dir, debianBackupLocalAbsent)); err == nil {
+		entries = append(entries, restoreEntry{guest: debianLocalDir, dir: true})
+	}
+	if _, err := os.Lstat(filepath.Join(dir, debianBackupConfName)); err == nil {
+		entries = append(entries, restoreEntry{guest: debianCertsConf, src: filepath.Join(dir, debianBackupConfName)})
+	} else if _, err := os.Lstat(filepath.Join(dir, debianBackupConfAbsent)); err == nil {
+		entries = append(entries, restoreEntry{guest: debianCertsConf})
+	}
 	if DryRun() {
 		reportDryRun("restore", "linux", o.abs(s.dir), "then regenerate the bundle in the root")
 		return nil
 	}
-	parent := path.Dir(s.dir)
-	tmp := path.Join(parent, path.Base(s.dir)+".restore-tmp")
-	aside := path.Join(parent, path.Base(s.dir)+".restore-old")
-	_ = o.root.RemoveAll(tmp)
-	if err := mirrorHostDirIntoRoot(dir, o, tmp); err != nil {
-		_ = o.root.RemoveAll(tmp)
+
+	suffix, err := restoreRunSuffix()
+	if err != nil {
 		return err
 	}
-	_ = o.root.RemoveAll(aside)
-	if err := o.root.Rename(s.dir, aside); err != nil {
-		_ = o.root.RemoveAll(tmp)
-		return err
+	// Snapshot /etc/ssl/certs before regeneration can change it.
+	certsSnap := ""
+	snapMode := os.FileMode(0o755)
+	if certsRel, cerr := o.resolve("/etc/ssl/certs"); cerr == nil {
+		if st, serr := o.root.Stat(certsRel); serr == nil && st.IsDir() {
+			certsSnap = path.Join(path.Dir(certsRel), ".certs.restore-snapshot-"+suffix)
+			_ = o.root.RemoveAll(certsSnap)
+			if lst, lerr := o.root.Lstat(certsRel); lerr == nil {
+				snapMode = lst.Mode().Perm()
+			}
+			if err := copyRootDir(o, certsRel, certsSnap); err != nil {
+				_ = o.root.RemoveAll(certsSnap)
+				return err
+			}
+			// The snapshot must stay movable and removable even when the
+			// live directory is not writable.
+			if err := o.root.Chmod(certsSnap, snapMode|0o700); err != nil {
+				_ = o.root.RemoveAll(certsSnap)
+				return err
+			}
+			defer func() { _ = o.root.RemoveAll(certsSnap) }()
+		}
+	} else if !errors.Is(cerr, os.ErrNotExist) {
+		return cerr
 	}
-	if err := o.root.Rename(tmp, s.dir); err != nil {
-		_ = o.root.RemoveAll(tmp)
-		_ = o.root.Rename(aside, s.dir)
-		return err
+
+	var swapped []*restoreSwap
+	rollback := func(cause error) error {
+		var problems []string
+		if certsSnap != "" {
+			if err := restoreCertsSnapshot(o, certsSnap, suffix, snapMode); err != nil {
+				problems = append(problems, err.Error())
+			}
+		}
+		for i := len(swapped) - 1; i >= 0; i-- {
+			if err := swapped[i].undo(o); err != nil {
+				problems = append(problems, err.Error())
+			}
+		}
+		if len(problems) > 0 {
+			return fmt.Errorf("%w; rolling back the restore also failed, so the root may be partly restored: %s", cause, strings.Join(problems, "; "))
+		}
+		return cause
+	}
+
+	for _, e := range entries {
+		sw, err := stageRestoreEntry(o, e, suffix)
+		if err != nil {
+			return rollback(err)
+		}
+		if sw == nil {
+			continue
+		}
+		swapped = append(swapped, sw)
 	}
 	if err := s.regenerateDebian(); err != nil {
-		_ = o.root.RemoveAll(s.dir)
-		_ = o.root.Rename(aside, s.dir)
+		return rollback(err)
+	}
+	for _, sw := range swapped {
+		if sw.aside != "" {
+			_ = o.root.RemoveAll(sw.aside)
+		}
+	}
+	return nil
+}
+
+func restoreRunSuffix() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// restoreSwap records one entry Restore replaced so it can be undone.
+type restoreSwap struct {
+	live     string // resolved relative path of the live entry
+	aside    string // where the previous contents were moved, or "" if none existed
+	replaced bool   // whether the new contents were moved into place
+	created  bool   // whether live did not exist before
+}
+
+func (sw *restoreSwap) undo(o *offlineRoot) error {
+	if sw.replaced || sw.created {
+		if err := o.root.RemoveAll(sw.live); err != nil {
+			if sw.aside != "" {
+				return fmt.Errorf("removing %s: %w (the previous contents are in %s)", o.abs(sw.live), err, o.abs(sw.aside))
+			}
+			return fmt.Errorf("removing %s: %w", o.abs(sw.live), err)
+		}
+	}
+	if sw.aside != "" {
+		if err := o.root.Rename(sw.aside, sw.live); err != nil {
+			return fmt.Errorf("moving %s back to %s: %w (the previous contents are in %s)", o.abs(sw.aside), o.abs(sw.live), err, o.abs(sw.aside))
+		}
+	}
+	return nil
+}
+
+// stageRestoreEntry builds the restored contents of e beside it and swaps
+// them in. It returns nil when there is nothing to change.
+func stageRestoreEntry(o *offlineRoot, e restoreEntry, suffix string) (*restoreSwap, error) {
+	live, err := o.resolve("/" + e.guest)
+	exists := true
+	if errors.Is(err, os.ErrNotExist) {
+		exists = false
+		live = e.guest
+		if e.src == "" {
+			return nil, nil
+		}
+		if err := o.mkdirAll("/"+path.Dir(e.guest), 0o755); err != nil {
+			return nil, err
+		}
+		if parent, perr := o.resolve("/" + path.Dir(e.guest)); perr == nil {
+			live = path.Join(parent, path.Base(e.guest))
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	parent := path.Dir(live)
+	base := path.Base(live)
+	tmp := path.Join(parent, "."+base+".restore-tmp-"+suffix)
+	aside := path.Join(parent, "."+base+".restore-old-"+suffix)
+	sw := &restoreSwap{live: live, created: !exists}
+
+	if e.src != "" {
+		_ = o.root.RemoveAll(tmp)
+		if e.dir {
+			err = mirrorHostDirIntoRootExcept(e.src, o, tmp, isDebianBackupSidecar)
+		} else {
+			var data []byte
+			data, err = os.ReadFile(e.src) //nolint:gosec // a trustprune backup file
+			if err == nil {
+				err = o.root.WriteFile(tmp, data, 0o644)
+			}
+		}
+		if err != nil {
+			_ = o.root.RemoveAll(tmp)
+			return nil, err
+		}
+	}
+	if exists {
+		if err := o.root.Rename(live, aside); err != nil {
+			_ = o.root.RemoveAll(tmp)
+			return nil, err
+		}
+		sw.aside = aside
+	}
+	if e.src != "" {
+		if err := o.root.Rename(tmp, live); err != nil {
+			_ = o.root.RemoveAll(tmp)
+			if sw.aside != "" {
+				if rerr := o.root.Rename(sw.aside, live); rerr != nil {
+					return sw, fmt.Errorf("%w; moving %s back to %s: %w (the previous contents are in %s)", err, o.abs(sw.aside), o.abs(live), rerr, o.abs(sw.aside))
+				}
+				sw.aside = ""
+			}
+			return nil, err
+		}
+	}
+	sw.replaced = e.src != ""
+	return sw, nil
+}
+
+// copyRootDir copies the directory src inside the root to dst inside the
+// root, keeping symlinks as symlinks.
+func copyRootDir(o *offlineRoot, src, dst string) error {
+	st, err := o.root.Stat(src)
+	if err != nil {
 		return err
 	}
-	return o.root.RemoveAll(aside)
+	if err := o.root.Mkdir(dst, st.Mode().Perm()|0o700); err != nil {
+		return err
+	}
+	entries, err := o.readDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		s := path.Join(src, e.name)
+		d := path.Join(dst, e.name)
+		switch {
+		case e.isSymlink():
+			if err := o.symlinkGuest(e.target, d); err != nil {
+				return err
+			}
+		case e.isDir():
+			if err := copyRootDir(o, s, d); err != nil {
+				return err
+			}
+		case e.mode.IsRegular():
+			// readDir reports only the type bits, so read the permissions
+			// from the entry itself.
+			fst, err := o.root.Lstat(s)
+			if err != nil {
+				return err
+			}
+			data, err := o.readFile(s)
+			if err != nil {
+				return err
+			}
+			if err := o.root.WriteFile(d, data, fst.Mode().Perm()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// restoreCertsSnapshot puts /etc/ssl/certs back to the snapshot taken
+// before Restore regenerated it.
+func restoreCertsSnapshot(o *offlineRoot, snap, suffix string, snapMode os.FileMode) error {
+	live := path.Dir(snap)
+	certs := path.Join(live, "certs")
+	if rel, err := o.resolve("/etc/ssl/certs"); err == nil {
+		certs = rel
+	}
+	aside := path.Join(live, ".certs.restore-failed-"+suffix)
+	_ = o.root.RemoveAll(aside)
+	moved := false
+	if _, err := o.root.Lstat(certs); err == nil {
+		if err := o.root.Rename(certs, aside); err != nil {
+			return fmt.Errorf("restoring /etc/ssl/certs: %w (the snapshot is in %s)", err, o.abs(snap))
+		}
+		moved = true
+	}
+	if err := o.root.Rename(snap, certs); err != nil {
+		if moved {
+			_ = o.root.Rename(aside, certs)
+		}
+		return fmt.Errorf("restoring /etc/ssl/certs: %w (the snapshot is in %s)", err, o.abs(snap))
+	}
+	if err := o.root.Chmod(certs, snapMode); err != nil {
+		return fmt.Errorf("restoring the mode of /etc/ssl/certs: %w", err)
+	}
+	if moved {
+		// Removing the replaced directory needs write permission on it.
+		_ = o.root.Chmod(aside, 0o700)
+		_ = o.root.RemoveAll(aside)
+	}
+	return nil
 }
 
 // offlineLinuxBackupHasFiles is the portable form of linuxBackupHasFiles,
@@ -1357,6 +1625,9 @@ func offlineLinuxBackupHasFiles(dir, dst string) error {
 		if info.IsDir() || isBackupSourceRecordName(info.Name()) {
 			return nil
 		}
+		if filepath.Dir(path) == filepath.Clean(dir) && isDebianBackupSidecar(info.Name()) {
+			return nil
+		}
 		found = true
 		return filepath.SkipAll
 	})
@@ -1373,6 +1644,12 @@ func offlineLinuxBackupHasFiles(dir, dst string) error {
 // directory dst inside the root. Symlinks in the backup are recreated as
 // symlinks with the same link text.
 func mirrorHostDirIntoRoot(src string, o *offlineRoot, dst string) error {
+	return mirrorHostDirIntoRootExcept(src, o, dst, nil)
+}
+
+// mirrorHostDirIntoRootExcept is mirrorHostDirIntoRoot and skips top-level
+// entries whose names match skip.
+func mirrorHostDirIntoRootExcept(src string, o *offlineRoot, dst string, skip func(string) bool) error {
 	st, err := os.Stat(src)
 	if err != nil {
 		return err
@@ -1385,6 +1662,9 @@ func mirrorHostDirIntoRoot(src string, o *offlineRoot, dst string) error {
 		return err
 	}
 	for _, e := range entries {
+		if skip != nil && skip(e.Name()) {
+			continue
+		}
 		s := filepath.Join(src, e.Name())
 		d := path.Join(dst, e.Name())
 		switch {
@@ -1393,7 +1673,7 @@ func mirrorHostDirIntoRoot(src string, o *offlineRoot, dst string) error {
 			if err != nil {
 				return err
 			}
-			if err := o.root.Symlink(target, d); err != nil {
+			if err := o.symlinkGuest(target, d); err != nil {
 				return err
 			}
 		case e.IsDir():
@@ -1503,6 +1783,11 @@ func (s offlineOpenSSLStore) Restore(where string) error {
 	data, err := os.ReadFile(bundle) //nolint:gosec // a trustprune backup file
 	if err != nil {
 		return fmt.Errorf("openssl backup %s: %w", src, err)
+	}
+	// Refuse a backup recorded for a different PEM bundle in the root,
+	// unless --force is set, as the host openssl store does.
+	if err := checkOpenSSLBackupSource(src, o.abs(s.path), true, ForceRestore()); err != nil {
+		return err
 	}
 	certs, err := certutil.ParsePEM(data)
 	if err != nil || len(certs) == 0 {
