@@ -1006,3 +1006,124 @@ func TestOfflineRebuild_BangKeepsUnrelatedLinkWithNormalizedName(t *testing.T) {
 		t.Errorf("normalized link of the disabled certificate remains: %v", err)
 	}
 }
+
+func TestOfflineRebuild_BangKeepsLinkThroughDirectorySymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	// My_Root.crt is disabled. The unlisted mozilla/sub/My_Root.crt is
+	// reached through alias -> sub, so alias/../My_Root.crt names
+	// mozilla/My_Root.crt lexically but leads to mozilla/sub/My_Root.crt.
+	writeRootFile(t, root, "usr/share/ca-certificates/mozilla/My_Root.crt", a)
+	writeRootFile(t, root, "usr/share/ca-certificates/mozilla/sub/My_Root.crt", b)
+	if err := os.MkdirAll(filepath.Join(root, "usr/share/ca-certificates/mozilla/sub/nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("sub/nested", filepath.Join(root, "usr/share/ca-certificates/mozilla/alias")); err != nil {
+		t.Fatal(err)
+	}
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("!mozilla/My_Root.crt\nmozilla/Example.crt\n"))
+	symlinkForTest(t, root, "etc/ssl/certs/My_Root.pem", "/usr/share/ca-certificates/mozilla/alias/../My_Root.crt")
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	if target, err := os.Readlink(filepath.Join(certs(root), "My_Root.pem")); err != nil || target != "/usr/share/ca-certificates/mozilla/alias/../My_Root.crt" {
+		t.Errorf("My_Root.pem = %q, %v; want the unrelated link kept", target, err)
+	}
+
+	// A dangling link that leads to the disabled source is still removed.
+	root2, a2, _ := debianTestRoot(t)
+	writeRootFile(t, root2, "etc/ca-certificates.conf", []byte("!mozilla/Local.crt\nmozilla/Example.crt\n"))
+	symlinkForTest(t, root2, "etc/ssl/certs/Local.pem", "/usr/share/ca-certificates/mozilla/Local.crt")
+	if err := os.Remove(filepath.Join(root2, "usr/share/ca-certificates/mozilla/Local.crt")); err != nil {
+		t.Fatal(err)
+	}
+	_ = a2
+	if err := regenerateInRoot(t, root2); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(certs(root2), "Local.pem")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("dangling link of the disabled certificate remains: %v", err)
+	}
+}
+
+func TestOfflineRebuild_RetryAfterMissingBundleUpdatesStorePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("!mozilla/Local.crt\nmozilla/Example.crt\n"))
+	bundle := filepath.Join(certs(root), "ca-certificates.crt")
+	if err := os.Remove(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/usr/share/ca-certificates/mozilla/Local.crt", bundle); err != nil {
+		t.Fatal(err)
+	}
+	s, err := PlatformInRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = CloseOfflineRoot(s) }()
+	ls := s.(offlineLinuxStore)
+	// An earlier attempt removed the dangling bundle symlink and stopped
+	// before publishing the new bundle.
+	if err := os.Remove(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := ls.regenerateDebian(); err != nil {
+		t.Fatalf("retry regenerateDebian: %v", err)
+	}
+	after, err := ls.List(nil)
+	if err != nil {
+		t.Fatalf("List after retry: %v", err)
+	}
+	if len(after) != 1 || !bytes.Equal(after[0].Raw, pemCertificates(b)[0].Raw) {
+		t.Errorf("List after retry returned %d certs, want only Example", len(after))
+	}
+	if info := ls.GetInfo(); info == nil || filepath.Clean(info.Path) != filepath.Clean(bundle) {
+		t.Errorf("GetInfo path = %+v, want %s", info, bundle)
+	}
+	if src, _ := os.ReadFile(filepath.Join(root, "usr/share/ca-certificates/mozilla/Local.crt")); !bytes.Equal(src, a) {
+		t.Errorf("Local.crt changed")
+	}
+}
+
+func TestOfflineRebuild_RefusesSourceThroughRemovedLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	// Example.crt is listed but is a symlink through Local.pem, which the
+	// rebuild removes because Local is disabled.
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("!mozilla/Local.crt\nmozilla/Example.crt\n"))
+	symlinkForTest(t, root, "etc/ssl/certs/Local.pem", "/usr/share/ca-certificates/mozilla/Local.crt")
+	ex := filepath.Join(root, "usr/share/ca-certificates/mozilla/Example.crt")
+	if err := os.Remove(ex); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/ssl/certs/Local.pem", ex); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotRootTree(t, root)
+	err := regenerateInRoot(t, root)
+	if err == nil || !strings.Contains(err.Error(), "would no longer resolve") {
+		t.Fatalf("regenerateDebian = %v, want refusal for the source through Local.pem", err)
+	}
+	after := snapshotRootTree(t, root)
+	for p, v := range before {
+		if after[p] != v {
+			t.Errorf("refused rebuild changed %s", p)
+		}
+	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			t.Errorf("refused rebuild created %s", p)
+		}
+	}
+	_, _ = a, b
+}
