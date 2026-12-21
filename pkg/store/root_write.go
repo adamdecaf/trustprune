@@ -1484,25 +1484,25 @@ func (s offlineLinuxStore) Restore(where string) error {
 	if certsRel, cerr := o.resolve("/etc/ssl/certs"); cerr == nil {
 		if st, serr := o.root.Stat(certsRel); serr == nil && st.IsDir() {
 			certsSnap = path.Join(path.Dir(certsRel), ".certs.restore-snapshot-"+suffix)
-			_ = o.root.RemoveAll(certsSnap)
+			_ = removeRootTree(o, certsSnap)
 			if lst, lerr := o.root.Lstat(certsRel); lerr == nil {
 				snapMode = lst.Mode().Perm()
 			}
 			if err := copyRootDir(o, certsRel, certsSnap); err != nil {
-				_ = o.root.RemoveAll(certsSnap)
+				_ = removeRootTree(o, certsSnap)
 				return err
 			}
 			// The snapshot must stay movable and removable even when the
 			// live directory is not writable.
 			if err := o.root.Chmod(certsSnap, snapMode|0o700); err != nil {
-				_ = o.root.RemoveAll(certsSnap)
+				_ = removeRootTree(o, certsSnap)
 				return err
 			}
 			// A failed rollback of /etc/ssl/certs names the snapshot in
 			// its error, so the snapshot is kept for manual recovery.
 			defer func() {
 				if !keepCertsSnap {
-					_ = o.root.RemoveAll(certsSnap)
+					_ = removeRootTree(o, certsSnap)
 				}
 			}()
 		}
@@ -1744,8 +1744,7 @@ func restoreCertsSnapshot(o *offlineRoot, snap, suffix string, snapMode os.FileM
 	// which can itself fail on a directory that is not writable.
 	if certs := certsDirForSnapshot(o, snap); certs != "" {
 		if same, err := sameRootDir(o, certs, snap); err == nil && same {
-			_ = o.root.Chmod(snap, 0o700)
-			return o.root.RemoveAll(snap)
+			return removeRootTree(o, snap)
 		}
 	}
 	certs := path.Join(live, "certs")
@@ -2067,21 +2066,40 @@ func sameRootDir(o *offlineRoot, a, b string) (bool, error) {
 // replacement. Restore names the aside copy
 // .<name>.restore-old-<suffix> beside the entry. When the live entry is
 // missing and exactly one such aside copy exists, it is moved back. When
-// the live entry exists, leftover aside copies are from completed swaps
-// and are removed. Call it while holding the root write lock.
+// the live entry exists, leftover aside copies are kept, because a failed
+// rollback can leave the replacement live and the original aside. Call it
+// while holding the root write lock.
 func (s offlineLinuxStore) recoverInterruptedRestore() error {
 	o := s.root
 	for _, guest := range []string{debianCertsDir, debianLocalDir, debianCertsConf} {
-		parentGuest := path.Dir(guest)
-		parent, err := o.resolve("/" + parentGuest)
+		parent, base := path.Dir(guest), path.Base(guest)
+		gparent, err := o.resolve("/" + parent)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			return err
 		}
-		base := path.Base(guest)
-		entries, err := o.readDir(parent)
+		live := path.Join(gparent, base)
+		if st, lerr := o.root.Lstat(live); lerr == nil && st.Mode()&os.ModeSymlink != 0 {
+			// A replacement entry is resolved through its final symlink,
+			// so its aside copy sits beside the link target.
+			if target, terr := o.resolveGuestLink(live); terr != nil {
+				return terr
+			} else if target != "" {
+				parent, base = path.Dir(target), path.Base(target)
+			}
+		} else if lerr != nil && !errors.Is(lerr, os.ErrNotExist) {
+			return lerr
+		}
+		rparent, err := o.resolve("/" + parent)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		entries, err := o.readDir(rparent)
 		if err != nil {
 			return err
 		}
@@ -2089,19 +2107,20 @@ func (s offlineLinuxStore) recoverInterruptedRestore() error {
 		var asides []string
 		for _, e := range entries {
 			if strings.HasPrefix(e.name, prefix) {
-				asides = append(asides, path.Join(parent, e.name))
+				asides = append(asides, path.Join(rparent, e.name))
 			}
 		}
 		if len(asides) == 0 {
 			continue
 		}
-		live := path.Join(parent, base)
+		live = path.Join(rparent, base)
 		_, lerr := o.root.Lstat(live)
 		switch {
 		case lerr == nil:
-			for _, a := range asides {
-				_ = o.root.RemoveAll(a)
-			}
+			// A live entry does not prove the restore committed: a failed
+			// rollback can leave the replacement live and the original
+			// aside. Keep the aside copies for the operator.
+			fmt.Fprintf(os.Stderr, "store/linux: keeping %s, left aside by an earlier restore; remove it once %s is verified\n", strings.Join(asides, ", "), o.abs(live))
 		case errors.Is(lerr, os.ErrNotExist):
 			if len(asides) > 1 {
 				return fmt.Errorf("%s is missing and %d copies moved aside by interrupted restores exist (%s); move the right one back to %s", o.abs(live), len(asides), strings.Join(asides, ", "), o.abs(live))
@@ -2112,6 +2131,73 @@ func (s offlineLinuxStore) recoverInterruptedRestore() error {
 			fmt.Fprintf(os.Stderr, "store/linux: recovered %s from %s, left by an interrupted restore\n", o.abs(live), o.abs(asides[0]))
 		default:
 			return lerr
+		}
+	}
+	return nil
+}
+
+// resolveGuestLink returns the root-relative path a symlink at rel names,
+// with the link's own parent directories resolved. It returns "" when the
+// link target escapes the root or cannot be placed.
+func (o *offlineRoot) resolveGuestLink(rel string) (string, error) {
+	target, err := o.root.Readlink(rel)
+	if err != nil {
+		return "", err
+	}
+	if filepath.VolumeName(target) != "" {
+		return "", nil
+	}
+	tSlash := strings.ReplaceAll(target, "\\", "/")
+	guest := "/" + tSlash
+	if !strings.HasPrefix(tSlash, "/") {
+		guest = "/" + path.Join(path.Dir(rel), tSlash)
+	}
+	parent, err := o.resolve(path.Dir(guest))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		if errors.Is(err, ErrRootEscape) {
+			return "", nil
+		}
+		return "", err
+	}
+	return path.Join(parent, path.Base(guest)), nil
+}
+
+// removeRootTree removes the directory rel inside the root and everything in
+// it. Directories that are not writable, such as a nested 0555 directory
+// whose mode the snapshot kept, get owner write access first so their
+// entries can be removed.
+func removeRootTree(o *offlineRoot, rel string) error {
+	if st, err := o.root.Lstat(rel); err == nil && st.IsDir() {
+		_ = o.root.Chmod(rel, st.Mode().Perm()|0o700)
+		if entries, err := o.readDir(rel); err == nil {
+			for _, e := range entries {
+				if e.isDir() {
+					_ = makeRootDirsWritable(o, path.Join(rel, e.name))
+				}
+			}
+		}
+	}
+	return o.root.RemoveAll(rel)
+}
+
+func makeRootDirsWritable(o *offlineRoot, rel string) error {
+	st, err := o.root.Lstat(rel)
+	if err != nil {
+		return err
+	}
+	if err := o.root.Chmod(rel, st.Mode().Perm()|0o700); err != nil {
+		return err
+	}
+	entries, err := o.readDir(rel)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.isDir() {
+			_ = makeRootDirsWritable(o, path.Join(rel, e.name))
 		}
 	}
 	return nil

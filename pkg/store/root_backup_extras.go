@@ -174,12 +174,18 @@ func OfflineSourceDirs(s any) []string {
 	if !ok {
 		return nil
 	}
-	if ls.dir == "" {
-		return nil
+	var paths []string
+	if ls.dir != "" {
+		paths = append(paths, ls.root.abs(ls.dir))
 	}
-	return []string{
-		ls.root.abs(ls.dir),
-		filepath.Join(ls.root.path, filepath.FromSlash(debianLocalDir)),
-		filepath.Join(ls.root.path, filepath.FromSlash(debianCertsConf)),
+	// Resolve guest symlinks inside the root, so the paths name the files
+	// the root itself uses. A missing source keeps its unresolved path.
+	for _, guest := range []string{debianLocalDir, debianCertsConf} {
+		if rel, err := ls.root.resolve("/" + guest); err == nil {
+			paths = append(paths, ls.root.abs(rel))
+		} else {
+			paths = append(paths, filepath.Join(ls.root.path, filepath.FromSlash(guest)))
+		}
 	}
+	return paths
 }
