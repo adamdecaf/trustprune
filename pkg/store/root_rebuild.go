@@ -25,6 +25,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -383,9 +384,10 @@ func (s offlineLinuxStore) regenerateDebian() error {
 // preflightRehash checks, before regenerateDebian changes any link, that
 // the hash links it will create do not collide with a regular file or
 // directory. It models the link changes regenerateDebian makes first:
-// disabled links removed, source links created, dangling symlinks removed,
-// and a bundle symlink replaced by the bundle, which is modeled as the new
-// bundle content only through its name.
+// disabled links removed and source links created. Symlink chains are
+// resolved against that modeled directory, so the preflight sees what the
+// rehash will see. The bundle is not modeled as changed: it is replaced
+// only after the rehash, so the rehash sees a bundle symlink as it is.
 func (o *offlineRoot) preflightRehash(etcRel string, sources []debianSource, disabled []string) error {
 	entries, err := o.readDir(etcRel)
 	if err != nil {
@@ -410,6 +412,96 @@ func (o *offlineRoot) preflightRehash(etcRel string, sources []debianSource, dis
 		model[name] = rootEntry{name: name, mode: fs.ModeSymlink, target: src.guest}
 	}
 	return o.rehashModel(etcRel, model, false)
+}
+
+// resolveModeled resolves guestPath like resolve, but looks up entries of
+// the directory etcRel in model instead of on disk. The preflight model
+// differs from the directory: disabled links are removed and source links
+// are added. Following the disk would resolve a link such as
+// Alias.pem -> Local.pem through a Local.pem that the rebuild removes, or
+// miss a source link that the rebuild creates.
+func (o *offlineRoot) resolveModeled(guestPath, etcRel string, model map[string]rootEntry) (string, error) {
+	if strings.TrimSpace(guestPath) == "" {
+		return "", errors.New("empty path in root")
+	}
+	if filepath.VolumeName(guestPath) != "" {
+		return "", fmt.Errorf("path %s: %w %s", guestPath, ErrRootEscape, o.path)
+	}
+	remaining := splitGuestPath(guestPath)
+	var stack []string
+	hops := 0
+	rel := func() string {
+		if len(stack) == 0 {
+			return "."
+		}
+		return path.Join(stack...)
+	}
+	follow := func(cand, target string) error {
+		hops++
+		if hops > maxRootSymlinkHops {
+			return fmt.Errorf("resolve %s in root %s: too many symlink hops", guestPath, o.path)
+		}
+		if filepath.VolumeName(target) != "" {
+			return fmt.Errorf("symlink %s -> %s: %w %s", cand, target, ErrRootEscape, o.path)
+		}
+		tSlash := strings.ReplaceAll(target, "\\", "/")
+		if strings.HasPrefix(tSlash, "/") {
+			stack = nil
+		}
+		remaining = append(splitGuestPath(tSlash), remaining...)
+		return nil
+	}
+	for len(remaining) > 0 {
+		seg := remaining[0]
+		remaining = remaining[1:]
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if len(stack) == 0 {
+				return "", fmt.Errorf("path %s: %w %s", guestPath, ErrRootEscape, o.path)
+			}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		cand := path.Join(rel(), seg)
+		if path.Dir(cand) == etcRel {
+			e, ok := model[seg]
+			if !ok {
+				return "", fmt.Errorf("resolve %s in root %s: %w", guestPath, o.path, os.ErrNotExist)
+			}
+			if e.isSymlink() {
+				if err := follow(cand, e.target); err != nil {
+					return "", err
+				}
+				continue
+			}
+			if len(remaining) > 0 && !e.isDir() {
+				return "", fmt.Errorf("resolve %s in root %s: %s is not a directory", guestPath, o.path, cand)
+			}
+			stack = append(stack, seg)
+			continue
+		}
+		fi, err := o.root.Lstat(cand)
+		if err != nil {
+			return "", fmt.Errorf("resolve %s in root %s: %w", guestPath, o.path, err)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			target, err := o.root.Readlink(cand)
+			if err != nil {
+				return "", fmt.Errorf("readlink %s in root %s: %w", cand, o.path, err)
+			}
+			if err := follow(cand, target); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if len(remaining) > 0 && !fi.IsDir() {
+			return "", fmt.Errorf("resolve %s in root %s: %s is not a directory", guestPath, o.path, cand)
+		}
+		stack = append(stack, seg)
+	}
+	return rel(), nil
 }
 
 // hashLinkConflictError is returned when a hash link would replace a
@@ -459,22 +551,13 @@ func (o *offlineRoot) rehashModel(etcRel string, model map[string]rootEntry, app
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	// resolveEntry resolves an entry of the modeled directory. The model can
-	// differ from the directory on disk during preflight, so a modeled
-	// symlink is resolved from its modeled target.
+	// resolveEntry resolves an entry of the modeled directory against the
+	// model, which can differ from the directory on disk during preflight.
 	resolveEntry := func(name string) (string, error) {
-		e, ok := model[name]
-		if !ok {
+		if _, ok := model[name]; !ok {
 			return "", fmt.Errorf("resolve %s: %w", name, os.ErrNotExist)
 		}
-		if !e.isSymlink() {
-			return path.Join(etcRel, name), nil
-		}
-		t := strings.ReplaceAll(e.target, "\\", "/")
-		if strings.HasPrefix(t, "/") {
-			return o.resolve(t)
-		}
-		return o.resolve("/" + path.Join(etcRel, t))
+		return o.resolveModeled("/"+path.Join(etcRel, name), etcRel, model)
 	}
 
 	// Remove dangling symlinks, as update-ca-certificates does before

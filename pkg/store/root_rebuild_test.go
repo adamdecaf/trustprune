@@ -770,3 +770,86 @@ func TestOfflineRebuild_BundleSymlinkToSourceKeepsSource(t *testing.T) {
 		t.Errorf("CA source Local.crt changed on the second rebuild")
 	}
 }
+
+func TestOfflineRebuild_PreflightResolvesAliasOfDisabledLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	// Alias.pem -> Local.pem, and Local is disabled. The rebuild removes
+	// Local.pem, so Alias.pem dangles and is removed too. The regular file
+	// at Local's hash path is then not a conflict.
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("!mozilla/Local.crt\nmozilla/Example.crt\n"))
+	symlinkForTest(t, root, "etc/ssl/certs/Local.pem", "/usr/share/ca-certificates/mozilla/Local.crt")
+	symlinkForTest(t, root, "etc/ssl/certs/Alias.pem", "Local.pem")
+	// An absolute alias and a two-step chain through the disabled link.
+	symlinkForTest(t, root, "etc/ssl/certs/AbsAlias.pem", "/etc/ssl/certs/Local.pem")
+	symlinkForTest(t, root, "etc/ssl/certs/Chain.pem", "Alias.pem")
+	regular := filepath.Join(certs(root), "17306e7d.0")
+	if err := os.WriteFile(regular, []byte("occupied"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian refused a rebuild that succeeds: %v", err)
+	}
+	if st, err := os.Lstat(regular); err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("regular 17306e7d.0 was removed or replaced: %v", err)
+	}
+	if got, _ := os.ReadFile(regular); string(got) != "occupied" {
+		t.Errorf("regular 17306e7d.0 changed: %q", got)
+	}
+	for _, name := range []string{"Local.pem", "Alias.pem", "AbsAlias.pem", "Chain.pem"} {
+		if _, err := os.Lstat(filepath.Join(certs(root), name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s still present: %v", name, err)
+		}
+	}
+	links := hashAndPemLinks(t, certs(root))
+	if links["Example.pem"] == "" || links["ce100da1.0"] != "Example.pem" {
+		t.Errorf("links = %v, want Example.pem and ce100da1.0 -> Example.pem", links)
+	}
+	// A second rebuild is stable.
+	before := snapshotRootTree(t, root)
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatal(err)
+	}
+	after := snapshotRootTree(t, root)
+	for p, v := range before {
+		if after[p] != v {
+			t.Errorf("second rebuild changed %s: %q -> %q", p, v, after[p])
+		}
+	}
+}
+
+func TestOfflineRebuild_PreflightRefusesConflictThroughAlias(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	// Local is listed but Local.pem does not exist yet; only the relative
+	// alias Alias.pem -> Local.pem is present. The rebuild creates Local.pem,
+	// so Alias.pem resolves to Local and needs Local's hash link, which is
+	// a regular file. The refusal must come before any link changes.
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("mozilla/Local.crt\nmozilla/Example.crt\n"))
+	symlinkForTest(t, root, "etc/ssl/certs/Alias.pem", "Local.pem")
+	if err := os.WriteFile(filepath.Join(certs(root), "17306e7d.0"), []byte("occupied"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotRootTree(t, root)
+	err := regenerateInRoot(t, root)
+	if err == nil || !strings.Contains(err.Error(), "not a symlink") {
+		t.Fatalf("regenerateDebian = %v, want hash link conflict", err)
+	}
+	after := snapshotRootTree(t, root)
+	for p, v := range before {
+		if after[p] != v {
+			t.Errorf("refused rebuild changed %s: %q -> %q", p, v, after[p])
+		}
+	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			t.Errorf("refused rebuild created %s", p)
+		}
+	}
+}
