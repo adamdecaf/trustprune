@@ -1159,6 +1159,13 @@ func (o *offlineRoot) debianCAFiles(dir string) ([]debianCAFile, error) {
 // Remove applies al to the Debian-style CA source files in the root and
 // regenerates the bundle and links in-process.
 func (s offlineLinuxStore) Remove(al allowlist.Allowlist) error {
+	if !DryRun() {
+		unlock, err := lockOfflineRootWrites(s.root)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
 	if err := s.debianLayout(); err != nil {
 		return err
 	}
@@ -1251,6 +1258,11 @@ func (s offlineLinuxStore) Add(certs []*x509.Certificate) error {
 		reportDryRun("add certificates to", "linux", o.abs(s.dir), reportDryRunCerts("add", certs)...)
 		return nil
 	}
+	unlock, err := lockOfflineRootWrites(s.root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if len(certs) == 0 {
 		return nil
 	}
@@ -1358,6 +1370,11 @@ func (s offlineLinuxStore) Restore(where string) error {
 		reportDryRun("restore", "linux", o.abs(s.dir), "then regenerate the bundle in the root")
 		return nil
 	}
+	unlock, err := lockOfflineRootWrites(s.root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	suffix, err := restoreRunSuffix()
 	if err != nil {
@@ -1365,6 +1382,7 @@ func (s offlineLinuxStore) Restore(where string) error {
 	}
 	// Snapshot /etc/ssl/certs before regeneration can change it.
 	certsSnap := ""
+	keepCertsSnap := false
 	snapMode := os.FileMode(0o755)
 	if certsRel, cerr := o.resolve("/etc/ssl/certs"); cerr == nil {
 		if st, serr := o.root.Stat(certsRel); serr == nil && st.IsDir() {
@@ -1383,7 +1401,13 @@ func (s offlineLinuxStore) Restore(where string) error {
 				_ = o.root.RemoveAll(certsSnap)
 				return err
 			}
-			defer func() { _ = o.root.RemoveAll(certsSnap) }()
+			// A failed rollback of /etc/ssl/certs names the snapshot in
+			// its error, so the snapshot is kept for manual recovery.
+			defer func() {
+				if !keepCertsSnap {
+					_ = o.root.RemoveAll(certsSnap)
+				}
+			}()
 		}
 	} else if !errors.Is(cerr, os.ErrNotExist) {
 		return cerr
@@ -1393,7 +1417,8 @@ func (s offlineLinuxStore) Restore(where string) error {
 	rollback := func(cause error) error {
 		var problems []string
 		if certsSnap != "" {
-			if err := restoreCertsSnapshot(o, certsSnap, suffix, snapMode); err != nil {
+			if err := restoreCertsSnapshotFn(o, certsSnap, suffix, snapMode); err != nil {
+				keepCertsSnap = true
 				problems = append(problems, err.Error())
 			}
 		}
@@ -1574,6 +1599,10 @@ func copyRootDir(o *offlineRoot, src, dst string) error {
 
 // restoreCertsSnapshot puts /etc/ssl/certs back to the snapshot taken
 // before Restore regenerated it.
+// restoreCertsSnapshotFn is restoreCertsSnapshot; tests replace it to make
+// the rollback of /etc/ssl/certs fail.
+var restoreCertsSnapshotFn = restoreCertsSnapshot
+
 func restoreCertsSnapshot(o *offlineRoot, snap, suffix string, snapMode os.FileMode) error {
 	live := path.Dir(snap)
 	certs := path.Join(live, "certs")
@@ -1723,6 +1752,11 @@ func (s offlineOpenSSLStore) Add(certs []*x509.Certificate) error {
 		reportDryRunAdd("openssl", o.abs(s.path), add, present)
 		return nil
 	}
+	unlock, err := lockOfflineRootWrites(s.root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	reportAlreadyPresent(present)
 	if len(add) == 0 {
 		return nil
@@ -1735,6 +1769,13 @@ func (s offlineOpenSSLStore) Add(certs []*x509.Certificate) error {
 }
 
 func (s offlineOpenSSLStore) Remove(al allowlist.Allowlist) error {
+	if !DryRun() {
+		unlock, err := lockOfflineRootWrites(s.root)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
 	if err := s.opensslBundle(); err != nil {
 		return err
 	}
@@ -1797,5 +1838,10 @@ func (s offlineOpenSSLStore) Restore(where string) error {
 		reportDryRun("restore", "openssl", o.abs(s.path))
 		return nil
 	}
+	unlock, err := lockOfflineRootWrites(s.root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return o.writeFileAtomic(s.path, data, 0o644)
 }

@@ -15,12 +15,24 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
+
+// skipIfRoot skips a test that relies on chmod 0555 blocking writes, which
+// it does not when the test runs as root, as in FreeBSD CI.
+func skipIfRoot(t *testing.T) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("chmod 0555 does not block writes as root")
+	}
+}
 
 func skipOnWindowsSymlinks(t *testing.T) {
 	t.Helper()
@@ -215,6 +227,7 @@ func TestOfflineRootWrite_FailedRestoreRollsBackEverySource(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := snapshotRootTree(t, root)
+	skipIfRoot(t)
 	// Make /etc/ssl/certs unwritable so regeneration fails after the
 	// sources are swapped.
 	certs := rootPath(root, "etc/ssl/certs")
@@ -252,6 +265,7 @@ func TestOfflineRootWrite_RestoreRollbackReportsAsidePath(t *testing.T) {
 		t.Skipf("openOfflineRoot: %v", err)
 	}
 	defer func() { _ = o.root.Close() }()
+	skipIfRoot(t)
 	live := "usr/share/ca-certificates"
 	aside := "." + live[len("usr/share/"):] + ".restore-old-test"
 	if err := o.root.Rename(live, "usr/share/"+aside); err != nil {
@@ -307,4 +321,154 @@ func TestOfflineRootWrite_OpenSSLRestoreChecksRecordedSource(t *testing.T) {
 	if err := s.Restore(backup); err != nil {
 		t.Errorf("Restore --force: %v", err)
 	}
+}
+
+func TestOfflineRootWrite_FailedCertsRollbackKeepsSnapshot(t *testing.T) {
+	skipOnWindowsSymlinks(t)
+	skipIfRoot(t)
+	offlineHome(t)
+	root, _, b := debianTestRoot(t)
+	writeRootFile(t, root, "usr/local/share/ca-certificates/extra.crt", readTestdata(t, "lots.crt"))
+	var backup string
+	withLinuxRoot(t, root, func(s Store) {
+		var err error
+		backup, err = BackupWithPath(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := os.Remove(rootPath(root, "usr/share/ca-certificates/mozilla/Example.crt")); err != nil {
+		t.Fatal(err)
+	}
+	writeRootFile(t, root, "usr/local/share/ca-certificates/other.crt", b)
+	certs := rootPath(root, "etc/ssl/certs")
+	if err := os.Chmod(certs, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(certs, 0o755) }()
+	orig := restoreCertsSnapshotFn
+	restoreCertsSnapshotFn = func(o *offlineRoot, snap, suffix string, mode os.FileMode) error {
+		return errors.New("injected snapshot rollback failure; the snapshot is in " + o.abs(snap))
+	}
+	defer func() { restoreCertsSnapshotFn = orig }()
+	var rerr error
+	withLinuxRoot(t, root, func(s Store) {
+		rerr = s.Restore(backup)
+	})
+	_ = os.Chmod(certs, 0o755)
+	if rerr == nil || !strings.Contains(rerr.Error(), "injected snapshot rollback failure") {
+		t.Fatalf("Restore error = %v, want the injected rollback failure", rerr)
+	}
+	entries, err := os.ReadDir(rootPath(root, "etc/ssl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".certs.restore-snapshot-") {
+			kept++
+			if !strings.Contains(rerr.Error(), e.Name()) {
+				t.Errorf("error %v does not name the kept snapshot %s", rerr, e.Name())
+			}
+		}
+	}
+	if kept != 1 {
+		t.Errorf("found %d kept /etc/ssl/certs snapshots after a failed certs rollback, want 1", kept)
+	}
+}
+
+func TestOfflineRootWrite_OverlappingRestoresSerialize(t *testing.T) {
+	offlineHome(t)
+	root, _, b := debianTestRoot(t)
+	var oldBackup string
+	withLinuxRoot(t, root, func(s Store) {
+		var err error
+		oldBackup, err = BackupWithPath(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	// A newer state: Example removed from the sources.
+	if err := os.Remove(rootPath(root, "usr/share/ca-certificates/mozilla/Example.crt")); err != nil {
+		t.Fatal(err)
+	}
+	var newBackup string
+	withLinuxRoot(t, root, func(s Store) {
+		var err error
+		newBackup, err = BackupWithPath(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	_ = b
+
+	o, err := openOfflineRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockOfflineRootWrites(o)
+	_ = o.root.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotRootTree(t, root)
+
+	// While another writer holds the root lock, a restore waits and then
+	// fails cleanly instead of swapping the live directories.
+	oldWait := offlineRootLockWait
+	offlineRootLockWait = 200 * time.Millisecond
+	var rerr error
+	withLinuxRoot(t, root, func(s Store) {
+		rerr = s.Restore(oldBackup)
+	})
+	offlineRootLockWait = oldWait
+	if rerr == nil || !strings.Contains(rerr.Error(), "timed out waiting") {
+		t.Errorf("restore while the root is locked: %v, want a timeout", rerr)
+	}
+	after := snapshotRootTree(t, root)
+	for p, v := range before {
+		if after[p] != v {
+			t.Errorf("restore that could not take the lock changed %s", p)
+		}
+	}
+	unlock()
+
+	// Overlapping restores of two different backups both finish, one after
+	// the other, and the root ends as exactly one of the two backups.
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i, bk := range []string{oldBackup, newBackup} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s, err := PlatformInRoot(root)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			defer func() { _ = CloseOfflineRoot(s) }()
+			errs[i] = s.Restore(bk)
+		}()
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("overlapping restore %d: %v", i, err)
+		}
+	}
+	_, oldHasExample := snapshotRootTree(t, root)["usr/share/ca-certificates/mozilla/Example.crt"]
+	got := snapshotRootTree(t, root)
+	var want map[string]string
+	if oldHasExample {
+		withLinuxRoot(t, root, func(s Store) { _ = s.Restore(oldBackup) })
+	} else {
+		withLinuxRoot(t, root, func(s Store) { _ = s.Restore(newBackup) })
+	}
+	want = snapshotRootTree(t, root)
+	for p, v := range want {
+		if got[p] != v {
+			t.Errorf("after overlapping restores, %s differs from a single restore of the same backup", p)
+		}
+	}
+	assertNoRestoreLeftovers(t, root)
 }
