@@ -48,6 +48,23 @@ const (
 
 var errRootP11KitLayout = errors.New("--root write operations support the Debian/Ubuntu/Alpine layout only; this root uses a p11-kit layout (Fedora/RHEL or Arch), which needs update-ca-trust in the target")
 
+// redetectDebianDir finds /usr/share/ca-certificates again when the store
+// was opened while another writer had that directory swapped aside, so
+// s.dir was left empty. Call it while holding the root write lock. A
+// p11-kit layout is left alone.
+func (s *offlineLinuxStore) redetectDebianDir() {
+	if s.dir != "" || s.blocklistGuest != "" || strings.HasPrefix(s.bundlePath(), "etc/pki/") || strings.HasPrefix(s.bundlePath(), "etc/ca-certificates/") {
+		return
+	}
+	rel, err := s.root.resolve("/" + debianCertsDir)
+	if err != nil {
+		return
+	}
+	if st, err := s.root.root.Stat(rel); err == nil && st.IsDir() {
+		s.dir = rel
+	}
+}
+
 // debianLayout reports whether s is a Debian-style offline Linux store that
 // offline writes can update, and returns an error for other layouts.
 func (s offlineLinuxStore) debianLayout() error {
@@ -1165,6 +1182,7 @@ func (s offlineLinuxStore) Remove(al allowlist.Allowlist) error {
 			return err
 		}
 		defer unlock()
+		s.redetectDebianDir()
 	}
 	if err := s.debianLayout(); err != nil {
 		return err
@@ -1250,11 +1268,11 @@ func (s offlineLinuxStore) Remove(al allowlist.Allowlist) error {
 // Add writes each certificate to /usr/local/share/ca-certificates/<sha256>.crt
 // in the root and regenerates the bundle and links in-process.
 func (s offlineLinuxStore) Add(certs []*x509.Certificate) error {
-	if err := s.debianLayout(); err != nil {
-		return err
-	}
 	o := s.root
 	if DryRun() {
+		if err := s.debianLayout(); err != nil {
+			return err
+		}
 		reportDryRun("add certificates to", "linux", o.abs(s.dir), reportDryRunCerts("add", certs)...)
 		return nil
 	}
@@ -1263,6 +1281,10 @@ func (s offlineLinuxStore) Add(certs []*x509.Certificate) error {
 		return err
 	}
 	defer unlock()
+	s.redetectDebianDir()
+	if err := s.debianLayout(); err != nil {
+		return err
+	}
 	if len(certs) == 0 {
 		return nil
 	}
@@ -1337,9 +1359,6 @@ type restoreEntry struct {
 // entry already swapped, and /etc/ssl/certs, is put back, so a failed
 // restore leaves the root as it was.
 func (s offlineLinuxStore) Restore(where string) error {
-	if err := s.debianLayout(); err != nil {
-		return err
-	}
 	o := s.root
 	dir := where
 	if dir == "" {
@@ -1355,6 +1374,22 @@ func (s offlineLinuxStore) Restore(where string) error {
 	if err := offlineLinuxBackupHasFiles(dir, o.abs(s.dir)); err != nil {
 		return err
 	}
+	if DryRun() {
+		if err := s.debianLayout(); err != nil {
+			return err
+		}
+		reportDryRun("restore", "linux", o.abs(s.dir), "then regenerate the bundle in the root")
+		return nil
+	}
+	unlock, err := lockOfflineRootWrites(s.root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	s.redetectDebianDir()
+	if err := s.debianLayout(); err != nil {
+		return err
+	}
 	entries := []restoreEntry{{guest: s.dir, src: dir, dir: true}}
 	if _, err := os.Lstat(filepath.Join(dir, debianBackupLocalName)); err == nil {
 		entries = append(entries, restoreEntry{guest: debianLocalDir, src: filepath.Join(dir, debianBackupLocalName), dir: true})
@@ -1366,15 +1401,6 @@ func (s offlineLinuxStore) Restore(where string) error {
 	} else if _, err := os.Lstat(filepath.Join(dir, debianBackupConfAbsent)); err == nil {
 		entries = append(entries, restoreEntry{guest: debianCertsConf})
 	}
-	if DryRun() {
-		reportDryRun("restore", "linux", o.abs(s.dir), "then regenerate the bundle in the root")
-		return nil
-	}
-	unlock, err := lockOfflineRootWrites(s.root)
-	if err != nil {
-		return err
-	}
-	defer unlock()
 
 	suffix, err := restoreRunSuffix()
 	if err != nil {

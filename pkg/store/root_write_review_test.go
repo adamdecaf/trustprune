@@ -16,6 +16,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -575,5 +576,156 @@ func TestOfflineRootWrite_LockIsSharedAcrossHomeDirectories(t *testing.T) {
 	})
 	if _, err := os.Stat(rootPath(root, "usr/share/ca-certificates/mozilla/Example.crt")); err != nil {
 		t.Errorf("restore after release did not restore Example.crt: %v", err)
+	}
+}
+
+func TestOfflineRootWrite_RedetectsSourceDirAfterRacedOpen(t *testing.T) {
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	var backup string
+	withLinuxRoot(t, root, func(s Store) {
+		var err error
+		backup, err = BackupWithPath(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := os.Remove(rootPath(root, "usr/share/ca-certificates/mozilla/Example.crt")); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a store opened while another restore had the source
+	// directory swapped aside: it recorded no source directory.
+	opened, err := PlatformInRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = CloseOfflineRoot(opened) }()
+	ls, ok := opened.(offlineLinuxStore)
+	if !ok {
+		t.Fatalf("PlatformInRoot returned %T", opened)
+	}
+	if err := ls.Restore(backup); err != nil {
+		t.Fatalf("Restore with recorded source dir: %v", err)
+	}
+	if err := os.Remove(rootPath(root, "usr/share/ca-certificates/mozilla/Example.crt")); err != nil {
+		t.Fatal(err)
+	}
+	ls.dir = ""
+	if err := ls.Restore(backup); err != nil {
+		t.Fatalf("Restore after raced open: %v", err)
+	}
+	if _, err := os.Stat(rootPath(root, "usr/share/ca-certificates/mozilla/Example.crt")); err != nil {
+		t.Errorf("Example.crt not restored: %v", err)
+	}
+	ls.dir = ""
+	if err := ls.Add(nil); err != nil {
+		t.Errorf("Add after raced open: %v", err)
+	}
+	ls.dir = ""
+	if err := ls.Remove(allowlistOf(fingerprintOf(t, readTestdata(t, "localcert.pem")))); err != nil {
+		t.Errorf("Remove after raced open: %v", err)
+	}
+}
+
+// TestOfflineRootWrite_FailingRestoreHelperProcess runs a restore that fails
+// during regeneration, when TRUSTPRUNE_FAILING_RESTORE_HELPER names the root.
+func TestOfflineRootWrite_FailingRestoreHelperProcess(t *testing.T) {
+	root := os.Getenv("TRUSTPRUNE_FAILING_RESTORE_HELPER")
+	if root == "" {
+		t.Skip("helper process only")
+	}
+	s, err := PlatformInRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = CloseOfflineRoot(s) }()
+	if err := s.Restore(os.Getenv("TRUSTPRUNE_FAILING_RESTORE_BACKUP")); err == nil {
+		fmt.Println("restore unexpectedly succeeded")
+		os.Exit(3)
+	}
+	fmt.Println("restore failed as expected")
+}
+
+func TestOfflineRootWrite_WaitsForOtherProcessRollback(t *testing.T) {
+	skipOnWindowsSymlinks(t)
+	skipIfRoot(t)
+	offlineHome(t)
+	root, _, b := debianTestRoot(t)
+	writeRootFile(t, root, "usr/local/share/ca-certificates/extra.crt", readTestdata(t, "lots.crt"))
+	var backup string
+	withLinuxRoot(t, root, func(s Store) {
+		var err error
+		backup, err = BackupWithPath(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := os.Remove(rootPath(root, "usr/share/ca-certificates/mozilla/Example.crt")); err != nil {
+		t.Fatal(err)
+	}
+	writeRootFile(t, root, "usr/local/share/ca-certificates/other.crt", b)
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("mozilla/Local.crt\n"))
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatal(err)
+	}
+	rolledBack := snapshotRootTree(t, root)
+	certs := rootPath(root, "etc/ssl/certs")
+	if err := os.Chmod(certs, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(certs, 0o755) }()
+
+	// Hold the root lock here, start the helper's restore of the backup,
+	// which fails and rolls back once it gets the lock, and start this
+	// process's own restore, which waits too.
+	o, err := openOfflineRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockOfflineRootWrites(o)
+	_ = o.root.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestOfflineRootWrite_FailingRestoreHelperProcess$") //nolint:gosec // re-runs this test binary
+	otherHome := t.TempDir()
+	cmd.Env = append(os.Environ(), "TRUSTPRUNE_FAILING_RESTORE_HELPER="+root, "TRUSTPRUNE_FAILING_RESTORE_BACKUP="+backup, "HOME="+otherHome, "USERPROFILE="+otherHome)
+	if err := cmd.Start(); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	type result struct {
+		err error
+	}
+	local := make(chan result, 1)
+	go func() {
+		s, err := PlatformInRoot(root)
+		if err == nil {
+			defer func() { _ = CloseOfflineRoot(s) }()
+			err = s.Restore(backup)
+		}
+		local <- result{err}
+	}()
+	time.Sleep(500 * time.Millisecond)
+	unlock()
+	helperErr := cmd.Wait()
+	res := <-local
+	_ = os.Chmod(certs, 0o755)
+	if helperErr != nil {
+		t.Errorf("helper process: %v", helperErr)
+	}
+	if res.err == nil {
+		t.Errorf("restore in this process succeeded with an unwritable /etc/ssl/certs")
+	}
+	after := snapshotRootTree(t, root)
+	for p, v := range rolledBack {
+		if after[p] != v {
+			t.Errorf("after the failed restores, %s differs from the state before them", p)
+		}
+	}
+	for p := range after {
+		if _, ok := rolledBack[p]; !ok {
+			t.Errorf("after the failed restores, %s was left behind", p)
+		}
 	}
 }
