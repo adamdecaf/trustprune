@@ -158,10 +158,10 @@ func TestKeystoreCodec_RoundTrip(t *testing.T) {
 	lots := codecLotsCert(t)
 	type source struct {
 		name string
-		make func(format string) []byte
+		make func(t *testing.T, format string) []byte
 	}
 	sources := []source{
-		{"keytool", func(format string) []byte {
+		{"keytool", func(t *testing.T, format string) []byte {
 			keytoolPath(t)
 			p := filepath.Join(t.TempDir(), "cacerts")
 			keytoolImport(t, p, format, "changeit", "local", local)
@@ -172,7 +172,7 @@ func TestKeystoreCodec_RoundTrip(t *testing.T) {
 			}
 			return data
 		}},
-		{"encoder", func(format string) []byte {
+		{"encoder", func(t *testing.T, format string) []byte {
 			f := keystoreJKS
 			if format == "PKCS12" {
 				f = keystorePKCS12
@@ -183,7 +183,7 @@ func TestKeystoreCodec_RoundTrip(t *testing.T) {
 	for _, format := range []string{"JKS", "PKCS12"} {
 		for _, src := range sources {
 			t.Run(format+"/"+src.name, func(t *testing.T) {
-				data := src.make(format)
+				data := src.make(t, format)
 				want := keystoreJKS
 				if format == "PKCS12" {
 					want = keystorePKCS12
