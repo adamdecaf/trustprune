@@ -83,11 +83,14 @@ func writeToConfiguredOutput(cfg *Config, write func(io.Writer) error) error {
 // file, including when path is also the input file. On failure the destination
 // is left as it was and the temporary file is removed.
 func publishOutfile(path string, write func(io.Writer) error) error {
+	if err := file.CheckOutDestination(path); err != nil {
+		return err
+	}
 	dir := filepath.Dir(path)
 	// #nosec G304 -- -out is the user-requested output path; stage beside it so rename stays on one filesystem
 	tmp, err := os.CreateTemp(dir, ".trustprune-out-*")
 	if err != nil {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	tmpName := tmp.Name()
 	published := false
@@ -99,7 +102,7 @@ func publishOutfile(path string, write func(io.Writer) error) error {
 
 	if err := tmp.Chmod(file.TempFilePermissions); err != nil {
 		_ = tmp.Close()
-		return err
+		return file.OutWriteError(path, err)
 	}
 	writeErr := write(tmp)
 	closeErr := tmp.Close()
@@ -107,13 +110,13 @@ func publishOutfile(path string, write func(io.Writer) error) error {
 		return writeErr
 	}
 	if closeErr != nil {
-		return closeErr
+		return file.OutWriteError(path, closeErr)
 	}
 	// os.Rename replaces an existing file (Unix rename; Windows MoveFileEx
 	// with MOVEFILE_REPLACE_EXISTING). The destination is untouched until here.
 	// #nosec G304 -- -out is the user-requested output path
 	if err := os.Rename(tmpName, path); err != nil {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	published = true
 	return nil

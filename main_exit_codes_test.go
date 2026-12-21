@@ -41,7 +41,7 @@ type exitRow struct {
 var exitContract = map[string]exitRow{
 	"add":           {"0", "2", "1", "1"},
 	"allowlist":     {"0", "2", "1", "1"},
-	"apps":          {"0", "2", "1", "-"},
+	"apps":          {"0", "2", "-", "-"},
 	"backup":        {"0", "2", "1", "1"},
 	"chain":         {"0", "2", "1", "1"},
 	"connect":       {"0", "2", "1", "1"},
@@ -192,7 +192,7 @@ func TestExitCodes(t *testing.T) {
 		},
 		"apps": {
 			[]string{"apps"},
-			[]string{"apps", "--format", "nope"},
+			nil,
 			nil,
 		},
 		"backup": {

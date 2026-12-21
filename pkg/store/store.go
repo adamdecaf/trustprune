@@ -395,8 +395,16 @@ func getBackupParentDir() (string, error) {
 	return parent, nil
 }
 
-// backupParentDisplay is a user-facing path for dry-run previews.
+// backupParentDisplay is a user-facing path for dry-run previews. It is
+// the resolved backup parent, the same directory a real backup uses, so a
+// custom HOME or --root shows where the backup would go. When the home
+// directory is unavailable it falls back to the conventional location.
 func backupParentDisplay() string {
+	if uhome := file.HomeDir(); uhome != "" {
+		if parent := primaryBackupParent(uhome); parent != "" {
+			return parent
+		}
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return "~/Library/trustprune"

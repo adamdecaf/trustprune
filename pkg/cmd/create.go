@@ -25,6 +25,7 @@ import (
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"github.com/adamdecaf/trustprune/pkg/file"
 	"github.com/adamdecaf/trustprune/pkg/mobileconfig"
 	"github.com/adamdecaf/trustprune/pkg/store"
 )
@@ -385,11 +386,14 @@ func encodeCreatePEM(certs []*x509.Certificate) ([]byte, error) {
 // The bytes land in a sibling temp file and replace path only after the
 // write and chmod succeed, so a failure leaves an existing path untouched.
 func writeCreateFile(path string, body []byte) error {
+	if err := file.CheckOutDestination(path); err != nil {
+		return err
+	}
 	dir := filepath.Dir(path)
 	// #nosec G304 -- --out is the user-requested PEM path; stage beside it so rename stays on one filesystem
 	tmp, err := os.CreateTemp(dir, ".trustprune-create-*")
 	if err != nil {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	tmpName := tmp.Name()
 	published := false
@@ -400,20 +404,20 @@ func writeCreateFile(path string, body []byte) error {
 	}()
 	if _, err := tmp.Write(body); err != nil {
 		_ = tmp.Close()
-		return err
+		return file.OutWriteError(path, err)
 	}
 	// CreateTemp uses 0600, and umask would narrow a direct WriteFile.
 	// chmod after the bytes are written so the published file is 0644.
 	if err := tmp.Chmod(createFilePerm); err != nil { //nolint:gosec // G302: PEM CA bundles are world-readable by design
 		_ = tmp.Close()
-		return err
+		return file.OutWriteError(path, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	// #nosec G304 -- --out is the user-requested PEM path
 	if err := os.Rename(tmpName, path); err != nil {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	published = true
 	return nil

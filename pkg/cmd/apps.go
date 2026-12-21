@@ -32,6 +32,25 @@ func ListApps(format string) error {
 	return printApps(os.Stdout, store.DetectAndCacheStatuses(), format)
 }
 
+// AppsFormats lists the --format values apps accepts, besides the empty
+// default (terse output).
+const AppsFormats = "json, short"
+
+// KnownAppsFormat reports whether format is accepted by apps.
+func KnownAppsFormat(format string) bool {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "short", "json":
+		return true
+	}
+	return false
+}
+
+// UnknownAppsFormatError reports that format is not an apps output format
+// and lists the valid values.
+func UnknownAppsFormatError(format string) error {
+	return fmt.Errorf("unknown format %q (formats: %s)", format, AppsFormats)
+}
+
 func printApps(w io.Writer, statuses []store.Status, format string) error {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "", "short":
@@ -39,7 +58,7 @@ func printApps(w io.Writer, statuses []store.Status, format string) error {
 	case "json":
 		return printAppsJSON(w, statuses)
 	default:
-		return fmt.Errorf("unknown --format %q for apps; use the default terse output or --format json", format)
+		return UnknownAppsFormatError(format)
 	}
 }
 

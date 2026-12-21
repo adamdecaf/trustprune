@@ -69,6 +69,8 @@ func TestFile__sortFileInfos(t *testing.T) {
 		"home_test.go",
 		"home_unix.go",
 		"home_windows.go",
+		"outfile.go",
+		"outfile_test.go",
 		"sort.go",
 		"sort_test.go",
 	}

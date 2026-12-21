@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"github.com/adamdecaf/trustprune/pkg/file"
 )
 
 const (
@@ -75,11 +76,14 @@ func writeJavaTruststore(path, format string, certs []*x509.Certificate) error {
 	}
 	passFlags, extraEnv, pass := createStorepass()
 
+	if err := file.CheckOutDestination(path); err != nil {
+		return err
+	}
 	dir := filepath.Dir(path)
 	// #nosec G301 -- private scratch dir for PEM inputs; removed before return
 	work, err := os.MkdirTemp(dir, ".trustprune-create-certs-*")
 	if err != nil {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	defer func() { _ = os.RemoveAll(work) }()
 
@@ -89,15 +93,15 @@ func writeJavaTruststore(path, format string, certs []*x509.Certificate) error {
 	// #nosec G304 -- --out's directory is the user-requested destination
 	tmp, err := os.CreateTemp(dir, ".trustprune-create-*")
 	if err != nil {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	tmpName := tmp.Name()
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpName)
-		return err
+		return file.OutWriteError(path, err)
 	}
 	if err := os.Remove(tmpName); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	published := false
 	defer func() {
@@ -154,11 +158,11 @@ func writeJavaTruststore(path, format string, certs []*x509.Certificate) error {
 	// CreateTemp's placeholder was removed. keytool's umask may be tighter
 	// than 0644. CA truststores are public certificates, same as PEM bundles.
 	if err := os.Chmod(tmpName, createFilePerm); err != nil { //nolint:gosec // G302: truststores hold public CA certificates and are world-readable by design
-		return err
+		return file.OutWriteError(path, err)
 	}
 	// #nosec G304 -- --out is the user-requested truststore path
 	if err := os.Rename(tmpName, path); err != nil {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	published = true
 	return nil

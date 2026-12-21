@@ -33,6 +33,7 @@ import (
 	"github.com/adamdecaf/trustprune/pkg/allowlist/gen"
 	"github.com/adamdecaf/trustprune/pkg/allowlist/preset"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"github.com/adamdecaf/trustprune/pkg/file"
 	"github.com/adamdecaf/trustprune/pkg/store"
 )
 
@@ -179,7 +180,13 @@ func GenerateAllowlist(opts GenerateAllowlistOptions) error {
 	}
 
 	al := allowlist.FromCertificates(acc.GetCertificates())
-	return al.ToFile(output)
+	if err := file.CheckOutDestination(output); err != nil {
+		return err
+	}
+	if err := al.ToFile(output); err != nil {
+		return file.OutWriteError(opts.Output, err)
+	}
+	return nil
 }
 
 // writeAllowlistSummary prints the CA summary table. Columns are separated
