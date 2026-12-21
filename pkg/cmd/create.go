@@ -449,27 +449,74 @@ func createOutputOverlapsStore(storePath, out string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if storeCanon == outCanon {
-		return true, nil
-	}
-	st, err := os.Stat(storeCanon)
+	// Rename replaces the output entry itself, even when it is a symlink
+	// to somewhere else, so also compare the resolved output parent plus
+	// the unchanged basename. The store entry is compared the same way,
+	// because the store path may be a symlink that is replaced.
+	outEntry, err := createEntryPath(out)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
+		return false, err
+	}
+	storeEntry, err := createEntryPath(storePath)
+	if err != nil {
+		return false, err
+	}
+	// A store path that is itself a symlink is compared only as that
+	// entry. Resolving it on the host could follow a guest link to a file
+	// the root does not use.
+	storePaths := []string{storeCanon, storeEntry}
+	if fi, err := os.Lstat(storeEntry); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		storePaths = []string{storeEntry}
+	}
+	for _, sp := range storePaths {
+		for _, op := range []string{outCanon, outEntry} {
+			if sp == op {
+				return true, nil
+			}
 		}
-		return false, err
 	}
-	if !st.IsDir() {
-		return false, nil
+	for _, sp := range storePaths {
+		st, err := os.Stat(sp)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return false, err
+		}
+		if !st.IsDir() {
+			continue
+		}
+		for _, op := range []string{outCanon, outEntry} {
+			rel, err := filepath.Rel(sp, op)
+			if err != nil {
+				return false, err
+			}
+			if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				continue
+			}
+			return true, nil
+		}
 	}
-	rel, err := filepath.Rel(storeCanon, outCanon)
+	return false, nil
+}
+
+// createEntryPath returns the absolute path of the entry itself: its
+// parent directory resolved, plus its unchanged basename.
+func createEntryPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return false, nil
+	abs = filepath.Clean(abs)
+	parent, name := filepath.Split(abs)
+	if parent == "" || name == "" {
+		return abs, nil
 	}
-	return true, nil
+	parentResolved, perr := filepath.EvalSymlinks(filepath.Clean(parent))
+	if perr != nil || parentResolved == "" {
+		return abs, nil
+	}
+	return filepath.Join(parentResolved, name), nil
 }
 
 // canonicalCreatePath returns an absolute cleaned path. An existing path,

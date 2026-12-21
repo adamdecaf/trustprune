@@ -179,13 +179,24 @@ func OfflineSourceDirs(s any) []string {
 		paths = append(paths, ls.root.abs(ls.dir))
 	}
 	// Resolve guest symlinks inside the root, so the paths name the files
-	// the root itself uses. A missing source keeps its unresolved path.
+	// the root itself uses. The guest entry is listed as well, because a
+	// write to it replaces the entry. An unresolved symlink is listed only
+	// as its guest entry: following it on the host could name a file the
+	// root does not use. A missing non-symlink keeps its guest path.
 	for _, guest := range []string{debianLocalDir, debianCertsConf} {
+		entry := filepath.Join(ls.root.path, filepath.FromSlash(guest))
 		if rel, err := ls.root.resolve("/" + guest); err == nil {
-			paths = append(paths, ls.root.abs(rel))
-		} else {
-			paths = append(paths, filepath.Join(ls.root.path, filepath.FromSlash(guest)))
+			if resolved := ls.root.abs(rel); resolved != entry {
+				paths = append(paths, resolved)
+			}
+		} else if fi, lerr := ls.root.root.Lstat(guest); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			// Listed below as the guest entry.
+		} else if parent, perr := ls.root.resolve("/" + path.Dir(guest)); perr == nil {
+			if placed := ls.root.abs(path.Join(parent, path.Base(guest))); placed != entry {
+				paths = append(paths, placed)
+			}
 		}
+		paths = append(paths, entry)
 	}
 	return paths
 }

@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -81,14 +82,16 @@ func TestOfflineSourceDirs_ResolvesGuestSymlinks(t *testing.T) {
 	}
 	withLinuxRoot(t, root, func(s Store) {
 		got := OfflineSourceDirs(any(s))
-		if len(got) != 3 {
-			t.Fatalf("OfflineSourceDirs = %v, want 3 paths", got)
+		// Linked sources list both the resolved target and the guest entry.
+		want := []string{
+			rootPath(root, "usr/share/ca-certificates"),
+			rootPath(root, "opt/local-cas"),
+			rootPath(root, "usr/local/share/ca-certificates"),
+			rootPath(root, "opt/ca-policy.conf"),
+			rootPath(root, "etc/ca-certificates.conf"),
 		}
-		if want := rootPath(root, "opt/local-cas"); got[1] != want {
-			t.Errorf("local dir = %s, want resolved %s", got[1], want)
-		}
-		if want := rootPath(root, "opt/ca-policy.conf"); got[2] != want {
-			t.Errorf("config = %s, want resolved %s", got[2], want)
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("OfflineSourceDirs = %v, want %v", got, want)
 		}
 	})
 }

@@ -2136,33 +2136,79 @@ func (s offlineLinuxStore) recoverInterruptedRestore() error {
 	return nil
 }
 
-// resolveGuestLink returns the root-relative path a symlink at rel names,
-// with the link's own parent directories resolved. It returns "" when the
-// link target escapes the root or cannot be placed.
+// resolveGuestLink returns the root-relative path that the entry rel names
+// after following its symlink chain, resolved component by component
+// inside the root. The final target may be missing, as it is while a
+// restore is interrupted. It returns "" when rel is not a symlink, when a
+// link target escapes the root, or when the chain is too long.
 func (o *offlineRoot) resolveGuestLink(rel string) (string, error) {
-	target, err := o.root.Readlink(rel)
-	if err != nil {
-		return "", err
-	}
-	if filepath.VolumeName(target) != "" {
-		return "", nil
-	}
-	tSlash := strings.ReplaceAll(target, "\\", "/")
-	guest := "/" + tSlash
-	if !strings.HasPrefix(tSlash, "/") {
-		guest = "/" + path.Join(path.Dir(rel), tSlash)
-	}
-	parent, err := o.resolve(path.Dir(guest))
+	st, err := o.root.Lstat(rel)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil
 		}
-		if errors.Is(err, ErrRootEscape) {
-			return "", nil
-		}
 		return "", err
 	}
-	return path.Join(parent, path.Base(guest)), nil
+	if st.Mode()&os.ModeSymlink == 0 {
+		return "", nil
+	}
+	remaining := splitGuestPath(rel)
+	var stack []string
+	hops := 0
+	for len(remaining) > 0 {
+		seg := remaining[0]
+		remaining = remaining[1:]
+		switch seg {
+		case "", ".":
+			continue
+		case "..":
+			if len(stack) == 0 {
+				return "", nil
+			}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		cand := path.Join(append(append([]string{}, stack...), seg)...)
+		fi, err := o.root.Lstat(cand)
+		if errors.Is(err, os.ErrNotExist) {
+			// Only the final component may be missing.
+			if len(remaining) > 0 {
+				return "", nil
+			}
+			stack = append(stack, seg)
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			hops++
+			if hops > maxRootSymlinkHops {
+				return "", nil
+			}
+			target, err := o.root.Readlink(cand)
+			if err != nil {
+				return "", err
+			}
+			if filepath.VolumeName(target) != "" {
+				return "", nil
+			}
+			tSlash := strings.ReplaceAll(target, "\\", "/")
+			if strings.HasPrefix(tSlash, "/") {
+				stack = nil
+			}
+			remaining = append(splitGuestPath(tSlash), remaining...)
+			continue
+		}
+		if len(remaining) > 0 && !fi.IsDir() {
+			return "", nil
+		}
+		stack = append(stack, seg)
+	}
+	if len(stack) == 0 {
+		return "", nil
+	}
+	return path.Join(stack...), nil
 }
 
 // removeRootTree removes the directory rel inside the root and everything in
