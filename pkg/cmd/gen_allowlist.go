@@ -82,6 +82,10 @@ func GenerateAllowlist(opts GenerateAllowlistOptions) error {
 	if err != nil {
 		return err
 	}
+	// Reject an --out that is an existing directory before any scanning.
+	if err := file.CheckOutDestination(output); err != nil {
+		return file.OutWriteError(opts.Output, err)
+	}
 
 	started := time.Now()
 	var stats *gen.ScanStats
@@ -180,9 +184,6 @@ func GenerateAllowlist(opts GenerateAllowlistOptions) error {
 	}
 
 	al := allowlist.FromCertificates(acc.GetCertificates())
-	if err := file.CheckOutDestination(output); err != nil {
-		return err
-	}
 	if err := al.ToFile(output); err != nil {
 		return file.OutWriteError(opts.Output, err)
 	}

@@ -148,6 +148,10 @@ func TestOutWriteErrorsNameDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	urls, err := filepath.Abs(filepath.Join("testdata", "file-with-urls"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	allow := matchingAllowlist(t, bin, home, lots)
 	missing := filepath.Join(dir, "missing", "out.txt")
 	existingDir := filepath.Join(dir, "adir")
@@ -173,9 +177,10 @@ func TestOutWriteErrorsNameDestination(t *testing.T) {
 		{"create jks", func(out string) []string {
 			return []string{"create", "--app", "certifi", "--store", lots, "--file", allow, "--format", "jks", "--out", out}
 		}, false},
+		// A file of URLs, so gen-allowlist has input on every platform.
 		{"gen-allowlist", func(out string) []string {
-			return []string{"gen-allowlist", "--from", "file", "--file", lots, "--out", out}
-		}, true},
+			return []string{"gen-allowlist", "--from", "file", "--file", urls, "--out", out}
+		}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
