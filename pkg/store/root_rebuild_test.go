@@ -174,9 +174,22 @@ func TestOfflineRebuild_MatchesUpdateCaCertificates(t *testing.T) {
 	if err := copyTreeForTest(root, ref); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(tool, "--sysroot", ref, "--fresh") //nolint:gosec // test reference tool
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("update-ca-certificates --sysroot failed: %v: %s", err, out)
+	// Point the tool at the reference tree with the per-path options.
+	// Ubuntu's update-ca-certificates has no --sysroot: it prints its usage
+	// and exits 0, leaving the tree unchanged.
+	cmd := exec.Command(tool, "--fresh", //nolint:gosec // test reference tool
+		"--certsconf", filepath.Join(ref, "etc/ca-certificates.conf"),
+		"--certsdir", filepath.Join(ref, "usr/share/ca-certificates"),
+		"--localcertsdir", filepath.Join(ref, "usr/local/share/ca-certificates"),
+		"--etccertsdir", filepath.Join(ref, "etc/ssl/certs"),
+		"--hooksdir", filepath.Join(ref, "etc/ca-certificates/update.d"),
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Skipf("update-ca-certificates on the reference tree failed: %v: %s", err, out)
+	}
+	if !strings.Contains(string(out), "Updating certificates in") {
+		t.Skipf("update-ca-certificates did not process the reference tree: %s", out)
 	}
 	if err := regenerateInRoot(t, root); err != nil {
 		t.Fatalf("regenerateDebian: %v", err)
@@ -206,7 +219,7 @@ func TestOfflineRebuild_MatchesUpdateCaCertificates(t *testing.T) {
 			t.Errorf("link %s missing; update-ca-certificates made it -> %s", name, target)
 			continue
 		}
-		// --sysroot writes absolute targets inside the sysroot.
+		// The tool writes absolute targets inside the reference tree.
 		if strings.HasPrefix(target, ref) {
 			target = strings.TrimPrefix(target, ref)
 			target = "/" + strings.TrimLeft(target, "/")
