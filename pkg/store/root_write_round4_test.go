@@ -166,3 +166,55 @@ func TestOfflineRootRecovery_SymlinkLoopAndEscapeAreIgnored(t *testing.T) {
 		t.Errorf("resolveGuestLink(dangling) = %q, %v; want opt/missing-target", got, err)
 	}
 }
+
+func TestOfflineRootRecovery_RelativeMultiHopChainWithDotDot(t *testing.T) {
+	skipOnWindowsSymlinks(t)
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	var backup string
+	withLinuxRoot(t, root, func(s Store) {
+		var err error
+		backup, err = BackupWithPath(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := os.MkdirAll(rootPath(root, "opt/links"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(rootPath(root, "usr/share/ca-certificates"), rootPath(root, "opt/cas")); err != nil {
+		t.Fatal(err)
+	}
+	// Relative links that climb with ".." but stay inside the root:
+	// usr/share/ca-certificates -> ../../opt/links/alias -> ../cas
+	if err := os.Symlink("../cas", rootPath(root, "opt/links/alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../opt/links/alias", rootPath(root, "usr/share/ca-certificates")); err != nil {
+		t.Fatal(err)
+	}
+	o, err := openOfflineRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := o.resolveGuestLink("usr/share/ca-certificates")
+	_ = o.root.Close()
+	if err != nil || got != "opt/cas" {
+		t.Fatalf("resolveGuestLink = %q, %v; want opt/cas", got, err)
+	}
+	// Interrupted after moving the resolved source directory aside.
+	if err := os.Rename(rootPath(root, "opt/cas"), rootPath(root, "opt/.cas.restore-old-0011223344556677")); err != nil {
+		t.Fatal(err)
+	}
+	withLinuxRoot(t, root, func(s Store) {
+		if err := s.Restore(backup); err != nil {
+			t.Fatalf("Restore after interrupted restore: %v", err)
+		}
+	})
+	if _, err := os.Stat(rootPath(root, "opt/cas/mozilla/Local.crt")); err != nil {
+		t.Errorf("source directory at the end of the relative chain not recovered: %v", err)
+	}
+	if _, err := os.Lstat(rootPath(root, "opt/.cas.restore-old-0011223344556677")); !os.IsNotExist(err) {
+		t.Errorf("aside copy not moved back: %v", err)
+	}
+}
