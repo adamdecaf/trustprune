@@ -131,6 +131,23 @@ func allowlistCommand(st *runState) *cli.Command {
   hash (the same check as backup --if-changed). Backup messages go to stderr.
     trustprune allowlist --file allowlist.yaml --backup
 
+  --verify-hosts checks each comma-separated host (host, host:port, or an
+  IPv6 literal; default port 443) after a real run, with a TLS handshake
+  that trusts only the updated store's trusted certificates. It requires
+  --backup. It supports the Linux platform store, certifi, openssl, ssl,
+  java, and freebsd; other stores are a usage error (exit 2). If any host
+  fails certificate verification, the failing hosts are listed, the store
+  is restored from the backup --backup took or reused, and the exit status
+  is 4. If that restore fails, the exit status is 1 and the error names the
+  backup to restore manually. Automatic rollback never honors --force.
+  Hosts that cannot be reached (DNS, refused connection, timeout) are
+  reported as warnings and do not roll back. With --dry-run or --check it
+  prints "would verify N hosts" and dials nothing. --verify-file reads one
+  host per line from a file, skipping blank lines and lines starting with
+  #. Hosts from both flags are combined and duplicates dropped.
+    trustprune allowlist --file allowlist.yaml --backup --verify-hosts example.com,example.org
+    trustprune allowlist --file allowlist.yaml --backup --verify-file hosts.txt
+
   NSS allowlist (firefox, poppler, okular, and Linux chrome) refuses when this directory
   has no backup of its own and the newest backup was recorded for a different
   directory. Back up that store, or pass --force.
