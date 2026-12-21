@@ -1605,6 +1605,16 @@ var restoreCertsSnapshotFn = restoreCertsSnapshot
 
 func restoreCertsSnapshot(o *offlineRoot, snap, suffix string, snapMode os.FileMode) error {
 	live := path.Dir(snap)
+	// When regeneration failed before it could change /etc/ssl/certs, for
+	// example because the directory is not writable, the directory still
+	// matches the snapshot. Drop the snapshot without swapping directories,
+	// which can itself fail on a directory that is not writable.
+	if certs := certsDirForSnapshot(o, snap); certs != "" {
+		if same, err := sameRootDir(o, certs, snap); err == nil && same {
+			_ = o.root.Chmod(snap, 0o700)
+			return o.root.RemoveAll(snap)
+		}
+	}
 	certs := path.Join(live, "certs")
 	if rel, err := o.resolve("/etc/ssl/certs"); err == nil {
 		certs = rel
@@ -1844,4 +1854,67 @@ func (s offlineOpenSSLStore) Restore(where string) error {
 	}
 	defer unlock()
 	return o.writeFileAtomic(s.path, data, 0o644)
+}
+
+func certsDirForSnapshot(o *offlineRoot, snap string) string {
+	if rel, err := o.resolve("/etc/ssl/certs"); err == nil {
+		return rel
+	}
+	return path.Join(path.Dir(snap), "certs")
+}
+
+// sameRootDir reports whether two directories inside the root hold the same
+// entries: the same names, types, symlink targets, and file contents.
+func sameRootDir(o *offlineRoot, a, b string) (bool, error) {
+	ea, err := o.readDir(a)
+	if err != nil {
+		return false, err
+	}
+	eb, err := o.readDir(b)
+	if err != nil {
+		return false, err
+	}
+	if len(ea) != len(eb) {
+		return false, nil
+	}
+	byName := map[string]rootEntry{}
+	for _, e := range eb {
+		byName[e.name] = e
+	}
+	for _, x := range ea {
+		y, ok := byName[x.name]
+		if !ok || x.isSymlink() != y.isSymlink() || x.isDir() != y.isDir() || x.mode.IsRegular() != y.mode.IsRegular() {
+			return false, nil
+		}
+		pa, pb := path.Join(a, x.name), path.Join(b, x.name)
+		switch {
+		case x.isSymlink():
+			if x.target != y.target {
+				return false, nil
+			}
+		case x.isDir():
+			same, err := sameRootDir(o, pa, pb)
+			if err != nil || !same {
+				return false, err
+			}
+		case x.mode.IsRegular():
+			da, err := o.readFile(pa)
+			if err != nil {
+				return false, err
+			}
+			db, err := o.readFile(pb)
+			if err != nil {
+				return false, err
+			}
+			if !bytes.Equal(da, db) {
+				return false, nil
+			}
+			sa, err1 := o.root.Lstat(pa)
+			sb, err2 := o.root.Lstat(pb)
+			if err1 == nil && err2 == nil && sa.Mode().Perm() != sb.Mode().Perm() {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
 }

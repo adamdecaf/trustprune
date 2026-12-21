@@ -16,7 +16,9 @@ package store
 
 import (
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -456,7 +458,8 @@ func TestOfflineRootWrite_OverlappingRestoresSerialize(t *testing.T) {
 			t.Errorf("overlapping restore %d: %v", i, err)
 		}
 	}
-	_, oldHasExample := snapshotRootTree(t, root)["usr/share/ca-certificates/mozilla/Example.crt"]
+	// Snapshot keys are host paths, so use the host separator.
+	_, oldHasExample := snapshotRootTree(t, root)[filepath.FromSlash("usr/share/ca-certificates/mozilla/Example.crt")]
 	got := snapshotRootTree(t, root)
 	var want map[string]string
 	if oldHasExample {
@@ -471,4 +474,106 @@ func TestOfflineRootWrite_OverlappingRestoresSerialize(t *testing.T) {
 		}
 	}
 	assertNoRestoreLeftovers(t, root)
+}
+
+// TestOfflineRootWrite_LockHelperProcess holds the write lock of the root in
+// TRUSTPRUNE_ROOT_LOCK_HELPER until stdin closes, signalling readiness by
+// creating the file named in TRUSTPRUNE_ROOT_LOCK_READY.
+func TestOfflineRootWrite_LockHelperProcess(t *testing.T) {
+	root := os.Getenv("TRUSTPRUNE_ROOT_LOCK_HELPER")
+	if root == "" {
+		t.Skip("helper process only")
+	}
+	o, err := openOfflineRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = o.root.Close() }()
+	unlock, err := lockOfflineRootWrites(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if err := os.WriteFile(os.Getenv("TRUSTPRUNE_ROOT_LOCK_READY"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+func TestOfflineRootWrite_LockIsSharedAcrossHomeDirectories(t *testing.T) {
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	var backup string
+	withLinuxRoot(t, root, func(s Store) {
+		var err error
+		backup, err = BackupWithPath(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := os.Remove(rootPath(root, "usr/share/ca-certificates/mozilla/Example.crt")); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotRootTree(t, root)
+
+	// Another process, with its own home and backup directory, holds the
+	// lock of the same root.
+	ready := filepath.Join(t.TempDir(), "ready")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestOfflineRootWrite_LockHelperProcess$") //nolint:gosec // re-runs this test binary
+	otherHome := t.TempDir()
+	cmd.Env = append(os.Environ(), "TRUSTPRUNE_ROOT_LOCK_HELPER="+root, "TRUSTPRUNE_ROOT_LOCK_READY="+ready, "HOME="+otherHome, "USERPROFILE="+otherHome)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = stdin.Close()
+		_ = cmd.Wait()
+	}()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("helper process did not take the root lock")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	oldWait := offlineRootLockWait
+	offlineRootLockWait = 300 * time.Millisecond
+	var rerr error
+	withLinuxRoot(t, root, func(s Store) {
+		rerr = s.Restore(backup)
+	})
+	offlineRootLockWait = oldWait
+	if rerr == nil || !strings.Contains(rerr.Error(), "timed out waiting") {
+		t.Errorf("restore while another process with a different home holds the root lock: %v, want a timeout", rerr)
+	}
+	after := snapshotRootTree(t, root)
+	for p, v := range before {
+		if after[p] != v {
+			t.Errorf("restore blocked by another process changed %s", p)
+		}
+	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			t.Errorf("restore blocked by another process left %s", p)
+		}
+	}
+
+	_ = stdin.Close()
+	_ = cmd.Wait()
+	withLinuxRoot(t, root, func(s Store) {
+		if err := s.Restore(backup); err != nil {
+			t.Errorf("restore after the other process released the lock: %v", err)
+		}
+	})
+	if _, err := os.Stat(rootPath(root, "usr/share/ca-certificates/mozilla/Example.crt")); err != nil {
+		t.Errorf("restore after release did not restore Example.crt: %v", err)
+	}
 }

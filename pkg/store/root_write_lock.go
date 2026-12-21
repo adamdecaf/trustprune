@@ -1,8 +1,6 @@
 package store
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -13,10 +11,12 @@ import (
 
 // Offline writes to one root (Add, Remove, and Restore) take an exclusive
 // lock for that root, so overlapping runs cannot swap or roll back each
-// other's live directories. The lock file lives in the backup parent, not in
-// the root, so the root gains no files. The OS releases the lock when the
-// process ends, and the file is never removed.
-const offlineRootLockDir = "root-locks"
+// other's live directories. The lock file is
+// <root>/.trustprune-write.lock, so every writer of the same root contends
+// on it whatever its home, backup, or temporary directory is. The OS
+// releases the lock when the process ends, and the file is never removed,
+// because removing it would let two runs lock different files.
+const offlineRootLockName = ".trustprune-write.lock"
 
 var (
 	offlineRootLockWait = 30 * time.Second
@@ -31,17 +31,8 @@ func errOfflineRootLockTimeout(root string) error {
 // offlineRootLockWait for another run in this or another process, and returns the
 // function that releases it.
 func lockOfflineRootWrites(o *offlineRoot) (func(), error) {
-	parent, err := getBackupParentDir()
-	if err != nil {
-		return nil, err
-	}
-	dir := filepath.Join(parent, offlineRootLockDir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("create root lock directory %s: %w", dir, err)
-	}
+	name := filepath.Join(o.path, offlineRootLockName)
 	key := pathKey(o.path)
-	sum := sha256.Sum256([]byte(key))
-	name := filepath.Join(dir, hex.EncodeToString(sum[:16])+".lock")
 
 	mv, _ := offlineRootMutexes.LoadOrStore(key, &sync.Mutex{})
 	mu := mv.(*sync.Mutex)
@@ -52,10 +43,10 @@ func lockOfflineRootWrites(o *offlineRoot) (func(), error) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // a trustprune lock file in the backup parent
+	f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // a fixed lock file name in the target root
 	if err != nil {
 		mu.Unlock()
-		return nil, err
+		return nil, fmt.Errorf("create root lock %s: %w", name, err)
 	}
 	for {
 		err = tryLockFile(f)
