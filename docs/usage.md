@@ -43,7 +43,7 @@ Every command uses the same statuses: `0` for success, `1` for a runtime error, 
 |---------|---------|-------------|---------------|-----------------|-------|
 | `add` | 0 | 2 | 1 | 1 | |
 | `allowlist` | 0 | 2 | 1 | 1 | With no backup of the store it exits 1 before it looks further, unless `--backup` is passed, which takes a backup first on a real run (not with `--dry-run` or `--check`). With `--check` it needs no backup and exits 3 when changes are pending. With `--verify-hosts` or `--verify-file`, a failed verification that was rolled back exits 4 |
-| `apps` | 0 | 2 | - | - | An unknown `--format` is a usage error (2), as for the other commands |
+| `apps` | 0 | 2 | 1 | - | An unknown `--format` is a usage error (2), as for the other commands. A failed output write, such as `apps >/dev/full`, is a runtime error (1) |
 | `backup` | 0 | 2 | 1 | 1 | |
 | `chain` | 0 | 2 | 1 | 1 | Exits 1 when the chain is incomplete; that is not an `ERROR:` line |
 | `connect` | 0 | 2 | 1 | 1 | Exits 1 when verification fails, including an unknown authority |

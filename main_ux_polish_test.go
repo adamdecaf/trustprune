@@ -17,6 +17,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -162,30 +163,39 @@ func TestOutWriteErrorsNameDestination(t *testing.T) {
 	type outCase struct {
 		name string
 		args func(out string) []string
-		skip bool
+		// tool is an executable the case needs, or "" when it needs none.
+		tool string
 	}
 	cases := []outCase{
 		{"list", func(out string) []string {
 			return []string{"list", "--file", lots, "--format", "json", "--out", out}
-		}, false},
+		}, ""},
 		{"create pem", func(out string) []string {
 			return []string{"create", "--app", "certifi", "--store", lots, "--file", allow, "--out", out}
-		}, false},
+		}, ""},
 		{"create mobileconfig", func(out string) []string {
 			return []string{"create", "--app", "certifi", "--store", lots, "--file", allow, "--format", "mobileconfig", "--out", out}
-		}, false},
+		}, ""},
 		{"create jks", func(out string) []string {
 			return []string{"create", "--app", "certifi", "--store", lots, "--file", allow, "--format", "jks", "--out", out}
-		}, false},
-		// A file of URLs, so gen-allowlist has input on every platform.
+		}, "keytool"},
+		// Both gen-allowlist destination errors are reported before any
+		// scanning, so this case needs no network and runs no baseline write.
 		{"gen-allowlist", func(out string) []string {
 			return []string{"gen-allowlist", "--from", "file", "--file", urls, "--out", out}
-		}, false},
+		}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if ok := runCLI(t, bin, home, tc.args(filepath.Join(t.TempDir(), "ok"))...); ok.code != 0 && !tc.skip {
-				t.Skipf("baseline write failed (missing tool?): code=%d stderr=%s", ok.code, ok.stderr)
+			if tc.tool != "" {
+				if _, err := exec.LookPath(tc.tool); err != nil {
+					t.Skipf("%s not on PATH", tc.tool)
+				}
+			}
+			if tc.name != "gen-allowlist" {
+				if ok := runCLI(t, bin, home, tc.args(filepath.Join(t.TempDir(), "ok"))...); ok.code != 0 {
+					t.Fatalf("baseline write failed: code=%d stderr=%s", ok.code, ok.stderr)
+				}
 			}
 			res := runCLI(t, bin, home, tc.args(missing)...)
 			// gen-allowlist may print skipped-host lines before the error.

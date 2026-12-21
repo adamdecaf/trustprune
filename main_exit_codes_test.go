@@ -15,10 +15,13 @@
 package main
 
 import (
+	"bytes"
 	"crypto/x509"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -41,7 +44,7 @@ type exitRow struct {
 var exitContract = map[string]exitRow{
 	"add":           {"0", "2", "1", "1"},
 	"allowlist":     {"0", "2", "1", "1"},
-	"apps":          {"0", "2", "-", "-"},
+	"apps":          {"0", "2", "1", "-"},
 	"backup":        {"0", "2", "1", "1"},
 	"chain":         {"0", "2", "1", "1"},
 	"connect":       {"0", "2", "1", "1"},
@@ -192,7 +195,8 @@ func TestExitCodes(t *testing.T) {
 		},
 		"apps": {
 			[]string{"apps"},
-			nil,
+			// Runtime failure: stdout cannot be written (see checkAppsOutputFailure).
+			[]string{"apps"},
 			nil,
 		},
 		"backup": {
@@ -281,7 +285,13 @@ func TestExitCodes(t *testing.T) {
 				check(t, cmd, "success", row.success, sc.success)
 			}
 			check(t, cmd, "usage error", row.usage, []string{cmd, "--no-such-flag"})
-			check(t, cmd, "runtime error", row.runtime, sc.runtime)
+			if cmd == "apps" {
+				t.Run("runtime error", func(t *testing.T) {
+					checkAppsOutputFailure(t, bin, home, row.runtime)
+				})
+			} else {
+				check(t, cmd, "runtime error", row.runtime, sc.runtime)
+			}
 			check(t, cmd, "store not found", row.notFound, sc.notFound)
 		})
 	}
@@ -361,5 +371,43 @@ func TestExitCodes(t *testing.T) {
 		if res.code != tc.want {
 			t.Errorf("%s: exit %d, want %d\nstdout: %s\nstderr: %s", name, res.code, tc.want, res.stdout, res.stderr)
 		}
+	}
+}
+
+// checkAppsOutputFailure runs apps with stdout on /dev/full, so writing the
+// output fails. That is a runtime error (exit 1), unlike an unknown
+// --format, which is a usage error (exit 2). Windows has no /dev/full, so
+// it only checks that the contract documents runtime exit 1.
+func checkAppsOutputFailure(t *testing.T, bin, home, want string) {
+	t.Helper()
+	if want != "1" {
+		t.Errorf("apps runtime exit in the contract = %s, want 1", want)
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("/dev/full is not available on windows")
+	}
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Skipf("/dev/full unavailable: %v", err)
+	}
+	defer func() { _ = full.Close() }()
+	cmd := exec.Command(bin, "apps")
+	cmd.Env = envWithHome(home)
+	cmd.Stdout = full
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	code := 0
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("run: %v", err)
+		}
+		code = ee.ExitCode()
+	}
+	if got := strconv.Itoa(code); got != want {
+		t.Errorf("apps >/dev/full: exit %s, want %s\nstderr: %s", got, want, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "writing apps output failed") {
+		t.Errorf("apps >/dev/full: stderr=%q", stderr.String())
 	}
 }

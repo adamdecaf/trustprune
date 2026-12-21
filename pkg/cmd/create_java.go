@@ -129,7 +129,9 @@ func writeJavaTruststore(path, format string, certs []*x509.Certificate) error {
 		}
 		// #nosec G306 -- temp cert is removed with the scratch dir; 0600 keeps it private
 		if err := os.WriteFile(pemPath, body, 0o600); err != nil {
-			return err
+			// The scratch PEM lives beside --out; name --out, not the
+			// .trustprune-create-certs-* scratch path.
+			return file.OutWriteError(path, err)
 		}
 		args := []string{
 			"-importcert",

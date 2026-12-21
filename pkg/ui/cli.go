@@ -16,6 +16,7 @@ package ui
 
 import (
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -107,6 +108,12 @@ func publishOutfile(path string, write func(io.Writer) error) error {
 	writeErr := write(tmp)
 	closeErr := tmp.Close()
 	if writeErr != nil {
+		// A failed write to the staging file (for example a full disk or a
+		// file-size limit) names the staging file; report --out instead.
+		var pe *os.PathError
+		if errors.As(writeErr, &pe) && pe.Path == tmpName {
+			return file.OutWriteError(path, writeErr)
+		}
 		return writeErr
 	}
 	if closeErr != nil {
