@@ -1125,6 +1125,65 @@ func isHashLinkName(name string) bool {
 	return true
 }
 
+// checkDirectoryAliases refuses the operation when a symlink to a directory
+// inside the scanned source directories leads to trusted certificates that
+// the scan does not visit. An alias into a directory that is traversed on
+// its own, such as alias -> mozilla, is skipped safely. An alias to a
+// directory elsewhere in the root, such as alias -> /opt/cas with
+// alias/Extra.crt selected, would otherwise leave Extra trusted while
+// Remove reports success.
+func (o *offlineRoot) checkDirectoryAliases(dirs []string, sources []debianSource) error {
+	var walk func(rel string) error
+	walk = func(rel string) error {
+		entries, err := o.readDir(rel)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			child := path.Join(rel, e.name)
+			if e.isDir() {
+				if err := walk(child); err != nil {
+					return err
+				}
+				continue
+			}
+			if !e.isSymlink() {
+				continue
+			}
+			resolved, err := o.resolve("/" + child)
+			if err != nil {
+				continue
+			}
+			st, err := o.root.Stat(resolved)
+			if err != nil || !st.IsDir() {
+				continue
+			}
+			traversed := false
+			for _, d := range dirs {
+				if _, inside := relUnder(d, resolved); inside {
+					traversed = true
+					break
+				}
+			}
+			if traversed {
+				continue
+			}
+			for _, src := range sources {
+				if _, inside := relUnder(resolved, src.rel); inside || src.rel == resolved {
+					return fmt.Errorf("refusing to change %s: %s is a symlink to the directory %s, which holds the trusted certificate %s but is not scanned; replace the symlink with a real directory", o.abs(child), o.abs(child), o.abs(resolved), o.abs(src.rel))
+				}
+			}
+		}
+		return nil
+	}
+	for _, d := range dirs {
+		if err := walk(d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // debianCAFiles lists the regular CA files under the source directory and
 // the local directory, with their resolved paths, for allowlist rewriting.
 type debianCAFile struct {
@@ -1182,6 +1241,9 @@ func (s offlineLinuxStore) Remove(al allowlist.Allowlist) error {
 			return err
 		}
 		defer unlock()
+		if err := s.recoverInterruptedRestore(); err != nil {
+			return err
+		}
 		s.redetectDebianDir()
 	}
 	if err := s.debianLayout(); err != nil {
@@ -1210,6 +1272,9 @@ func (s offlineLinuxStore) Remove(al allowlist.Allowlist) error {
 	}
 	for _, src := range sources {
 		trusted[src.rel] = true
+	}
+	if err := o.checkDirectoryAliases(dirs, sources); err != nil {
+		return err
 	}
 	for _, d := range dirs {
 		files, err := o.debianCAFiles(d)
@@ -1281,6 +1346,9 @@ func (s offlineLinuxStore) Add(certs []*x509.Certificate) error {
 		return err
 	}
 	defer unlock()
+	if err := s.recoverInterruptedRestore(); err != nil {
+		return err
+	}
 	s.redetectDebianDir()
 	if err := s.debianLayout(); err != nil {
 		return err
@@ -1386,6 +1454,9 @@ func (s offlineLinuxStore) Restore(where string) error {
 		return err
 	}
 	defer unlock()
+	if err := s.recoverInterruptedRestore(); err != nil {
+		return err
+	}
 	s.redetectDebianDir()
 	if err := s.debianLayout(); err != nil {
 		return err
@@ -1462,6 +1533,11 @@ func (s offlineLinuxStore) Restore(where string) error {
 	for _, e := range entries {
 		sw, err := stageRestoreEntry(o, e, suffix)
 		if err != nil {
+			if sw != nil {
+				// Replacement and the immediate move-back both failed;
+				// rollback retries putting this entry back.
+				swapped = append(swapped, sw)
+			}
 			return rollback(err)
 		}
 		if sw == nil {
@@ -1518,6 +1594,24 @@ func (sw *restoreSwap) undo(o *offlineRoot) error {
 func stageRestoreEntry(o *offlineRoot, e restoreEntry, suffix string) (*restoreSwap, error) {
 	live, err := o.resolve("/" + e.guest)
 	exists := true
+	if e.src == "" && (err == nil || errors.Is(err, os.ErrNotExist)) {
+		// An entry the backup records as absent is removed as it is. Do
+		// not follow a final symlink, which would move aside and delete
+		// its target instead.
+		parent, perr := o.resolve("/" + path.Dir(e.guest))
+		if perr != nil {
+			// The parent is missing, so the entry is missing too.
+			return nil, nil
+		}
+		live = path.Join(parent, path.Base(e.guest))
+		if _, lerr := o.root.Lstat(live); errors.Is(lerr, os.ErrNotExist) {
+			return nil, nil
+		} else if lerr != nil {
+			return nil, lerr
+		}
+		err = nil
+		exists = true
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		exists = false
 		live = e.guest
@@ -1547,7 +1641,15 @@ func stageRestoreEntry(o *offlineRoot, e restoreEntry, suffix string) (*restoreS
 			var data []byte
 			data, err = os.ReadFile(e.src) //nolint:gosec // a trustprune backup file
 			if err == nil {
-				err = o.root.WriteFile(tmp, data, 0o644)
+				mode := os.FileMode(0o644)
+				if st, serr := os.Lstat(e.src); serr == nil {
+					mode = st.Mode().Perm()
+				}
+				err = o.root.WriteFile(tmp, data, mode)
+				if err == nil {
+					// WriteFile applies the umask.
+					err = o.root.Chmod(tmp, mode)
+				}
 			}
 		}
 		if err != nil {
@@ -1618,9 +1720,14 @@ func copyRootDir(o *offlineRoot, src, dst string) error {
 			if err := o.root.WriteFile(d, data, fst.Mode().Perm()); err != nil {
 				return err
 			}
+			// WriteFile applies the umask.
+			if err := o.root.Chmod(d, fst.Mode().Perm()); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
+	// Mkdir applies the umask and adds owner access; keep the original mode.
+	return o.root.Chmod(dst, st.Mode().Perm())
 }
 
 // restoreCertsSnapshot puts /etc/ssl/certs back to the snapshot taken
@@ -1778,6 +1885,15 @@ func (s offlineOpenSSLStore) Add(certs []*x509.Certificate) error {
 		return err
 	}
 	o := s.root
+	if !DryRun() {
+		// Hold the lock while reading, so the bundle read is the latest
+		// one and a concurrent add or removal is not overwritten.
+		unlock, err := lockOfflineRootWrites(s.root)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
 	data, err := o.readFile(s.path)
 	if err != nil {
 		return err
@@ -1788,11 +1904,6 @@ func (s offlineOpenSSLStore) Add(certs []*x509.Certificate) error {
 		reportDryRunAdd("openssl", o.abs(s.path), add, present)
 		return nil
 	}
-	unlock, err := lockOfflineRootWrites(s.root)
-	if err != nil {
-		return err
-	}
-	defer unlock()
 	reportAlreadyPresent(present)
 	if len(add) == 0 {
 		return nil
@@ -1863,7 +1974,13 @@ func (s offlineOpenSSLStore) Restore(where string) error {
 	}
 	// Refuse a backup recorded for a different PEM bundle in the root,
 	// unless --force is set, as the host openssl store does.
-	if err := checkOpenSSLBackupSource(src, o.abs(s.path), true, ForceRestore()); err != nil {
+	// Look the source record up by the resolved backup path, so a symlink
+	// alias of a recorded backup PEM is checked against that record too.
+	recordPath := src
+	if resolved, rerr := filepath.EvalSymlinks(src); rerr == nil {
+		recordPath = resolved
+	}
+	if err := checkOpenSSLBackupSource(recordPath, o.abs(s.path), true, ForceRestore()); err != nil {
 		return err
 	}
 	certs, err := certutil.ParsePEM(data)
@@ -1943,4 +2060,59 @@ func sameRootDir(o *offlineRoot, a, b string) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// recoverInterruptedRestore repairs a Debian root left by a restore that
+// stopped after moving a live entry aside and before installing its
+// replacement. Restore names the aside copy
+// .<name>.restore-old-<suffix> beside the entry. When the live entry is
+// missing and exactly one such aside copy exists, it is moved back. When
+// the live entry exists, leftover aside copies are from completed swaps
+// and are removed. Call it while holding the root write lock.
+func (s offlineLinuxStore) recoverInterruptedRestore() error {
+	o := s.root
+	for _, guest := range []string{debianCertsDir, debianLocalDir, debianCertsConf} {
+		parentGuest := path.Dir(guest)
+		parent, err := o.resolve("/" + parentGuest)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		base := path.Base(guest)
+		entries, err := o.readDir(parent)
+		if err != nil {
+			return err
+		}
+		prefix := "." + base + ".restore-old-"
+		var asides []string
+		for _, e := range entries {
+			if strings.HasPrefix(e.name, prefix) {
+				asides = append(asides, path.Join(parent, e.name))
+			}
+		}
+		if len(asides) == 0 {
+			continue
+		}
+		live := path.Join(parent, base)
+		_, lerr := o.root.Lstat(live)
+		switch {
+		case lerr == nil:
+			for _, a := range asides {
+				_ = o.root.RemoveAll(a)
+			}
+		case errors.Is(lerr, os.ErrNotExist):
+			if len(asides) > 1 {
+				return fmt.Errorf("%s is missing and %d copies moved aside by interrupted restores exist (%s); move the right one back to %s", o.abs(live), len(asides), strings.Join(asides, ", "), o.abs(live))
+			}
+			if err := o.root.Rename(asides[0], live); err != nil {
+				return fmt.Errorf("recovering %s from %s: %w", o.abs(live), o.abs(asides[0]), err)
+			}
+			fmt.Fprintf(os.Stderr, "store/linux: recovered %s from %s, left by an interrupted restore\n", o.abs(live), o.abs(asides[0]))
+		default:
+			return lerr
+		}
+	}
+	return nil
 }

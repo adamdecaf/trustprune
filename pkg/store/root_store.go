@@ -441,6 +441,13 @@ func (s offlineLinuxStore) Backup() error {
 			fmt.Sprintf("copy %s into %s/%s/<timestamp>/%s", s.root.abs(s.bundlePath()), backupParentDisplay(), ns, path.Base(s.bundlePath())))
 		return nil
 	}
+	// Hold the root write lock so the mirrored tree and the sidecars all
+	// come from one trust state.
+	unlock, err := lockOfflineRootWrites(s.root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return publishOfflineBackup(ns, func(dir string) error {
 		if s.dir != "" {
 			if err := s.root.mirrorDir(s.dir, dir); err != nil {

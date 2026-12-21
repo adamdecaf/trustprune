@@ -243,6 +243,15 @@ func CreateFromStore(st createSource, opts CreateOptions) error {
 			if overlaps {
 				return fmt.Errorf("refusing to write %s over the certificate store; choose a different --out", out)
 			}
+			for _, src := range store.OfflineSourceDirs(any(st)) {
+				overlaps, err := createOutputOverlapsStore(src, out)
+				if err != nil {
+					return err
+				}
+				if overlaps {
+					return fmt.Errorf("refusing to write %s over the CA source %s of the certificate store; choose a different --out", out, src)
+				}
+			}
 		}
 	}
 	if opts.Check {

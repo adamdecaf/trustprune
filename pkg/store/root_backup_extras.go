@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 	"os"
 	"path"
@@ -134,6 +135,16 @@ func hostWalkTree(dir, rel string, out *[]backupTrustEntry) error {
 // of the root in the backup directory dir.
 func (s offlineLinuxStore) writeBackupExtras(dir string) error {
 	o := s.root
+	// The mirrored /usr/share/ca-certificates tree can hold an entry with a
+	// reserved sidecar name, such as a symlink that would redirect these
+	// host writes outside the backup. Refuse before writing anything.
+	for _, name := range []string{debianBackupLocalName, debianBackupLocalAbsent, debianBackupConfName, debianBackupConfAbsent} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			return fmt.Errorf("backup %s: /%s contains an entry named %s, which is reserved for backup metadata; rename it before backing up", dir, debianCertsDir, name)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	if localRel, err := o.resolve("/" + debianLocalDir); err == nil {
 		if err := o.mirrorDir(localRel, filepath.Join(dir, debianBackupLocalName)); err != nil {
 			return err
@@ -151,5 +162,24 @@ func (s offlineLinuxStore) writeBackupExtras(dir string) error {
 		return os.WriteFile(filepath.Join(dir, debianBackupConfAbsent), nil, 0o600)
 	} else {
 		return err
+	}
+}
+
+// OfflineSourceDirs returns the host paths of the CA source directories an
+// offline Linux store reads trust from: /usr/share/ca-certificates and
+// /usr/local/share/ca-certificates, plus the configuration file. Other
+// stores return nil.
+func OfflineSourceDirs(s any) []string {
+	ls, ok := s.(offlineLinuxStore)
+	if !ok {
+		return nil
+	}
+	if ls.dir == "" {
+		return nil
+	}
+	return []string{
+		ls.root.abs(ls.dir),
+		filepath.Join(ls.root.path, filepath.FromSlash(debianLocalDir)),
+		filepath.Join(ls.root.path, filepath.FromSlash(debianCertsConf)),
 	}
 }

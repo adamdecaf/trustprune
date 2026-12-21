@@ -305,7 +305,7 @@ func TestOfflineRootWrite_OpenSSLRestoreChecksRecordedSource(t *testing.T) {
 	}
 	recorded, err := readOpenSSLBackupSource(backup)
 	if err != nil || recorded == "" {
-		t.Skipf("backup recorded no source: %q %v", recorded, err)
+		t.Fatalf("backup recorded no source: %q %v", recorded, err)
 	}
 	// Point the record at another bundle.
 	if err := os.WriteFile(filepath.Join(backup, "source"), []byte(recorded+".other\n"), 0o600); err != nil {

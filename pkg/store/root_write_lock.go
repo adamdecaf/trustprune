@@ -43,7 +43,11 @@ func lockOfflineRootWrites(o *offlineRoot) (func(), error) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // a fixed lock file name in the target root
+	// Open through the retained root handle, so a symlink at the lock name
+	// cannot redirect the open outside the root and the lock belongs to the
+	// opened root even if its path is replaced. The OS lock is taken on the
+	// open file, which works the same for a file opened through os.Root.
+	f, err := o.root.OpenFile(offlineRootLockName, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		mu.Unlock()
 		return nil, fmt.Errorf("create root lock %s: %w", name, err)
