@@ -66,6 +66,14 @@ APPS
 }
 
 func addBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
+	if rootFlagSet(c) {
+		if rootPath(c) == "" {
+			return ctx, usageExit(c, "--root requires a non-empty directory path")
+		}
+		if storePath(c) != "" || flagString(c, "bundle") != "" {
+			return ctx, usageExit(c, "add: --root cannot be combined with --store or --bundle")
+		}
+	}
 	if err := checkBundleFlag(c); err != nil {
 		return ctx, err
 	}
@@ -81,6 +89,9 @@ func addAction(_ context.Context, c *cli.Command) error {
 	app := flagString(c, "app")
 	bundle := flagString(c, "bundle")
 	path := storePath(c)
+	if root := rootPath(c); root != "" {
+		return cmd.AddCertsInRoot(app, root, file)
+	}
 	if app == "" {
 		return cmd.AddCertsFromFile(file)
 	}
@@ -226,6 +237,17 @@ APPS
 }
 
 func allowlistBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
+	if rootFlagSet(c) {
+		if rootPath(c) == "" {
+			return ctx, usageExit(c, "--root requires a non-empty directory path")
+		}
+		if storePath(c) != "" || flagString(c, "bundle") != "" {
+			return ctx, usageExit(c, "allowlist: --root cannot be combined with --store or --bundle")
+		}
+		if flagString(c, "verify-hosts") != "" || flagString(c, "verify-file") != "" {
+			return ctx, usageExit(c, "allowlist: --root cannot be combined with --verify-hosts or --verify-file yet")
+		}
+	}
 	if _, err := cmd.NormalizeAllowlistFormat(c.String("format")); err != nil {
 		return ctx, usageExit(c, err.Error())
 	}
@@ -277,6 +299,8 @@ func allowlistAction(_ context.Context, c *cli.Command) error {
 	path := storePath(c)
 	out := c.Root().Writer
 	switch {
+	case rootPath(c) != "":
+		err = cmd.AllowlistInRoot(app, rootPath(c), file, opts, out)
 	case app == "":
 		err = cmd.AllowlistForPlatform(file, opts, out)
 	case bundle != "":
@@ -768,6 +792,14 @@ APPS
 }
 
 func createBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
+	if rootFlagSet(c) {
+		if rootPath(c) == "" {
+			return ctx, usageExit(c, "--root requires a non-empty directory path")
+		}
+		if storePath(c) != "" || flagString(c, "bundle") != "" {
+			return ctx, usageExit(c, "create: --root cannot be combined with --store or --bundle")
+		}
+	}
 	if err := checkAllowlistSource(c, "file"); err != nil {
 		return ctx, err
 	}
@@ -809,6 +841,8 @@ func createAction(_ context.Context, c *cli.Command) error {
 	path := storePath(c)
 	var err error
 	switch {
+	case rootPath(c) != "":
+		err = cmd.CreateInRoot(app, rootPath(c), opts)
 	case app == "":
 		err = cmd.CreateForPlatform(opts)
 	case bundle != "":
@@ -1298,6 +1332,14 @@ APPS
 }
 
 func restoreBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
+	if rootFlagSet(c) {
+		if rootPath(c) == "" {
+			return ctx, usageExit(c, "--root requires a non-empty directory path")
+		}
+		if storePath(c) != "" || flagString(c, "bundle") != "" {
+			return ctx, usageExit(c, "restore: --root cannot be combined with --store or --bundle")
+		}
+	}
 	if err := checkBundleFlag(c); err != nil {
 		return ctx, err
 	}
@@ -1314,6 +1356,9 @@ func restoreAction(_ context.Context, c *cli.Command) error {
 	bundle := flagString(c, "bundle")
 	path := storePath(c)
 	backup := flagString(c, "backup")
+	if root := rootPath(c); root != "" {
+		return cmd.RestoreInRoot(app, root, backup)
+	}
 	if app == "" {
 		// Pass path through. Before already rejects a non-empty --store with
 		// no app; Restore repeats that check so a missed Before cannot fall

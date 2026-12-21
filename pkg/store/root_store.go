@@ -25,13 +25,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 	"github.com/adamdecaf/trustprune/pkg/file"
 )
 
 var (
-	errRootWriteNotSupported = errors.New("write operations are not yet supported with --root (currently supported for list and backup)")
+	errRootWriteNotSupported = errors.New("write operations are not yet supported with --root for this store (currently supported for the Linux platform store and openssl)")
 
 	offlineOpenSSLPaths = []string{
 		"/etc/ssl/certs/ca-certificates.crt", // Debian/Ubuntu/Alpine
@@ -401,10 +400,6 @@ func (s offlineLinuxStore) GetLatestBackup() (string, error) {
 }
 
 func (s offlineLinuxStore) closeRoot() error { return s.root.Close() }
-
-func (offlineLinuxStore) Add([]*x509.Certificate) error    { return errRootWriteNotSupported }
-func (offlineLinuxStore) Remove(allowlist.Allowlist) error { return errRootWriteNotSupported }
-func (offlineLinuxStore) Restore(string) error             { return errRootWriteNotSupported }
 
 // relUnder returns the slash-separated path of rel relative to dir, both
 // resolved paths relative to the same root, and whether rel is dir or

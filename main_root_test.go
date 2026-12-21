@@ -192,8 +192,8 @@ func TestCLI_RootFlag_Errors(t *testing.T) {
 		{"missing root", []string{"trustprune", "list", "--root", missing}, 1, "root"},
 		{"list with file", []string{"trustprune", "list", "--root", root, "--file", example}, usageExitCode, "cannot be combined"},
 		{"backup with bundle", []string{"trustprune", "backup", "--root", root, "--app", "openssl", "--bundle", example}, usageExitCode, "cannot be combined"},
-		{"unsupported restore", []string{"trustprune", "restore", "--root", root}, usageExitCode, "not yet supported"},
-		{"unsupported allowlist", []string{"trustprune", "allowlist", "--root", root, "--file", filepath.Join("testdata", "complete-whitelist.json")}, usageExitCode, "not yet supported"},
+		{"unsupported apps", []string{"trustprune", "apps", "--root", root}, usageExitCode, "not yet supported"},
+		{"unsupported connect", []string{"trustprune", "connect", "--root", root, "https://example.com"}, usageExitCode, "not yet supported"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -248,7 +248,7 @@ func flagNoEscalate() *cli.BoolFlag {
 func flagRoot() *cli.StringFlag {
 	return &cli.StringFlag{
 		Name:      "root",
-		Usage:     "operate on an offline root filesystem directory instead of the host (currently supported for list and backup)",
+		Usage:     "operate on an offline root filesystem directory instead of the host (currently supported for list, backup, allowlist, add, restore, and create)",
 		TakesFile: true,
 	}
 }

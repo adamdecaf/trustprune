@@ -22,6 +22,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"io/fs"
 	"os"
 	"path"
@@ -30,6 +31,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/adamdecaf/trustprune/pkg/certutil"
 )
 
 // Guest paths of the Debian/Ubuntu/Alpine ca-certificates layout.
@@ -1102,3 +1105,407 @@ func isHashLinkName(name string) bool {
 
 // debianCAFiles lists the regular CA files under the source directory and
 // the local directory, with their resolved paths, for allowlist rewriting.
+type debianCAFile struct {
+	rel      string
+	isLink   bool
+	linkText string
+}
+
+func (o *offlineRoot) debianCAFiles(dir string) ([]debianCAFile, error) {
+	var out []debianCAFile
+	var walk func(rel string) error
+	walk = func(rel string) error {
+		entries, err := o.readDir(rel)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			child := path.Join(rel, e.name)
+			switch {
+			case e.isDir():
+				if err := walk(child); err != nil {
+					return err
+				}
+			case e.isSymlink():
+				out = append(out, debianCAFile{rel: child, isLink: true, linkText: e.target})
+			case e.mode.IsRegular():
+				out = append(out, debianCAFile{rel: child})
+			}
+		}
+		return nil
+	}
+	if _, err := o.root.Stat(dir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return out, walk(dir)
+}
+
+// Remove applies al to the Debian-style CA source files in the root and
+// regenerates the bundle and links in-process.
+func (s offlineLinuxStore) Remove(al allowlist.Allowlist) error {
+	if err := s.debianLayout(); err != nil {
+		return err
+	}
+	o := s.root
+	type item struct {
+		rel  string
+		kept certutil.PEMResult
+	}
+	var items []item
+	var keptCerts, removedCerts []*x509.Certificate
+	dirs := []string{s.dir}
+	if localRel, err := o.resolve("/" + debianLocalDir); err == nil {
+		dirs = append(dirs, localRel)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, d := range dirs {
+		files, err := o.debianCAFiles(d)
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			target := f.rel
+			if f.isLink {
+				resolved, err := o.resolve("/" + f.rel)
+				if err != nil {
+					if errors.Is(err, ErrRootEscape) || errors.Is(err, os.ErrNotExist) {
+						fmt.Fprintf(os.Stderr, "store/linux: leaving symlink %s -> %s unchanged: its target is outside the root or missing\n", o.abs(f.rel), f.linkText)
+						continue
+					}
+					return err
+				}
+				if _, inside := relUnder(d, resolved); !inside {
+					fmt.Fprintf(os.Stderr, "store/linux: leaving symlink %s -> %s unchanged: its target is outside %s and no backup holds it\n", o.abs(f.rel), f.linkText, o.abs(d))
+					continue
+				}
+				target = resolved
+			}
+			data, err := o.readFile(target)
+			if err != nil {
+				return err
+			}
+			parsed := certutil.ParsePEMResult(data)
+			kept, removed := parsed.KeepMatching(al.Matches)
+			if len(removed) == 0 {
+				continue
+			}
+			items = append(items, item{rel: target, kept: kept})
+			keptCerts = append(keptCerts, kept.Certs...)
+			removedCerts = append(removedCerts, removed...)
+		}
+	}
+	if finishAllowlist(al, "linux", o.abs(s.dir), keptCerts, removedCerts, nil, []string{"then regenerate the bundle in the root"}, nil) {
+		return nil
+	}
+	for _, it := range items {
+		body, err := certutil.EncodePEMEntries(it.kept.Entries)
+		if err != nil {
+			return err
+		}
+		if err := o.writeFileAtomic(it.rel, body, 0o644); err != nil {
+			return err
+		}
+	}
+	return s.regenerateDebian()
+}
+
+// Add writes each certificate to /usr/local/share/ca-certificates/<sha256>.crt
+// in the root and regenerates the bundle and links in-process.
+func (s offlineLinuxStore) Add(certs []*x509.Certificate) error {
+	if err := s.debianLayout(); err != nil {
+		return err
+	}
+	o := s.root
+	if DryRun() {
+		reportDryRun("add certificates to", "linux", o.abs(s.dir), reportDryRunCerts("add", certs)...)
+		return nil
+	}
+	if len(certs) == 0 {
+		return nil
+	}
+	if err := o.mkdirAll("/"+debianLocalDir, 0o755); err != nil {
+		return err
+	}
+	localRel, err := o.resolve("/" + debianLocalDir)
+	if err != nil {
+		return err
+	}
+	for _, c := range certs {
+		if c == nil {
+			continue
+		}
+		body, err := certutil.EncodePEMEntries([]certutil.PEMEntry{{Cert: c}})
+		if err != nil {
+			return err
+		}
+		dst := path.Join(localRel, certutil.GetHexSHA256Fingerprint(*c)+".crt")
+		if err := o.writeFileAtomic(dst, body, 0o644); err != nil {
+			return err
+		}
+	}
+	return s.regenerateDebian()
+}
+
+// mkdirAll creates the guest directory guest, and parents, inside the root.
+// Each component is resolved first, so a symlink that leaves the root is an
+// error rather than a write outside it.
+func (o *offlineRoot) mkdirAll(guest string, mode os.FileMode) error {
+	var cur string
+	for _, seg := range splitGuestPath(guest) {
+		next := path.Join(cur, seg)
+		resolved, err := o.resolve("/" + next)
+		if err == nil {
+			st, err := o.root.Stat(resolved)
+			if err != nil {
+				return err
+			}
+			if !st.IsDir() {
+				return fmt.Errorf("%s is not a directory", o.abs(resolved))
+			}
+			cur = resolved
+			continue
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := o.root.Mkdir(next, mode); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		cur = next
+	}
+	return nil
+}
+
+// Restore replaces the CA source directory in the root with the contents of
+// an offline backup of this root, then regenerates the bundle and links
+// in-process. The replacement is built in a sibling directory and swapped
+// in, so a failed copy leaves the live directory untouched.
+func (s offlineLinuxStore) Restore(where string) error {
+	if err := s.debianLayout(); err != nil {
+		return err
+	}
+	o := s.root
+	dir := where
+	if dir == "" {
+		var err error
+		dir, err = s.GetLatestBackup()
+		if err != nil {
+			return err
+		}
+		if dir == "" {
+			return errNoBackup("linux", s.backups())
+		}
+	}
+	if err := offlineLinuxBackupHasFiles(dir, o.abs(s.dir)); err != nil {
+		return err
+	}
+	if DryRun() {
+		reportDryRun("restore", "linux", o.abs(s.dir), "then regenerate the bundle in the root")
+		return nil
+	}
+	parent := path.Dir(s.dir)
+	tmp := path.Join(parent, path.Base(s.dir)+".restore-tmp")
+	aside := path.Join(parent, path.Base(s.dir)+".restore-old")
+	_ = o.root.RemoveAll(tmp)
+	if err := mirrorHostDirIntoRoot(dir, o, tmp); err != nil {
+		_ = o.root.RemoveAll(tmp)
+		return err
+	}
+	_ = o.root.RemoveAll(aside)
+	if err := o.root.Rename(s.dir, aside); err != nil {
+		_ = o.root.RemoveAll(tmp)
+		return err
+	}
+	if err := o.root.Rename(tmp, s.dir); err != nil {
+		_ = o.root.RemoveAll(tmp)
+		_ = o.root.Rename(aside, s.dir)
+		return err
+	}
+	if err := s.regenerateDebian(); err != nil {
+		_ = o.root.RemoveAll(s.dir)
+		_ = o.root.Rename(aside, s.dir)
+		return err
+	}
+	return o.root.RemoveAll(aside)
+}
+
+// offlineLinuxBackupHasFiles is the portable form of linuxBackupHasFiles,
+// which is built for Linux only: it refuses a restore source that is not a
+// directory or that contains no files (source sidecars do not count).
+func offlineLinuxBackupHasFiles(dir, dst string) error {
+	st, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("linux backup %s: %w", dir, err)
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("linux restore source %s is not a directory; the live store is a CA directory", dir)
+	}
+	found := false
+	err = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() || isBackupSourceRecordName(info.Name()) {
+			return nil
+		}
+		found = true
+		return filepath.SkipAll
+	})
+	if err != nil {
+		return fmt.Errorf("linux backup %s: %w", dir, err)
+	}
+	if !found {
+		return fmt.Errorf("restore source %s contains no certificate files; refusing to overwrite %s", dir, dst)
+	}
+	return nil
+}
+
+// mirrorHostDirIntoRoot copies the host backup directory src into the
+// directory dst inside the root. Symlinks in the backup are recreated as
+// symlinks with the same link text.
+func mirrorHostDirIntoRoot(src string, o *offlineRoot, dst string) error {
+	st, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	if err := o.root.Mkdir(dst, st.Mode().Perm()|0o700); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		s := filepath.Join(src, e.Name())
+		d := path.Join(dst, e.Name())
+		switch {
+		case e.Type()&os.ModeSymlink != 0:
+			target, err := os.Readlink(s)
+			if err != nil {
+				return err
+			}
+			if err := o.root.Symlink(target, d); err != nil {
+				return err
+			}
+		case e.IsDir():
+			if err := mirrorHostDirIntoRoot(s, o, d); err != nil {
+				return err
+			}
+		case e.Type().IsRegular():
+			data, err := os.ReadFile(s) //nolint:gosec // a trustprune backup file
+			if err != nil {
+				return err
+			}
+			info, err := e.Info()
+			if err != nil {
+				return err
+			}
+			if err := o.root.WriteFile(d, data, info.Mode().Perm()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var errRootOpenSSLDirWrite = errors.New("--root write operations for openssl support a PEM bundle only; this root has only the hashed cert directory /etc/ssl/certs")
+
+// opensslBundle returns an error when the offline openssl store is a cert
+// directory rather than a PEM bundle.
+func (s offlineOpenSSLStore) opensslBundle() error {
+	if s.isDir {
+		return errRootOpenSSLDirWrite
+	}
+	return nil
+}
+
+func (s offlineOpenSSLStore) Add(certs []*x509.Certificate) error {
+	if err := s.opensslBundle(); err != nil {
+		return err
+	}
+	o := s.root
+	data, err := o.readFile(s.path)
+	if err != nil {
+		return err
+	}
+	existing := certutil.ParsePEMResult(data)
+	add, present := partitionNewCerts(existing.Certs, certs)
+	if DryRun() {
+		reportDryRunAdd("openssl", o.abs(s.path), add, present)
+		return nil
+	}
+	reportAlreadyPresent(present)
+	if len(add) == 0 {
+		return nil
+	}
+	body, err := certutil.EncodePEMEntries(existing.AppendCerts(add).Entries)
+	if err != nil {
+		return err
+	}
+	return o.writeFileAtomic(s.path, body, 0o644)
+}
+
+func (s offlineOpenSSLStore) Remove(al allowlist.Allowlist) error {
+	if err := s.opensslBundle(); err != nil {
+		return err
+	}
+	o := s.root
+	data, err := o.readFile(s.path)
+	if err != nil {
+		return err
+	}
+	parsed := certutil.ParsePEMResult(data)
+	kept, removed := parsed.KeepMatching(al.Matches)
+	if len(kept.Certs) == 0 {
+		return fmt.Errorf("allowlist would leave %s empty; refusing to write an empty bundle. Adjust the allowlist or restore from backup", o.abs(s.path))
+	}
+	if finishAllowlist(al, "openssl", o.abs(s.path), kept.Certs, removed, nil, nil, nil) {
+		return nil
+	}
+	body, err := certutil.EncodePEMEntries(kept.Entries)
+	if err != nil {
+		return err
+	}
+	return o.writeFileAtomic(s.path, body, 0o644)
+}
+
+// Restore replaces the offline openssl PEM bundle with the bundle saved in
+// an offline backup of this root.
+func (s offlineOpenSSLStore) Restore(where string) error {
+	if err := s.opensslBundle(); err != nil {
+		return err
+	}
+	o := s.root
+	src := where
+	if src == "" {
+		var err error
+		src, err = s.GetLatestBackup()
+		if err != nil {
+			return err
+		}
+		if src == "" {
+			return errNoBackup("openssl", s.backups)
+		}
+	}
+	bundle := filepath.Join(src, opensslBackupFilename)
+	if st, err := os.Stat(src); err == nil && !st.IsDir() {
+		bundle = src
+	}
+	data, err := os.ReadFile(bundle) //nolint:gosec // a trustprune backup file
+	if err != nil {
+		return fmt.Errorf("openssl backup %s: %w", src, err)
+	}
+	certs, err := certutil.ParsePEM(data)
+	if err != nil || len(certs) == 0 {
+		return fmt.Errorf("restore source %s is not a valid PEM bundle", bundle)
+	}
+	if DryRun() {
+		reportDryRun("restore", "openssl", o.abs(s.path))
+		return nil
+	}
+	return o.writeFileAtomic(s.path, data, 0o644)
+}
