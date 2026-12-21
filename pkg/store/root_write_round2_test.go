@@ -17,6 +17,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -130,6 +131,9 @@ func TestOfflineRootRestore_AbsentLocalSymlinkKeepsTarget(t *testing.T) {
 }
 
 func TestOfflineRootRestore_PreservesConfigMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not preserve Unix permission bits")
+	}
 	offlineHome(t)
 	root, _, _ := debianTestRoot(t)
 	conf := rootPath(root, "etc/ca-certificates.conf")
