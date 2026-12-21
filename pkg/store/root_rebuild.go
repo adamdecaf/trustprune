@@ -15,6 +15,7 @@
 package store
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/hex"
@@ -23,6 +24,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -175,18 +177,21 @@ func (o *offlineRoot) debianCertFiles(dir, guest string) ([]debianSource, error)
 // debianTrustedSources returns the certificate files update-ca-certificates
 // would add, in its order: the entries of /etc/ca-certificates.conf (or
 // none from /usr/share/ca-certificates when that file is missing or empty),
-// then local *.crt files under /usr/local/share/ca-certificates.
-func (s offlineLinuxStore) debianTrustedSources() ([]debianSource, error) {
+// then local *.crt files under /usr/local/share/ca-certificates. disabled
+// holds the "!entry" lines of the configuration, which explicitly remove
+// the matching /etc/ssl/certs symlink.
+func (s offlineLinuxStore) debianTrustedSources() ([]debianSource, []string, error) {
 	o := s.root
 	var out []debianSource
+	var disabled []string
 	var conf []byte
 	if rel, err := o.resolve("/" + debianCertsConf); err == nil {
 		conf, err = o.readFile(rel)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		return nil, nil, err
 	}
 	// With a missing or empty configuration, update-ca-certificates starts
 	// fresh but adds the certificates in /usr/share/ca-certificates only
@@ -194,20 +199,24 @@ func (s offlineLinuxStore) debianTrustedSources() ([]debianSource, error) {
 	if strings.TrimSpace(string(conf)) != "" {
 		for _, line := range strings.Split(string(conf), "\n") {
 			line = strings.TrimRight(line, "\r")
-			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			if strings.HasPrefix(line, "!") {
+				disabled = append(disabled, strings.TrimPrefix(line, "!"))
 				continue
 			}
 			guest := path.Join("/"+debianCertsDir, line)
 			rel, err := o.resolve(guest)
 			if err != nil {
 				if errors.Is(err, ErrRootEscape) {
-					return nil, fmt.Errorf("%s, listed in /%s: %w", guest, debianCertsConf, err)
+					return nil, nil, fmt.Errorf("%s, listed in /%s: %w", guest, debianCertsConf, err)
 				}
 				if errors.Is(err, os.ErrNotExist) {
 					fmt.Fprintf(os.Stderr, "W: %s not found, but listed in /%s.\n", guest, debianCertsConf)
 					continue
 				}
-				return nil, err
+				return nil, nil, err
 			}
 			st, err := o.root.Stat(rel)
 			if err != nil || !st.Mode().IsRegular() {
@@ -220,13 +229,39 @@ func (s offlineLinuxStore) debianTrustedSources() ([]debianSource, error) {
 	if localRel, err := o.resolve("/" + debianLocalDir); err == nil {
 		local, err := o.debianCertFiles(localRel, "/"+debianLocalDir)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, local...)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		return nil, nil, err
 	}
-	return out, nil
+	return out, disabled, nil
+}
+
+// removeDisabledDebianLinks removes the /etc/ssl/certs symlink of each
+// certificate disabled with a "!entry" line, as the remove function of
+// update-ca-certificates does: the link is named after the base name only,
+// without the character replacements used when adding, and only a symlink
+// is removed. A certificate that is also added later gets its link back.
+func (o *offlineRoot) removeDisabledDebianLinks(etcRel string, disabled []string) error {
+	for _, entry := range disabled {
+		name := path.Base(entry)
+		link := path.Join(etcRel, strings.TrimSuffix(name, ".crt")+".pem")
+		st, err := o.root.Lstat(link)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		if st.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if err := o.root.Remove(link); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // debianLinkName is the /etc/ssl/certs symlink name update-ca-certificates
@@ -249,12 +284,15 @@ func (s offlineLinuxStore) regenerateDebian() error {
 		return err
 	}
 	o := s.root
-	sources, err := s.debianTrustedSources()
+	sources, disabled, err := s.debianTrustedSources()
 	if err != nil {
 		return err
 	}
 	etcRel, err := o.resolve("/" + debianEtcCertDir)
 	if err != nil {
+		return err
+	}
+	if err := o.removeDisabledDebianLinks(etcRel, disabled); err != nil {
 		return err
 	}
 	var bundle []byte
@@ -289,10 +327,21 @@ func (s offlineLinuxStore) regenerateDebian() error {
 			return err
 		}
 	}
+	// update-ca-certificates, on Debian 13 and Ubuntu 24.04 alike, runs
+	// openssl rehash before it moves the new bundle into place, so the
+	// rehash sees the previous bundle. Keep that order for parity: an old
+	// bundle that held one certificate can keep a hash link until the next
+	// run.
 	if err := o.rehashEtcCerts(etcRel); err != nil {
 		return err
 	}
 	return o.writeFileAtomic(path.Join(etcRel, debianBundleName), bundle, 0o644)
+}
+
+// rehashEntry is one /etc/ssl/certs entry that openssl rehash links.
+type rehashEntry struct {
+	name string
+	der  []byte
 }
 
 // rehashEtcCerts maintains the <hash>.<n> links in /etc/ssl/certs the way
@@ -311,7 +360,10 @@ func (o *offlineRoot) rehashEtcCerts(etcRel string) error {
 			continue
 		}
 		p := path.Join(etcRel, e.name)
-		if _, err := o.root.Stat(p); errors.Is(err, os.ErrNotExist) {
+		// Resolve through the guest-path resolver, which follows absolute
+		// targets inside the root. os.Root.Stat rejects an absolute target
+		// as an escape, so a dangling absolute link would stay.
+		if _, err := o.resolve("/" + debianEtcCertDir + "/" + e.name); errors.Is(err, os.ErrNotExist) {
 			if rerr := o.root.Remove(p); rerr != nil {
 				return rerr
 			}
@@ -324,8 +376,8 @@ func (o *offlineRoot) rehashEtcCerts(etcRel string) error {
 
 	// existing links: hash -> index -> target name
 	existing := map[uint32]map[int]string{}
-	// wanted: hash -> entry names, in scan order
-	wanted := map[uint32][]string{}
+	// wanted: hash -> entries, in scan order
+	wanted := map[uint32][]rehashEntry{}
 	for _, e := range entries {
 		p := path.Join(etcRel, e.name)
 		if e.isSymlink() {
@@ -362,14 +414,17 @@ func (o *offlineRoot) rehashEtcCerts(etcRel string) error {
 		if err != nil {
 			continue
 		}
+		// openssl rehash skips a certificate whose DER it has already
+		// linked in this bucket. Distinct certificates with the same
+		// subject are separate entries.
 		dup := false
 		for _, w := range wanted[h] {
-			if w == e.name {
+			if w.name == e.name || bytes.Equal(w.der, certs[0].Raw) {
 				dup = true
 			}
 		}
 		if !dup {
-			wanted[h] = append(wanted[h], e.name)
+			wanted[h] = append(wanted[h], rehashEntry{name: e.name, der: certs[0].Raw})
 		}
 	}
 	hashes := map[uint32]bool{}
@@ -386,40 +441,74 @@ func (o *offlineRoot) rehashEtcCerts(etcRel string) error {
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i] < ordered[j] })
 	for _, h := range ordered {
 		links := existing[h]
-		used := map[int]bool{}
+		names := make([]string, 0, len(wanted[h]))
+		for _, w := range wanted[h] {
+			names = append(names, w.name)
+		}
+		n := len(names)
+		// Keep an existing link only when it points to a wanted entry and
+		// its index is below the number of entries, so the final indices
+		// are 0..n-1 with no gaps. Lookups stop at the first missing index.
+		keep := map[int]string{}
 		kept := map[string]bool{}
-		for n, t := range links {
-			for _, w := range wanted[h] {
-				if w == t && !kept[w] {
-					used[n] = true
-					kept[w] = true
-				}
+		idxs := make([]int, 0, len(links))
+		for idx := range links {
+			idxs = append(idxs, idx)
+		}
+		sort.Ints(idxs)
+		for _, idx := range idxs {
+			t := links[idx]
+			if idx >= n || kept[t] || !slices.Contains(names, t) {
+				continue
 			}
+			keep[idx] = t
+			kept[t] = true
+		}
+		final := map[int]string{}
+		for idx, t := range keep {
+			final[idx] = t
 		}
 		next := 0
-		for _, w := range wanted[h] {
+		for _, w := range names {
 			if kept[w] {
 				continue
 			}
-			for used[next] {
+			for {
+				if _, ok := final[next]; !ok {
+					break
+				}
 				next++
 			}
-			p := path.Join(etcRel, fmt.Sprintf("%08x.%d", h, next))
-			if err := o.root.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			if err := o.root.Symlink(w, p); err != nil {
-				return err
-			}
-			used[next] = true
+			final[next] = w
 		}
-		for n := range links {
-			if used[n] {
+		// Remove links that are stale, duplicated, or moved to another index.
+		for _, idx := range idxs {
+			if t, ok := keep[idx]; ok && final[idx] == t {
 				continue
 			}
-			// Stale or duplicate: no wanted entry kept this link.
-			p := path.Join(etcRel, fmt.Sprintf("%08x.%d", h, n))
+			p := path.Join(etcRel, fmt.Sprintf("%08x.%d", h, idx))
 			if err := o.root.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		for idx := 0; idx < n; idx++ {
+			if t, ok := keep[idx]; ok && final[idx] == t {
+				continue
+			}
+			p := path.Join(etcRel, fmt.Sprintf("%08x.%d", h, idx))
+			// Never replace a regular file or directory that happens to
+			// have a hash link name.
+			if st, err := o.root.Lstat(p); err == nil {
+				if st.Mode()&os.ModeSymlink == 0 {
+					return fmt.Errorf("%s exists and is not a symlink; refusing to replace it with a hash link", o.abs(p))
+				}
+				if err := o.root.Remove(p); err != nil {
+					return err
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			if err := o.root.Symlink(final[idx], p); err != nil {
 				return err
 			}
 		}

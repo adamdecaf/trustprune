@@ -391,3 +391,248 @@ func TestOfflineRebuild_AtomicWriteFollowsInternalSymlink(t *testing.T) {
 		t.Errorf("real.crt = %q, want new", got)
 	}
 }
+
+// symlinkForTest creates link -> target inside root, replacing link.
+func symlinkForTest(t *testing.T, root, guest, target string) {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(guest))
+	_ = os.Remove(p)
+	if err := os.Symlink(target, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// runUpdateCaCertificates runs the installed update-ca-certificates against
+// root with the per-path options, and skips when it cannot.
+func runUpdateCaCertificates(t *testing.T, root string) {
+	t.Helper()
+	tool, err := exec.LookPath("update-ca-certificates")
+	if err != nil {
+		t.Skip("update-ca-certificates not installed")
+	}
+	out, err := exec.Command(tool, //nolint:gosec // test reference tool
+		"--certsconf", filepath.Join(root, "etc/ca-certificates.conf"),
+		"--certsdir", filepath.Join(root, "usr/share/ca-certificates"),
+		"--localcertsdir", filepath.Join(root, "usr/local/share/ca-certificates"),
+		"--etccertsdir", filepath.Join(root, "etc/ssl/certs"),
+		"--hooksdir", filepath.Join(root, "etc/ca-certificates/update.d"),
+	).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "Updating certificates in") {
+		t.Skipf("update-ca-certificates did not process the tree: %v: %s", err, out)
+	}
+}
+
+// compareWithReference fails when the links in root differ from ref.
+func compareWithReference(t *testing.T, root, ref string) {
+	t.Helper()
+	refLinks := hashAndPemLinks(t, filepath.Join(ref, "etc/ssl/certs"))
+	gotLinks := hashAndPemLinks(t, filepath.Join(root, "etc/ssl/certs"))
+	for name, target := range refLinks {
+		if strings.HasPrefix(target, ref) {
+			target = "/" + strings.TrimLeft(strings.TrimPrefix(target, ref), "/")
+		}
+		if g, ok := gotLinks[name]; !ok || g != target {
+			t.Errorf("link %s -> %q (present %v), update-ca-certificates -> %s", name, g, ok, target)
+		}
+	}
+	for name := range gotLinks {
+		if _, ok := refLinks[name]; !ok {
+			t.Errorf("link %s -> %s not made by update-ca-certificates", name, gotLinks[name])
+		}
+	}
+}
+
+func TestOfflineRebuild_ExplicitBangRemoval(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	certs := filepath.Join(root, "etc/ssl/certs")
+	for name, target := range map[string]string{
+		"Local.pem":   "/usr/share/ca-certificates/mozilla/Local.crt",
+		"Example.pem": "/usr/share/ca-certificates/mozilla/Example.crt",
+		"17306e7d.0":  "Local.pem",
+		"ce100da1.0":  "Example.pem",
+	} {
+		symlinkForTest(t, root, "etc/ssl/certs/"+name, target)
+	}
+	// Example is explicitly disabled; Local stays listed.
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("mozilla/Local.crt\n!mozilla/Example.crt\n"))
+	ref := t.TempDir()
+	if err := copyTreeForTest(root, ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	links := hashAndPemLinks(t, certs)
+	if _, ok := links["Example.pem"]; ok {
+		t.Errorf("Example.pem of the disabled Example is still present: %v", links)
+	}
+	if _, ok := links["ce100da1.0"]; ok {
+		t.Errorf("hash link of the disabled Example is still present: %v", links)
+	}
+	if links["Local.pem"] == "" || links["17306e7d.0"] != "Local.pem" {
+		t.Errorf("Local links = %v", links)
+	}
+	runUpdateCaCertificates(t, ref)
+	compareWithReference(t, root, ref)
+
+	// A certificate that is both disabled and listed is removed and then
+	// added again, as update-ca-certificates does.
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("!mozilla/Example.crt\nmozilla/Local.crt\nmozilla/Example.crt\n"))
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatal(err)
+	}
+	if links := hashAndPemLinks(t, certs); links["Example.pem"] != "/usr/share/ca-certificates/mozilla/Example.crt" {
+		t.Errorf("Example listed after its ! line was not added back: %v", links)
+	}
+}
+
+func TestOfflineRebuild_RehashSeesPreviousBundle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, _, b := debianTestRoot(t)
+	// Only Local is listed; the old bundle holds only Example, one
+	// certificate, so rehash links it.
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("mozilla/Local.crt\n"))
+	writeRootFile(t, root, "etc/ssl/certs/ca-certificates.crt", b)
+	ref := t.TempDir()
+	if err := copyTreeForTest(root, ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	links := hashAndPemLinks(t, certs(root))
+	// update-ca-certificates rehashes before it replaces the bundle, so the
+	// link to the previous one-certificate bundle is made in this run.
+	if links["ce100da1.0"] != "ca-certificates.crt" {
+		t.Errorf("links = %v, want ce100da1.0 -> ca-certificates.crt from the previous bundle", links)
+	}
+	runUpdateCaCertificates(t, ref)
+	compareWithReference(t, root, ref)
+}
+
+func certs(root string) string { return filepath.Join(root, "etc", "ssl", "certs") }
+
+func TestOfflineRebuild_RemovesDanglingAbsoluteLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	symlinkForTest(t, root, "etc/ssl/certs/Gone.pem", "/usr/share/ca-certificates/mozilla/Missing.crt")
+	symlinkForTest(t, root, "etc/ssl/certs/GoneRel.pem", "../../../nonexistent/rel.crt")
+	symlinkForTest(t, root, "etc/ssl/certs/Escape.pem", "../../../../outside.crt")
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	for _, name := range []string{"Gone.pem", "GoneRel.pem"} {
+		if _, err := os.Lstat(filepath.Join(certs(root), name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("dangling %s was not removed: %v", name, err)
+		}
+	}
+	// A link that leaves the root is not treated as dangling.
+	if _, err := os.Lstat(filepath.Join(certs(root), "Escape.pem")); err != nil {
+		t.Errorf("escaping link Escape.pem was removed: %v", err)
+	}
+}
+
+func TestOfflineRebuild_DeduplicatesCertificateDER(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, a, _ := debianTestRoot(t)
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("mozilla/Local.crt\n"))
+	// The same certificate under another name.
+	writeRootFile(t, root, "usr/local/share/ca-certificates/copy.crt", a)
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	links := hashAndPemLinks(t, certs(root))
+	count := 0
+	for name, target := range links {
+		if strings.HasPrefix(name, "17306e7d.") {
+			count++
+			if target != "Local.pem" {
+				t.Errorf("%s -> %s, want Local.pem (first in scan order)", name, target)
+			}
+		}
+	}
+	if count != 1 {
+		t.Errorf("%d hash links for the duplicated Local certificate, want 1: %v", count, links)
+	}
+	if links["copy.pem"] == "" {
+		t.Errorf("copy.pem missing: %v", links)
+	}
+
+	// A different certificate with the same subject keeps its own link.
+	dir := t.TempDir()
+	same := filepath.Join(dir, "same.pem")
+	if out, err := exec.Command("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", filepath.Join(dir, "k.pem"), //nolint:gosec // builds a test certificate
+		"-subj", "/O=Acme Co", "-days", "2", "-out", same).CombinedOutput(); err != nil {
+		t.Skipf("openssl cannot create a certificate: %v: %s", err, out)
+	}
+	data, err := os.ReadFile(same)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRootFile(t, root, "usr/local/share/ca-certificates/same.crt", data)
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatal(err)
+	}
+	links = hashAndPemLinks(t, certs(root))
+	if links["17306e7d.0"] != "Local.pem" || links["17306e7d.1"] != "same.pem" || links["17306e7d.2"] != "" {
+		t.Errorf("same-subject links = %v, want 17306e7d.0 -> Local.pem and 17306e7d.1 -> same.pem", links)
+	}
+}
+
+func TestOfflineRebuild_CompactsCollisionIndices(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("mozilla/Local.crt\n"))
+	symlinkForTest(t, root, "etc/ssl/certs/Local.pem", "/usr/share/ca-certificates/mozilla/Local.crt")
+	symlinkForTest(t, root, "etc/ssl/certs/17306e7d.1", "Local.pem")
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	links := hashAndPemLinks(t, certs(root))
+	if links["17306e7d.0"] != "Local.pem" {
+		t.Errorf("links = %v, want 17306e7d.0 -> Local.pem", links)
+	}
+	if _, ok := links["17306e7d.1"]; ok {
+		t.Errorf("links = %v, want 17306e7d.1 moved to .0", links)
+	}
+}
+
+func TestOfflineRebuild_RefusesRegularFileAtHashLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, a, _ := debianTestRoot(t)
+	writeRootFile(t, root, "etc/ca-certificates.conf", []byte("mozilla/Local.crt\n"))
+	occupied := filepath.Join(certs(root), "17306e7d.0")
+	if err := os.WriteFile(occupied, a, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := regenerateInRoot(t, root)
+	if err == nil || !strings.Contains(err.Error(), "not a symlink") {
+		t.Fatalf("regenerateDebian = %v, want refusal to replace the regular file 17306e7d.0", err)
+	}
+	st, lerr := os.Lstat(occupied)
+	if lerr != nil || !st.Mode().IsRegular() {
+		t.Fatalf("17306e7d.0 is no longer a regular file: %v", lerr)
+	}
+	if got, _ := os.ReadFile(occupied); !bytes.Equal(got, a) {
+		t.Errorf("regular file 17306e7d.0 was modified")
+	}
+}
