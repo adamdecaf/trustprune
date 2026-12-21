@@ -188,14 +188,19 @@ func TestOutWriteErrorsNameDestination(t *testing.T) {
 				t.Skipf("baseline write failed (missing tool?): code=%d stderr=%s", ok.code, ok.stderr)
 			}
 			res := runCLI(t, bin, home, tc.args(missing)...)
-			assertRuntimeError(t, res, "cannot write "+missing+": ")
+			// gen-allowlist may print skipped-host lines before the error.
+			if res.code != 1 || !strings.Contains(res.stderr, "ERROR: cannot write "+missing+": ") {
+				t.Errorf("missing parent: code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
+			}
 			if strings.Contains(res.stderr, ".trustprune-") {
 				t.Errorf("error exposes a staging file: %q", res.stderr)
 			}
 
 			res = runCLI(t, bin, home, tc.args(existingDir)...)
-			assertRuntimeError(t, res, "is a directory")
-			if !strings.Contains(res.stderr, "cannot write ") || !strings.Contains(res.stderr, "adir") {
+			if res.code != 1 || !strings.Contains(res.stderr, "ERROR: cannot write ") || !strings.Contains(res.stderr, "is a directory") {
+				t.Errorf("existing directory: code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
+			}
+			if !strings.Contains(res.stderr, "adir") {
 				t.Errorf("directory error should name the --out path: %q", res.stderr)
 			}
 			if strings.Contains(res.stderr, ".trustprune-") {
@@ -232,7 +237,16 @@ func TestBackupDryRunPrintsResolvedDestination(t *testing.T) {
 	if strings.Contains(out, "$HOME") || strings.Contains(out, "~/Library") {
 		t.Errorf("dry-run prints an unresolved home: %q", out)
 	}
-	if !strings.Contains(out, want) {
+	// Windows accepts either separator, and TEMP may be an 8.3 short name.
+	resolvedHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	norm := strings.ToLower(filepath.ToSlash(out))
+	hasWant := strings.Contains(filepath.ToSlash(out), filepath.ToSlash(want)) ||
+		strings.Contains(filepath.ToSlash(out), filepath.ToSlash(filepath.Join(resolvedHome, filepath.Base(parent), "certifi"))) ||
+		(runtime.GOOS == "windows" && strings.Contains(norm, strings.ToLower(filepath.ToSlash(filepath.Join(filepath.Base(home), ".trustprune", "certifi")))))
+	if !hasWant {
 		t.Errorf("dry-run missing resolved backup dir %s: %q", want, out)
 	}
 	if _, err := os.Stat(parent); err == nil {
@@ -265,7 +279,12 @@ func TestListEmptyStoreNamesPath(t *testing.T) {
 		{"list", "--file", empty},
 	} {
 		res := runCLI(t, bin, home, args...)
-		assertRuntimeError(t, res, "ERROR: no certificates in "+empty)
+		assertRuntimeError(t, res, "ERROR: no certificates in ")
+		// The store reports its own path, which on macOS resolves /var to
+		// /private/var and on Windows may expand an 8.3 short name.
+		if !strings.Contains(res.stderr, "empty.pem") || strings.Contains(res.stderr, "no certificates to display") {
+			t.Errorf("%v: stderr=%q", args, res.stderr)
+		}
 	}
 	// --count still prints 0 for an empty store.
 	res := runCLI(t, bin, home, "list", "--app", "certifi", "--store", empty, "--count")
