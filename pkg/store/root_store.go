@@ -109,7 +109,7 @@ func platformInOpenRoot(o *offlineRoot) (Store, error) {
 		if !st.Mode().IsRegular() {
 			continue
 		}
-		s := offlineLinuxStore{root: o, all: allRel}
+		s := offlineLinuxStore{root: o, all: &allRel}
 		if ca.dir != "" {
 			d, derr := o.resolve(ca.dir)
 			if derr != nil && !errors.Is(derr, os.ErrNotExist) {
@@ -217,12 +217,23 @@ func firstExistingInRoot(o *offlineRoot, guestPaths []string) (string, bool, err
 // inside an offline root filesystem.
 type offlineLinuxStore struct {
 	root *offlineRoot
-	all  string // resolved path relative to root
+	// all is the resolved bundle path relative to root. It is shared by
+	// copies of the store, so a rebuild that replaces a bundle symlink with
+	// a regular bundle can point later reads at the bundle path.
+	all *string
 	// dir is the resolved CA source directory Backup mirrors, relative to
 	// root, or "" when the root has only the bundle.
 	dir string
 	// blocklistGuest is the guest path of the p11-kit blocklist, or "".
 	blocklistGuest string
+}
+
+// bundlePath returns the resolved bundle path relative to the root.
+func (s offlineLinuxStore) bundlePath() string {
+	if s.all == nil {
+		return ""
+	}
+	return *s.all
 }
 
 var (
@@ -242,12 +253,12 @@ func (s offlineLinuxStore) backups() string {
 func (s offlineLinuxStore) GetInfo() *Info {
 	return &Info{
 		Name: "linux-root",
-		Path: s.root.abs(s.all),
+		Path: s.root.abs(s.bundlePath()),
 	}
 }
 
 func (s offlineLinuxStore) List(_ *ListOptions) ([]*x509.Certificate, error) {
-	bs, err := s.root.readFile(s.all)
+	bs, err := s.root.readFile(s.bundlePath())
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +270,7 @@ func (s offlineLinuxStore) List(_ *ListOptions) ([]*x509.Certificate, error) {
 // are recorded by their link text, as the backup copies them.
 func (s offlineLinuxStore) backupTrustEntries() ([]backupTrustEntry, error) {
 	if s.dir == "" {
-		bs, err := s.root.readFile(s.all)
+		bs, err := s.root.readFile(s.bundlePath())
 		if err != nil {
 			return nil, err
 		}
@@ -286,7 +297,7 @@ func (s offlineLinuxStore) backupTrustEntries() ([]backupTrustEntry, error) {
 // backupTrustEntries.
 func (s offlineLinuxStore) backupContentEntries(backup string) ([]backupTrustEntry, error) {
 	if s.dir == "" {
-		return bundleBackupEntries(backup, path.Base(s.all))
+		return bundleBackupEntries(backup, path.Base(s.bundlePath()))
 	}
 	blocklistRel := ""
 	if s.blocklistGuest != "" {
@@ -373,15 +384,15 @@ func (s offlineLinuxStore) Backup() error {
 			reportDryRun("backup", "linux", s.root.abs(s.dir), details...)
 			return nil
 		}
-		reportDryRun("backup", "linux", s.root.abs(s.all),
-			fmt.Sprintf("copy %s into %s/%s/<timestamp>/%s", s.root.abs(s.all), backupParentDisplay(), ns, path.Base(s.all)))
+		reportDryRun("backup", "linux", s.root.abs(s.bundlePath()),
+			fmt.Sprintf("copy %s into %s/%s/<timestamp>/%s", s.root.abs(s.bundlePath()), backupParentDisplay(), ns, path.Base(s.bundlePath())))
 		return nil
 	}
 	return publishOfflineBackup(ns, func(dir string) error {
 		if s.dir != "" {
 			return s.root.mirrorDir(s.dir, dir)
 		}
-		return s.root.copyFile(s.all, filepath.Join(dir, path.Base(s.all)))
+		return s.root.copyFile(s.bundlePath(), filepath.Join(dir, path.Base(s.bundlePath())))
 	})
 }
 
