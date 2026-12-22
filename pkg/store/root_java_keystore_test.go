@@ -83,6 +83,9 @@ func keytoolPath(t *testing.T) string {
 func runKeytool(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	kt := keytoolPath(t)
+	// Force English output so tests can parse labels such as "Alias name:"
+	// even when the JVM's default locale is not English.
+	args = append([]string{"-J-Duser.language=en", "-J-Duser.country=US"}, args...)
 	b, err := exec.Command(kt, args...).CombinedOutput() //nolint:gosec // test keystore tool
 	return string(b), err
 }
