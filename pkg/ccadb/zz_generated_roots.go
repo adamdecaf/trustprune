@@ -1,10 +1,11 @@
 // Copyright 2026 Adam Shannon
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
 // You may obtain a copy of the License at
 //
-//     http://www.apache.org/licenses/LICENSE-2.0
+//     https://www.gnu.org/licenses/gpl-3.0.html
 //
 // Unless required by applicable law or agreed to in writing, software
 // distributed under the License is distributed on an "AS IS" BASIS,
@@ -19,11 +20,11 @@
 // Source snapshot: pkg/ccadb/testdata/ccadb-included-ca-certificates.csv
 // Regenerate with: make update-ccadb (from the snapshot) or
 // CGO_ENABLED=0 go run pkg/ccadb/gen/roots_gen.go -fetch (download the current report).
-// Generated on 2026-12-22T04:14:04Z, any modifications will be overwritten
+// Generated on 2026-12-22T04:27:33Z, any modifications will be overwritten
 package ccadb
 
 // generatedAt is when this table was generated, RFC 3339 UTC.
-const generatedAt = "2026-12-22T04:14:04Z"
+const generatedAt = "2026-12-22T04:27:33Z"
 
 // generatedSourceURL is the CCADB report this table was generated from.
 const generatedSourceURL = "https://ccadb.my.salesforce-sites.com/mozilla/IncludedCACertificateReportCSVFormat"
