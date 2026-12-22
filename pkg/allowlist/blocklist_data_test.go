@@ -211,6 +211,27 @@ func TestBlocklistStale(t *testing.T) {
 	}
 }
 
+func TestBlocklistStale_VeryOldDate(t *testing.T) {
+	// More than 292 years before now, beyond the range of time.Duration.
+	old := time.Date(1700, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	for _, days := range []int{90, 106751, 106752, 119423} {
+		if !BlocklistStale(old, now, days) {
+			t.Errorf("limit %d: 1700 data not stale", days)
+		}
+	}
+	if BlocklistStale(old, now, 119424) {
+		t.Error("limit 119424: data exactly 119424 days old is stale")
+	}
+	if BlocklistStale(old, now, 1000000) {
+		t.Error("limit 1000000: 1700 data reported stale")
+	}
+	w := BlocklistStaleWarning(old, now, 106752)
+	if !strings.Contains(w, "dated 1700-01-01 is 119424 days old (older than 106752 days)") {
+		t.Fatalf("warning = %q", w)
+	}
+}
+
 func TestLoadBlocklistData_EmptySourceUsesCompiled(t *testing.T) {
 	d, w := LoadBlocklistData(BlocklistDataOptions{})
 	if d.External() || len(w) != 0 {

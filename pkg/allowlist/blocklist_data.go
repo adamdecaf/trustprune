@@ -117,14 +117,35 @@ func BlocklistStale(date, now time.Time, maxAgeDays int) bool {
 	if date.IsZero() {
 		return true
 	}
-	// Compare whole days and the remainder so a large maxAgeDays (such as
-	// 106752) cannot overflow the time.Duration multiplication.
-	age := now.Sub(date)
-	days := age / (24 * time.Hour)
-	if days != time.Duration(maxAgeDays) {
-		return days > time.Duration(maxAgeDays)
+	// Compare whole days and the remainder so neither a large maxAgeDays
+	// (such as 106752) nor a very old date (time.Duration saturates at
+	// about 292 years) can overflow the comparison.
+	days, rem := blocklistAgeDays(date, now)
+	if days != int64(maxAgeDays) {
+		return days > int64(maxAgeDays)
 	}
-	return age%(24*time.Hour) > 0
+	return rem > 0
+}
+
+// blocklistAgeDays returns the whole days from date to now, and the
+// remaining nanoseconds (0 <= rem < one day). It uses Unix
+// seconds, so it does not saturate the way time.Duration does.
+func blocklistAgeDays(date, now time.Time) (days int64, rem int64) {
+	const daySeconds = 24 * 60 * 60
+	sec := now.Unix() - date.Unix()
+	nsec := int64(now.Nanosecond() - date.Nanosecond())
+	if nsec < 0 {
+		sec--
+		nsec += int64(time.Second)
+	}
+	days = sec / daySeconds
+	rem = (sec%daySeconds)*int64(time.Second) + nsec
+	if rem < 0 {
+		// Truncating division rounds toward zero; move to a floor day count.
+		days--
+		rem += daySeconds * int64(time.Second)
+	}
+	return days, rem
 }
 
 // BlocklistStaleWarning returns a WARNING line when date is older than
@@ -141,7 +162,7 @@ func BlocklistStaleWarning(date, now time.Time, maxAgeDays int) string {
 	if date.IsZero() {
 		return fmt.Sprintf("WARNING: blocklist data has no date; it is treated as older than %d days", maxAgeDays)
 	}
-	days := int(now.Sub(date).Hours() / 24)
+	days, _ := blocklistAgeDays(date, now)
 	return fmt.Sprintf("WARNING: blocklist data dated %s is %d days old (older than %d days)",
 		date.UTC().Format("2006-01-02"), days, maxAgeDays)
 }
