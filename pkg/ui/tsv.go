@@ -47,7 +47,7 @@ func (p tsvPrinter) write(w io.Writer, certs []*x509.Certificate) error {
 
 	headers := []string{"SUBJECT", "ISSUER", "KEY", "DAYS", "SHA256-FINGERPRINT", "LABELS"}
 	if p.verbose {
-		headers = append(headers[:5], "SERIAL", "PATH", "NOT-BEFORE", "NOT-AFTER", "LABELS")
+		headers = append(headers[:5], "SERIAL", "PATH", "NOT-BEFORE", "NOT-AFTER", "SUBJECT-C", "COUNTRY", "OWNER", "LABELS")
 	}
 
 	var b strings.Builder

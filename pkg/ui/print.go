@@ -199,7 +199,7 @@ func (p tablePrinter) write(w io.Writer, certs []*x509.Certificate) error {
 
 	headers := []string{"SUBJECT", "ISSUER", "KEY", "DAYS", "SHA256-FINGERPRINT", "LABELS"}
 	if p.verbose {
-		headers = append(headers[:5], "SERIAL", "PATH", "NOT-BEFORE", "NOT-AFTER", "LABELS")
+		headers = append(headers[:5], "SERIAL", "PATH", "NOT-BEFORE", "NOT-AFTER", "SUBJECT-C", "COUNTRY", "OWNER", "LABELS")
 	}
 
 	rows := make([][]string, len(certs))
@@ -287,13 +287,14 @@ func (p tablePrinter) tableCells(cert *x509.Certificate, now time.Time, i int) [
 	if !p.verbose {
 		return append(cells, label)
 	}
-	return append(cells,
+	cells = append(cells,
 		cert.SerialNumber.String(),
 		p.rowPath(i),
 		cert.NotBefore.Format("2006-01-02"),
 		cert.NotAfter.Format("2006-01-02"),
-		label,
 	)
+	cells = append(cells, verboseCCADBCells(cert)...)
+	return append(cells, label)
 }
 
 // formatListLabels renders the LABELS column. No labels is "-". Several

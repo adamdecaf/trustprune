@@ -152,7 +152,7 @@ go install github.com/adamdecaf/trustprune@latest
 ```bash
 # Platform store
 trustprune list                          # table (default); formats: table, long, json, openssl, observatory
-trustprune list -v                       # full fingerprint, serial, path, NOT-BEFORE, NOT-AFTER
+trustprune list -v                       # full fingerprint, serial, path, dates, Subject C, CCADB country and owner
 trustprune -v list                       # same; -v/--verbose is accepted on every command and before the subcommand
 trustprune list --format long           # multi-line dump
 trustprune list --format openssl
