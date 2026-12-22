@@ -42,7 +42,7 @@ footer_content: >-
   Changing CA trust stores can break TLS, cut off access and reduce security,
   so back up first and proceed at your own risk. trustprune is provided as is,
   with no warranty, under the
-  <a href="https://github.com/adamdecaf/trustprune/blob/master/LICENSE">Apache License 2.0</a>,
+  <a href="https://github.com/adamdecaf/trustprune/blob/master/LICENSE">GNU General Public License v3.0 (GPLv3)</a>,
   and its authors and contributors accept no liability. <a href="/usage.html">Usage</a> lists every command and flag.
 
 # Social / Open Graph (jekyll-seo-tag). Do not set a twitter: key without

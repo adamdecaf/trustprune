@@ -122,4 +122,4 @@ The same split exists on macOS: Safari follows Apple's frameworks and Keychain, 
 
 To practice on a PEM *copy* rather than the live system store, use `--app openssl --bundle` as in the [11 November post](https://trustprune.com/2026/11/11/limited-pem-bundle-few-hostnames.html). Pointing `allowlist` at the real CA directory is a privileged change. Back up first, and keep a known-good backup until the machine still reaches the sites and tools you need.
 
-Changing CA trust stores can break TLS, cut off access and reduce security, so back up first and proceed at your own risk. trustprune is provided as is, with no warranty, under the Apache License 2.0, and its authors and contributors accept no liability.
+Changing CA trust stores can break TLS, cut off access and reduce security, so back up first and proceed at your own risk. trustprune is provided as is, with no warranty, under the GNU General Public License v3.0 (GPLv3), and its authors and contributors accept no liability.

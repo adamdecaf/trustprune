@@ -81,4 +81,4 @@ Apple's PEM recipe is an honest interim for a real hole in macOS CLI trust. It a
 - [Why Safari blocked that CA but git and curl still trust it](https://trustprune.com/2026/12/02/why-safari-blocked-that-ca-but-git-and-curl-still-trust-it.html) — a store-by-store map of the same eMudhra incident
 - [A limited PEM bundle for a few hostnames](https://trustprune.com/2026/11/11/limited-pem-bundle-few-hostnames.html) — work on a copy of a PEM bundle instead of hand-editing the system file
 
-Changing CA trust stores can break TLS, cut off access and reduce security, so back up first and proceed at your own risk. trustprune is provided as is, with no warranty, under the Apache License 2.0, and its authors and contributors accept no liability.
+Changing CA trust stores can break TLS, cut off access and reduce security, so back up first and proceed at your own risk. trustprune is provided as is, with no warranty, under the GNU General Public License v3.0 (GPLv3), and its authors and contributors accept no liability.
