@@ -16,6 +16,7 @@
 package store
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/des" //nolint:gosec // legacy PKCS#12 keystores encrypt with 3DES
@@ -53,6 +54,10 @@ type keystoreEntry struct {
 	// friendlyName attribute, which Java loads under a generated numeric
 	// alias. JKS entries and new entries always carry an alias.
 	aliasPresent bool
+	// origCert is the certificate the entry was parsed with, kept to reject
+	// replacing the certificate of a retained entry in place, which the
+	// writers cannot serialize because they keep the encoded entry.
+	origCert *x509.Certificate
 }
 
 type keystoreFormat int
@@ -105,7 +110,25 @@ func parseKeystore(data []byte, password string) (*parsedKeystore, error) {
 	return nil, errKeystoreFormat
 }
 
+// checkReplacedCertificates rejects a retained entry whose certificate was
+// replaced in place. The writers keep the encoded entry, so the replacement
+// would be lost. Clearing the entry and adding a new one replaces it.
+func (k *parsedKeystore) checkReplacedCertificates() error {
+	for _, e := range k.entries {
+		if e.raw == nil || e.cert == nil || e.origCert == nil {
+			continue
+		}
+		if !bytes.Equal(e.cert.Raw, e.origCert.Raw) {
+			return fmt.Errorf("certificate of keystore entry %q was replaced in place; clear the entry and add a new one instead", e.alias)
+		}
+	}
+	return nil
+}
+
 func (k *parsedKeystore) encode(password string) ([]byte, error) {
+	if err := k.checkReplacedCertificates(); err != nil {
+		return nil, err
+	}
 	switch k.format {
 	case keystoreJKS:
 		return encodeJKS(k, password)
@@ -303,7 +326,7 @@ func parseJKS(data []byte, password string) (*parsedKeystore, error) {
 			}
 			millis := int64(binary.BigEndian.Uint64(ts)) //nolint:gosec // timestamp bits
 			k.order = append(k.order, jksSlot{idx: len(k.entries)})
-			k.entries = append(k.entries, keystoreEntry{alias: alias, cert: cert, when: time.UnixMilli(millis), raw: data[start:r.off]})
+			k.entries = append(k.entries, keystoreEntry{alias: alias, cert: cert, when: time.UnixMilli(millis), raw: data[start:r.off], origCert: cert})
 		case jksTagPrivateKey:
 			n, err := r.u32()
 			if err != nil {
@@ -453,8 +476,12 @@ func finalSigma(runes []rune, i int) bool {
 // wordJoined reports whether Java's word breaker keeps a and b, two adjacent
 // characters, in the same word. Both must be characters that can sit inside a
 // word, and at least one must be a letter or digit, so that punctuation such
-// as "--" still separates words. Consecutive combining marks also stay in the
-// same word, so "A\u03a3\u0301\u0300B" lowercases to "a\u03c3\u0301\u0300b".
+// as "--" still separates words. A combining mark also stays in the same
+// word as the character after it, so consecutive combining marks stay
+// together and a mark joins following punctuation: "A\u03a3\u0301\u0300B"
+// lowercases to "a\u03c3\u0301\u0300b" and "A\u03a3\u0301\u0300-B" to
+// "a\u03c3\u0301\u0300-b". A mark after punctuation does not join it, so
+// "A\u03a3-\u0301B" lowercases to "a\u03c2-\u0301b".
 func wordJoined(a, b rune) bool {
 	if !javaWordChar(a) || !javaWordChar(b) {
 		return false
@@ -462,7 +489,7 @@ func wordJoined(a, b rune) bool {
 	if unicode.IsLetter(a) || unicode.IsDigit(a) || unicode.IsLetter(b) || unicode.IsDigit(b) {
 		return true
 	}
-	return combiningMark(a) && combiningMark(b)
+	return combiningMark(a)
 }
 
 // combiningMark reports whether r is a nonspacing or enclosing combining mark.
@@ -1291,7 +1318,7 @@ func parsePKCS12(data []byte, password string) (*parsedKeystore, error) {
 			if !trusted {
 				continue
 			}
-			k.entries = append(k.entries, keystoreEntry{alias: alias, cert: cert, raw: rb.FullBytes, aliasPresent: aliasPresent})
+			k.entries = append(k.entries, keystoreEntry{alias: alias, cert: cert, raw: rb.FullBytes, aliasPresent: aliasPresent, origCert: cert})
 			layout.bags[len(layout.bags)-1].modeled = true
 		}
 	}
