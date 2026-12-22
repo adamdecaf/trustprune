@@ -242,6 +242,13 @@ func (d *BlocklistData) Blocked(cert *x509.Certificate) bool {
 	if Blocklisted(cert) {
 		return true
 	}
+	return d.externalMatch(cert)
+}
+
+// externalMatch reports whether cert matches a verified external blocklist
+// entry in d: certificate SHA-256, SubjectPublicKeyInfo SHA-256,
+// issuer+serial, or subject+SPKI. It does not consult compiled-in lists.
+func (d *BlocklistData) externalMatch(cert *x509.Certificate) bool {
 	if d == nil || !d.external || cert == nil || len(cert.Raw) == 0 {
 		return false
 	}
@@ -262,12 +269,15 @@ func (d *BlocklistData) Blocked(cert *x509.Certificate) bool {
 	return false
 }
 
-// Denied reports whether cert is on the built-in denylist (Denied) or on a
-// verified external denylist entry. name is the matching entry's label.
-func (d *BlocklistData) Denied(cert *x509.Certificate) (bool, string) {
-	if denied, name := Denied(cert); denied {
-		return true, name
-	}
+// ExternalBlocklisted reports whether cert matches a verified external
+// blocklist entry in the active blocklist data.
+func ExternalBlocklisted(cert *x509.Certificate) bool {
+	return ActiveBlocklistData().externalMatch(cert)
+}
+
+// externalDeniedOnly reports whether cert matches a verified external
+// denylist entry in d. name is the entry label.
+func (d *BlocklistData) externalDeniedOnly(cert *x509.Certificate) (bool, string) {
 	if d == nil || !d.external || cert == nil {
 		return false, ""
 	}
@@ -280,6 +290,15 @@ func (d *BlocklistData) Denied(cert *x509.Certificate) (bool, string) {
 		}
 	}
 	return false, ""
+}
+
+// Denied reports whether cert is on the built-in denylist (Denied) or on a
+// verified external denylist entry. name is the matching entry's label.
+func (d *BlocklistData) Denied(cert *x509.Certificate) (bool, string) {
+	if denied, name := Denied(cert); denied {
+		return true, name
+	}
+	return d.externalDeniedOnly(cert)
 }
 
 var (

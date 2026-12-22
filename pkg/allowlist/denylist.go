@@ -387,6 +387,9 @@ func Denied(cert *x509.Certificate) (denied bool, name string) {
 			return true, e.name
 		}
 	}
+	if denied, name := ActiveBlocklistData().externalDeniedOnly(cert); denied {
+		return true, name
+	}
 	return false, ""
 }
 

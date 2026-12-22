@@ -1399,6 +1399,10 @@ func versionCommand(st *runState) *cli.Command {
 		UsageText:    "trustprune version",
 		ArgValidator: rejectPositionalArgs,
 		Action: withTrace(st, func(_ context.Context, c *cli.Command) error {
+			if isVerbose(c) {
+				printVersionVerbose(c.Root().Writer)
+				return nil
+			}
 			printVersion(c.Root().Writer)
 			return nil
 		}),
