@@ -156,5 +156,5 @@ func scanFocus(focus string) (codes []string, unknown string) {
 }
 
 func isFocusWordByte(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b >= 0x80
+	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' || b >= 0x80
 }

@@ -376,7 +376,7 @@ func TestGeneratedTableNotStale(t *testing.T) {
 }
 
 func TestCountriesInFocusWordBoundary(t *testing.T) {
-	for _, focus := range []string{"NotItaly", "xSpain", "Italyish", "preUSA"} {
+	for _, focus := range []string{"NotItaly", "xSpain", "Italyish", "preUSA", "Not_Italy", "Italy_"} {
 		if got := CountriesInFocus(focus); len(got) != 0 {
 			t.Errorf("CountriesInFocus(%q) = %v, want none", focus, got)
 		}

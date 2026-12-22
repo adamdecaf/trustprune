@@ -307,7 +307,7 @@ func TestTablePrinterVerboseGolden(t *testing.T) {
 		t.Fatalf("shared path line: %q", lines[0])
 	}
 	header := lines[1]
-	for _, name := range []string{"SUBJECT", "ISSUER", "KEY", "DAYS", "SHA256-FINGERPRINT", "SERIAL", "NOT-BEFORE", "NOT-AFTER", "LABELS"} {
+	for _, name := range []string{"SUBJECT", "ISSUER", "KEY", "DAYS", "SHA256-FINGERPRINT", "SERIAL", "NOT-BEFORE", "NOT-AFTER", "SUBJECT-C", "COUNTRY", "OWNER", "LABELS"} {
 		if !strings.Contains(header, name) {
 			t.Errorf("header missing %s: %q", name, header)
 		}
@@ -723,7 +723,7 @@ func TestVerboseTablePathColumn(t *testing.T) {
 				t.Fatalf("path repeated in the table:\n%s", out)
 			}
 		}
-		headers := []string{"SUBJECT", "ISSUER", "KEY", "DAYS", "SHA256-FINGERPRINT", "SERIAL", "NOT-BEFORE", "NOT-AFTER", "LABELS"}
+		headers := []string{"SUBJECT", "ISSUER", "KEY", "DAYS", "SHA256-FINGERPRINT", "SERIAL", "NOT-BEFORE", "NOT-AFTER", "SUBJECT-C", "COUNTRY", "OWNER", "LABELS"}
 		rows := expectedTableRows(certs, now, true, []string{"stores/one.pem", "stores/one.pem"})
 		rows = dropPathCells(rows)
 		assertContentColumnWidths(t, strings.Join(lines[1:], "\n")+"\n", headers, rows)
@@ -754,7 +754,7 @@ func TestVerboseTablePathColumn(t *testing.T) {
 		if !strings.Contains(out, "a.pem") || !strings.Contains(out, "b.pem") {
 			t.Fatalf("missing path cells:\n%s", out)
 		}
-		headers := []string{"SUBJECT", "ISSUER", "KEY", "DAYS", "SHA256-FINGERPRINT", "SERIAL", "PATH", "NOT-BEFORE", "NOT-AFTER", "LABELS"}
+		headers := []string{"SUBJECT", "ISSUER", "KEY", "DAYS", "SHA256-FINGERPRINT", "SERIAL", "PATH", "NOT-BEFORE", "NOT-AFTER", "SUBJECT-C", "COUNTRY", "OWNER", "LABELS"}
 		rows := expectedTableRows(certs, now, true, paths)
 		assertContentColumnWidths(t, out, headers, rows)
 		if got := contentWidth(headers, rows, 5); got != len("SERIAL") {
@@ -802,8 +802,9 @@ func expectedTableRows(certs []*x509.Certificate, now time.Time, verbose bool, p
 				path,
 				cert.NotBefore.Format("2006-01-02"),
 				cert.NotAfter.Format("2006-01-02"),
-				label,
 			)
+			rows[i] = append(rows[i], verboseCCADBCells(cert)...)
+			rows[i] = append(rows[i], label)
 		} else {
 			rows[i] = append(rows[i], label)
 		}

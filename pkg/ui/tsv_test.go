@@ -162,12 +162,12 @@ func TestTSVPrinterVerboseKeepsPathColumn(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("want header and 2 rows, got %d lines: %q", len(rows), rows)
 	}
-	wantHeader := "SUBJECT\tISSUER\tKEY\tDAYS\tSHA256-FINGERPRINT\tSERIAL\tPATH\tNOT-BEFORE\tNOT-AFTER\tLABELS"
+	wantHeader := "SUBJECT\tISSUER\tKEY\tDAYS\tSHA256-FINGERPRINT\tSERIAL\tPATH\tNOT-BEFORE\tNOT-AFTER\tSUBJECT-C\tCOUNTRY\tOWNER\tLABELS"
 	if got := strings.Join(rows[0], "\t"); got != wantHeader {
 		t.Errorf("header = %q, want %q", got, wantHeader)
 	}
 	for i, row := range rows[1:] {
-		if len(row) != 10 {
+		if len(row) != 13 {
 			t.Fatalf("row %d has %d fields: %q", i, len(row), row)
 		}
 		if row[6] != "/etc/ssl/certs/ca.pem" {
