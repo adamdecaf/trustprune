@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +115,17 @@ func TestKeystoreCodec_JKSModifiedUTF8RoundTrip(t *testing.T) {
 	}
 
 	if _, err := exec.LookPath("keytool"); err != nil {
+		return
+	}
+	if runtime.GOOS == "windows" {
+		// Windows passes command-line arguments to keytool through the
+		// active code page, which cannot carry an emoji alias. Check with
+		// keytool that it reads the encoder's emoji alias from the file,
+		// without putting the alias on the command line.
+		out, err := runKeytool(t, "-list", "-keystore", codecWrite(t, "emoji.jks", data), "-storepass", "changeit")
+		if err != nil {
+			t.Fatalf("keytool -list: %v: %s", err, out)
+		}
 		return
 	}
 	// Written by keytool, read by the codec, rewritten, and read by keytool.

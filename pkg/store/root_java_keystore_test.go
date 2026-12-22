@@ -88,7 +88,9 @@ func runKeytool(t *testing.T, args ...string) (string, error) {
 // keytoolImport adds cert under alias to the keystore at path.
 func keytoolImport(t *testing.T, path, format, password, alias string, cert *x509.Certificate) {
 	t.Helper()
-	p := writePEM(t, filepath.Dir(path), alias+".pem", cert)
+	// The PEM file name stays ASCII: Windows cannot open a path that holds
+	// characters outside the active code page, such as an emoji in the alias.
+	p := writePEM(t, filepath.Dir(path), "importcert.pem", cert)
 	args := []string{"-importcert", "-noprompt", "-keystore", path, "-storepass", password, "-alias", alias, "-file", p}
 	if format != "" {
 		args = append(args, "-storetype", format)
