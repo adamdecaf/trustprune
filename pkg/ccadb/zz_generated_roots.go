@@ -18,13 +18,17 @@
 // https://ccadb.my.salesforce-sites.com/mozilla/IncludedCACertificateReportCSVFormat
 // See NOTICE (CDLA-2.0 Permissive).
 // Source snapshot: pkg/ccadb/testdata/ccadb-included-ca-certificates.csv
-// Regenerate with: make update-ccadb (from the snapshot) or
+// Regenerate with: make ccadb-roots (from the snapshot) or
 // CGO_ENABLED=0 go run pkg/ccadb/gen/roots_gen.go -fetch (download the current report).
-// Generated on 2026-12-22T04:27:33Z, any modifications will be overwritten
+// Generated on 2026-12-22T06:53:01Z, any modifications will be overwritten
 package ccadb
 
 // generatedAt is when this table was generated, RFC 3339 UTC.
-const generatedAt = "2026-12-22T04:27:33Z"
+const generatedAt = "2026-12-22T06:53:01Z"
+
+// snapshotFetchedAt is when the CSV snapshot was downloaded from CCADB,
+// RFC 3339 UTC. Only -fetch updates it; offline regeneration keeps it.
+const snapshotFetchedAt = "2026-12-22T06:52:26Z"
 
 // generatedSourceURL is the CCADB report this table was generated from.
 const generatedSourceURL = "https://ccadb.my.salesforce-sites.com/mozilla/IncludedCACertificateReportCSVFormat"

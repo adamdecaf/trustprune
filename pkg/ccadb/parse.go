@@ -28,7 +28,7 @@ import (
 // CSV format, listed from https://www.ccadb.org/resources.
 const ReportURL = "https://ccadb.my.salesforce-sites.com/mozilla/IncludedCACertificateReportCSVFormat"
 
-// SnapshotPath is the checked-in copy of ReportURL that "make update-ccadb"
+// SnapshotPath is the checked-in copy of ReportURL that "make ccadb-roots"
 // reads, relative to the repository root.
 const SnapshotPath = "pkg/ccadb/testdata/ccadb-included-ca-certificates.csv"
 

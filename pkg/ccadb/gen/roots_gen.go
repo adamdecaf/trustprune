@@ -21,10 +21,10 @@
 //
 // Run from the repository root:
 //
-//	make update-ccadb
+//	make ccadb-roots
 //	CGO_ENABLED=0 go run pkg/ccadb/gen/roots_gen.go -file pkg/ccadb/testdata/ccadb-included-ca-certificates.csv
 //
-// -file reads a local CSV. make update-ccadb passes the checked-in snapshot
+// -file reads a local CSV. make ccadb-roots passes the checked-in snapshot
 // so it does not download. With -fetch the generator downloads ReportURL,
 // replaces the snapshot with the download, and regenerates the table.
 package main
@@ -33,6 +33,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"go/format"
@@ -40,6 +41,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -93,17 +96,30 @@ func main() {
 		when = when.UTC()
 	}
 
+	// The snapshot retrieval time changes only when -fetch downloads a new
+	// report. Offline regeneration carries the previous value forward.
+	fetched := when
+	if !*fetchFlag {
+		prev, err := previousSnapshotFetchedAt(*outFlag)
+		if err != nil {
+			log.Fatalf("error reading snapshot retrieval time from %s: %v", *outFlag, err)
+		}
+		if !prev.IsZero() {
+			fetched = prev
+		}
+	}
+
 	sum := sha256.Sum256(bytes.ReplaceAll(body, []byte("\r\n"), []byte("\n")))
-	out, err := render(records, when, hex.EncodeToString(sum[:]))
+	out, err := render(records, when, fetched, hex.EncodeToString(sum[:]))
 	if err != nil {
 		log.Fatalf("error formatting output: %v", err)
 	}
 	if *fetchFlag {
-		if err := os.WriteFile(ccadb.SnapshotPath, body, 0o644); err != nil {
+		if err := writeFileAtomic(ccadb.SnapshotPath, body); err != nil {
 			log.Fatalf("error writing snapshot: %v", err)
 		}
 	}
-	if err := os.WriteFile(*outFlag, out, 0o644); err != nil {
+	if err := writeFileAtomic(*outFlag, out); err != nil {
 		log.Fatalf("error writing %s: %v", *outFlag, err)
 	}
 	fmt.Fprintf(os.Stderr, "ccadb included roots: %d roots written to %s from %s\n", len(records), *outFlag, source)
@@ -129,7 +145,7 @@ func download(u string) ([]byte, error) {
 	return body, nil
 }
 
-func render(records []ccadb.Record, when time.Time, snapshotSum string) ([]byte, error) {
+func render(records []ccadb.Record, when, fetched time.Time, snapshotSum string) ([]byte, error) {
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, `// Copyright 2026 Adam Shannon
 //
@@ -151,13 +167,17 @@ func render(records []ccadb.Record, when time.Time, snapshotSum string) ([]byte,
 // %s
 // See NOTICE (CDLA-2.0 Permissive).
 // Source snapshot: %s
-// Regenerate with: make update-ccadb (from the snapshot) or
+// Regenerate with: make ccadb-roots (from the snapshot) or
 // CGO_ENABLED=0 go run pkg/ccadb/gen/roots_gen.go -fetch (download the current report).
 // Generated on %s, any modifications will be overwritten
 package ccadb
 
 // generatedAt is when this table was generated, RFC 3339 UTC.
 const generatedAt = %s
+
+// snapshotFetchedAt is when the CSV snapshot was downloaded from CCADB,
+// RFC 3339 UTC. Only -fetch updates it; offline regeneration keeps it.
+const snapshotFetchedAt = %s
 
 // generatedSourceURL is the CCADB report this table was generated from.
 const generatedSourceURL = %s
@@ -177,11 +197,63 @@ type generatedRoot struct {
 // to its CCADB metadata.
 var generatedRoots = map[string]generatedRoot{
 `, ccadb.ReportURL, ccadb.SnapshotPath, when.Format(time.RFC3339),
-		strconv.Quote(when.Format(time.RFC3339)), strconv.Quote(ccadb.ReportURL), strconv.Quote(snapshotSum))
+		strconv.Quote(when.Format(time.RFC3339)), strconv.Quote(fetched.Format(time.RFC3339)), strconv.Quote(ccadb.ReportURL), strconv.Quote(snapshotSum))
 	for _, rec := range records {
 		fmt.Fprintf(&buf, "\t%s: {Owner: %s, Name: %s, GeographicFocus: %s},\n",
 			strconv.Quote(rec.SHA256), strconv.Quote(rec.Owner), strconv.Quote(rec.Name), strconv.Quote(rec.GeographicFocus))
 	}
 	fmt.Fprintf(&buf, "}\n")
 	return format.Source(buf.Bytes())
+}
+
+var snapshotFetchedAtRE = regexp.MustCompile(`(?m)^const snapshotFetchedAt = "([^"]*)"`)
+
+// previousSnapshotFetchedAt returns the snapshotFetchedAt constant in the
+// existing generated file at path. It returns the zero time when the file
+// does not exist or has no such constant.
+func previousSnapshotFetchedAt(path string) (time.Time, error) {
+	src, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	m := snapshotFetchedAtRE.FindSubmatch(src)
+	if m == nil {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.RFC3339, string(m[1]))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("snapshotFetchedAt: %w", err)
+	}
+	return t.UTC(), nil
+}
+
+// writeFileAtomic writes data to a temporary file in the same directory and
+// renames it over path, so an interrupted write does not leave path truncated
+// or partially written.
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	return nil
 }

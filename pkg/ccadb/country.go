@@ -125,8 +125,11 @@ func scanFocus(focus string) (codes []string, unknown string) {
 			continue
 		}
 		matched := false
+		// Whole words only: a phrase must also start at a word boundary, so
+		// "NotItaly" does not match "italy".
+		leadingBoundary := i == 0 || !isFocusWordByte(s[i-1])
 		for _, t := range terms {
-			if !strings.HasPrefix(s[i:], t.phrase) {
+			if !leadingBoundary || !strings.HasPrefix(s[i:], t.phrase) {
 				continue
 			}
 			end := i + len(t.phrase)

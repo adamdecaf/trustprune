@@ -19,9 +19,9 @@
 //
 // The data comes from the Common CA Database (CCADB) Mozilla Included CA
 // Certificate Report and is embedded in zz_generated_roots.go, which
-// "make update-ccadb" regenerates from the checked-in CSV snapshot in
-// testdata. This is separate from the certificate Subject C field, which
-// can differ from the owner country (for example, a root whose Subject says
+// "make ccadb-roots" regenerates from the checked-in CSV snapshot in
+// testdata, and "make update-ccadb" downloads the current report first.
+// This is separate from the certificate Subject C field, which can differ from the owner country (for example, a root whose Subject says
 // C=BM while CCADB lists the owner focus as "USA, Global").
 //
 // Geographic Focus is free text. Some values name several countries
@@ -71,6 +71,18 @@ func (r RootInfo) Country() string {
 // GeneratedAt returns when the embedded table was generated, in UTC.
 func GeneratedAt() time.Time {
 	t, err := time.Parse(time.RFC3339, generatedAt)
+	if err != nil {
+		return time.Time{}
+	}
+	return t.UTC()
+}
+
+// SnapshotFetchedAt returns when the CSV snapshot behind the embedded table
+// was downloaded from CCADB, in UTC. Unlike GeneratedAt, regenerating the
+// table offline from the checked-in snapshot does not change it; only
+// "make update-ccadb" (generator -fetch) does.
+func SnapshotFetchedAt() time.Time {
+	t, err := time.Parse(time.RFC3339, snapshotFetchedAt)
 	if err != nil {
 		return time.Time{}
 	}

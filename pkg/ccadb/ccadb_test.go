@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -321,19 +322,19 @@ func TestGeneratedTableIntegrity(t *testing.T) {
 	}
 	sum := sha256.Sum256(bytes.ReplaceAll(body, []byte("\r\n"), []byte("\n")))
 	if got := hex.EncodeToString(sum[:]); got != generatedSnapshotSHA256 {
-		t.Errorf("snapshot SHA-256 %s differs from generated table %s; regenerate with make update-ccadb", got, generatedSnapshotSHA256)
+		t.Errorf("snapshot SHA-256 %s differs from generated table %s; regenerate with make ccadb-roots", got, generatedSnapshotSHA256)
 	}
 	records, err := ParseIncludedRoots(bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(records) != len(roots) {
-		t.Fatalf("snapshot has %d roots, table has %d; regenerate with make update-ccadb", len(records), len(roots))
+		t.Fatalf("snapshot has %d roots, table has %d; regenerate with make ccadb-roots", len(records), len(roots))
 	}
 	for i, rec := range records {
 		r := roots[i]
 		if rec.SHA256 != r.SHA256 || rec.Owner != r.Owner || rec.Name != r.Name || rec.GeographicFocus != r.GeographicFocus {
-			t.Errorf("snapshot row %+v differs from table %+v; regenerate with make update-ccadb", rec, r)
+			t.Errorf("snapshot row %+v differs from table %+v; regenerate with make ccadb-roots", rec, r)
 		}
 	}
 	if SourceURL() != ReportURL {
@@ -352,19 +353,89 @@ func TestGeneratedTableIntegrity(t *testing.T) {
 	}
 }
 
-// TestGeneratedTableNotStale fails when the embedded CCADB table is older
-// than maxTableAge, so the owner and country data gets refreshed.
+// TestGeneratedTableNotStale fails when the CCADB snapshot behind the
+// embedded table was downloaded more than maxTableAge ago, so the owner and
+// country data gets refreshed. It checks the snapshot retrieval time, not
+// the generation time, because regenerating offline from an old snapshot
+// updates generatedAt but not snapshotFetchedAt.
 func TestGeneratedTableNotStale(t *testing.T) {
-	at := GeneratedAt()
+	at := SnapshotFetchedAt()
 	if at.IsZero() {
-		t.Fatalf("generatedAt %q is not RFC 3339; %s", generatedAt, regenerateHint)
+		t.Fatalf("snapshotFetchedAt %q is not RFC 3339; %s", snapshotFetchedAt, regenerateHint)
 	}
 	age := time.Since(at)
 	if age > maxTableAge {
-		t.Fatalf("CCADB root metadata was generated on %s, %d days ago (limit %d days); %s",
+		t.Fatalf("CCADB included-roots snapshot was downloaded on %s, %d days ago (limit %d days); %s",
 			at.Format(time.RFC3339), int(age.Hours()/24), int(maxTableAge.Hours()/24), regenerateHint)
 	}
 	if age < -48*time.Hour {
-		t.Fatalf("CCADB root metadata generation time %s is in the future", at.Format(time.RFC3339))
+		t.Fatalf("CCADB included-roots snapshot download time %s is in the future", at.Format(time.RFC3339))
+	}
+}
+
+func TestCountriesInFocusWordBoundary(t *testing.T) {
+	for _, focus := range []string{"NotItaly", "xSpain", "Italyish", "preUSA"} {
+		if got := CountriesInFocus(focus); len(got) != 0 {
+			t.Errorf("CountriesInFocus(%q) = %v, want none", focus, got)
+		}
+		if UnknownFocusText(focus) == "" {
+			t.Errorf("UnknownFocusText(%q) is empty, want the unrecognized text", focus)
+		}
+	}
+	// Phrases at the start, after separators, and at the end still match.
+	for focus, want := range map[string][]string{
+		"Italy":          {"IT"},
+		"(Italy)":        {"IT"},
+		"Global, Italy.": {"IT"},
+		"Italy/Spain":    {"IT", "ES"},
+		"Global - Spain": {"ES"},
+	} {
+		if got := CountriesInFocus(focus); !slices.Equal(got, want) {
+			t.Errorf("CountriesInFocus(%q) = %v, want %v", focus, got, want)
+		}
+	}
+}
+
+// TestOfflineRegenerationKeepsSnapshotTime checks that regenerating the table
+// from the checked-in snapshot does not move snapshotFetchedAt forward, so the
+// freshness test still sees the age of the downloaded report.
+func TestOfflineRegenerationKeepsSnapshotTime(t *testing.T) {
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go tool not on PATH")
+	}
+	dir := t.TempDir()
+	out := filepath.Join(dir, "zz_generated_roots.go")
+	snapshot := filepath.Join("testdata", "ccadb-included-ca-certificates.csv")
+	run := func(date string) string {
+		t.Helper()
+		cmd := exec.Command(goTool, "run", filepath.Join("gen", "roots_gen.go"), "-file", snapshot, "-out", out, "-date", date)
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("generator: %v\n%s", err, b)
+		}
+		src, err := os.ReadFile(out) //nolint:gosec // G304: path is inside t.TempDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(src)
+	}
+	first := run("2020-01-01T00:00:00Z")
+	if !strings.Contains(first, `snapshotFetchedAt = "2020-01-01T00:00:00Z"`) {
+		t.Fatalf("first generation did not record the fetch time:\n%s", first)
+	}
+	second := run("2026-12-22T00:00:00Z")
+	if !strings.Contains(second, `generatedAt = "2026-12-22T00:00:00Z"`) {
+		t.Errorf("offline regeneration did not update generatedAt")
+	}
+	if !strings.Contains(second, `snapshotFetchedAt = "2020-01-01T00:00:00Z"`) {
+		t.Errorf("offline regeneration changed snapshotFetchedAt:\n%s", second)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("generator left temporary files: %v", entries)
 	}
 }
