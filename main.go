@@ -757,10 +757,11 @@ func rejectUnsupportedRoot(c *cli.Command) error {
 	if c.Name == "trustprune" {
 		return nil
 	}
-	if c.Name != "list" && c.Name != "backup" {
-		return usageExit(c, fmt.Sprintf("%s: --root is not yet supported for %s (currently supported for list and backup)", c.Name, c.Name))
+	switch c.Name {
+	case "list", "backup", "allowlist", "add", "restore", "create":
+		return nil
 	}
-	return nil
+	return usageExit(c, fmt.Sprintf("%s: --root is not yet supported for %s (currently supported for list, backup, allowlist, add, restore, and create)", c.Name, c.Name))
 }
 
 // helpCommand is trustprune's own "help" command. urfave's built-in help
