@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +64,15 @@ func TestKeystoreCodec_JavaLowerCaseAlias(t *testing.T) {
 	}
 	if _, err := exec.LookPath("keytool"); err == nil {
 		p := codecWrite(t, "dotted.jks", data)
-		if out, err := runKeytool(t, "-list", "-keystore", p, "-storepass", "changeit", "-alias", dotted); err != nil {
+		if runtime.GOOS == "windows" {
+			// Windows passes command-line arguments to keytool through a
+			// code page that cannot carry this alias. Check that keytool
+			// reads the keystore without putting the alias on the command
+			// line; the stored alias is checked in process above.
+			if out, err := runKeytool(t, "-list", "-keystore", p, "-storepass", "changeit"); err != nil {
+				t.Errorf("keytool cannot read the stored keystore: %v: %s", err, out)
+			}
+		} else if out, err := runKeytool(t, "-list", "-keystore", p, "-storepass", "changeit", "-alias", dotted); err != nil {
 			t.Errorf("keytool cannot find the stored alias: %v: %s", err, out)
 		}
 	}
