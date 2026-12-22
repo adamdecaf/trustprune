@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/cmd"
 	"github.com/adamdecaf/trustprune/pkg/file"
 	"github.com/adamdecaf/trustprune/pkg/store"
@@ -123,6 +124,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	file.SetPrivilegeMode(false, false, "")
 	store.SetAllowlistCountOnly(false)
 	store.ResetAllowlistStats()
+	allowlist.SetActiveBlocklistData(nil)
 
 	prevHelp := cli.HelpPrinter
 	cli.HelpPrinter = func(w io.Writer, templ string, data any) {
@@ -216,7 +218,7 @@ func newApp(st *runState) *cli.Command {
 		CustomRootCommandHelpTemplate: rootHelpTemplate(),
 		ArgValidator:                  rejectUnknownCommand,
 		Action:                        withTrace(st, rootHelpAction),
-		Flags:                         []cli.Flag{flagVersion(), flagVerbose(), flagNonInteractive(), flagNoEscalate(), flagRoot()},
+		Flags:                         []cli.Flag{flagVersion(), flagVerbose(), flagNonInteractive(), flagNoEscalate(), flagRoot(), flagBlocklistURL(), flagBlocklistSignature(), flagBlocklistPubKey(), flagBlocklistStaleDays()},
 		Commands: []*cli.Command{
 			addCommand(st),
 			allowlistCommand(st),
@@ -237,6 +239,10 @@ func newApp(st *runState) *cli.Command {
 
 func rootHelpAction(_ context.Context, c *cli.Command) error {
 	if c.Bool("version") {
+		if isVerbose(c) {
+			printVersionVerbose(c.Root().Writer)
+			return nil
+		}
 		printVersion(c.Root().Writer)
 		return nil
 	}
@@ -274,6 +280,13 @@ func withTrace(st *runState, fn cli.ActionFunc) cli.ActionFunc {
 		store.SetVerbose(isVerbose(c))
 		file.SetPrivilegeMode(c.Bool("non-interactive"), c.Bool("no-escalate"), c.Name)
 		if err := rejectUnsupportedRoot(c); err != nil {
+			return err
+		}
+		stderr := st.stderr
+		if stderr == nil {
+			stderr = c.Root().ErrWriter
+		}
+		if err := setupBlocklistData(c, stderr); err != nil {
 			return err
 		}
 		return fn(ctx, c)
@@ -518,6 +531,21 @@ func chainArgValidator(_ context.Context, c *cli.Command) error {
 	return nil
 }
 
+// rootValueFlags are the root flags that take a separate value argument.
+// normalizeCLIArgs leaves that value unchanged.
+var rootValueFlags = map[string]bool{
+	"--root":                 true,
+	"-root":                  true,
+	"--blocklist-url":        true,
+	"-blocklist-url":         true,
+	"--blocklist-signature":  true,
+	"-blocklist-signature":   true,
+	"--blocklist-pubkey":     true,
+	"-blocklist-pubkey":      true,
+	"--blocklist-stale-days": true,
+	"-blocklist-stale-days":  true,
+}
+
 // normalizeCLIArgs lowercases the first non-flag argument so LIST matches list.
 func normalizeCLIArgs(args []string) []string {
 	out := append([]string(nil), args...)
@@ -526,7 +554,7 @@ func normalizeCLIArgs(args []string) []string {
 		if a == "--" {
 			break
 		}
-		if a == "--root" || a == "-root" {
+		if rootValueFlags[a] {
 			i++
 			continue
 		}

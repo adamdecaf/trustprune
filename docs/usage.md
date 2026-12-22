@@ -17,7 +17,7 @@ redirect_from:
 {:toc}
 </details>
 
-Flags are per-command except `-v`/`--verbose`, `--non-interactive`, and `--no-escalate`, which are accepted on every command and before the subcommand (`trustprune -v list …`). Root `-V` is an alias of `--version` (as is `-version`); `-v` is not a version alias. Only other flags a command actually uses are accepted (`trustprune apps --store x` is an unknown-flag usage error). Add `--dry-run` to `add`, `backup`, `restore`, or `allowlist` to print the planned changes without writing to any store. `add`, `backup`, and `restore` list files and certificates. `allowlist --dry-run` lists kept certificates in a sorted SUBJECT/SHA256 table and ends with kept, removed, unmatched, and allowlisted-but-blocked counts; `-v` adds per-certificate remove and keep details and lists unmatched fingerprints. `--format json` writes a pretty-printed plan (or `{"count": N}` with `--count`). A real allowlist ends with `N removed, M kept`, plus `, K unmatched` when fingerprints in the file matched nothing, and `, P allowlisted but blocked (<source>=<n>, ...)` when the allowlist named certificates that a built-in denylist or blocklist still removed, or that `--drop-p256-ca` (alias `--strict`) dropped because they are CA certificates with an ECDSA P-256 key, or that `--drop-rsa2048-ca` (alias `--strict-keys`) dropped because they are CA certificates with an RSA-2048 key. `--count` prints only how many certificates were removed or untrusted. `create` reads a store, applies an allowlist, and writes a PEM bundle, a Java truststore, or an unsigned Apple configuration profile. It leaves the store unchanged and has no `--dry-run` flag. `chain` prints a certificate chain from a local file or a URL (`--file`, `--url`, or one positional argument). `--url` implies a TLS lookup; a positional URL still needs `--remote`. It is read-only and has no `--dry-run` flag. `-v` on `chain` prints the full SHA-256 in the text table.
+Flags are per-command except `-v`/`--verbose`, `--non-interactive`, `--no-escalate`, and the [blocklist data flags](#updatable-blocklist-data), which are accepted on every command and before the subcommand (`trustprune -v list …`). Root `-V` is an alias of `--version` (as is `-version`); `-v` is not a version alias. Only other flags a command actually uses are accepted (`trustprune apps --store x` is an unknown-flag usage error). Add `--dry-run` to `add`, `backup`, `restore`, or `allowlist` to print the planned changes without writing to any store. `add`, `backup`, and `restore` list files and certificates. `allowlist --dry-run` lists kept certificates in a sorted SUBJECT/SHA256 table and ends with kept, removed, unmatched, and allowlisted-but-blocked counts; `-v` adds per-certificate remove and keep details and lists unmatched fingerprints. `--format json` writes a pretty-printed plan (or `{"count": N}` with `--count`). A real allowlist ends with `N removed, M kept`, plus `, K unmatched` when fingerprints in the file matched nothing, and `, P allowlisted but blocked (<source>=<n>, ...)` when the allowlist named certificates that a built-in denylist or blocklist still removed, or that `--drop-p256-ca` (alias `--strict`) dropped because they are CA certificates with an ECDSA P-256 key, or that `--drop-rsa2048-ca` (alias `--strict-keys`) dropped because they are CA certificates with an RSA-2048 key. `--count` prints only how many certificates were removed or untrusted. `create` reads a store, applies an allowlist, and writes a PEM bundle, a Java truststore, or an unsigned Apple configuration profile. It leaves the store unchanged and has no `--dry-run` flag. `chain` prints a certificate chain from a local file or a URL (`--file`, `--url`, or one positional argument). `--url` implies a TLS lookup; a positional URL still needs `--remote`. It is read-only and has no `--dry-run` flag. `-v` on `chain` prints the full SHA-256 in the text table.
 
 Both `-flag` and `--flag` work. These docs use `--flag`.
 
@@ -885,6 +885,68 @@ Bundle JSON sets `mode` to `bundle`. `removed` and `added` are arrays of `subjec
 | `--format` | `text` (default) or `json`. An unknown name is a usage error (exit 2) whose message lists `json` and `text` |
 | `-v`, `--verbose` | Print `left:` and `right:` paths before bundle text. Ignored with `--format json`. Single-certificate text does not print paths |
 
+## Updatable blocklist data
+
+The denylist and blocklists are compiled into trustprune. `--blocklist-url` loads a signed blocklist data file that adds entries without waiting for a new release, for example when a CA is distrusted between releases.
+
+```bash
+trustprune --blocklist-url blocklist.json --blocklist-pubkey minisign.pub allowlist --file roots.yaml --backup
+trustprune --blocklist-url https://example.com/blocklist.json --blocklist-pubkey minisign.pub list
+trustprune --blocklist-url blocklist.json --blocklist-pubkey minisign.pub version -v
+```
+
+These flags are global: they are accepted on every command and before the subcommand.
+
+- `--blocklist-url <path|https URL>` is the data file. A local path works offline. `http://` and any other scheme are rejected.
+- `--blocklist-signature <path|https URL>` is the detached minisign signature. The default is `<blocklist-url>.minisig`; for a URL the suffix is added to the URL path, before any query.
+- `--blocklist-pubkey <path|key>` is the minisign public key, a local file or the key itself, never a URL. It is required with `--blocklist-url`; without it the file cannot be verified and is not applied. Use the same kind of key you use for allowlist `--signature`/`--pubkey`.
+- `--blocklist-stale-days <N>` sets the age limit for the staleness warning below (default 90).
+
+`--blocklist-signature` or `--blocklist-pubkey` without `--blocklist-url` is a usage error (exit 2).
+
+The file is JSON:
+
+```json
+{
+  "version": 1,
+  "date": "2026-12-20T00:00:00Z",
+  "fingerprints": ["<certificate SHA-256>"],
+  "spkis": ["<SubjectPublicKeyInfo SHA-256>"],
+  "denied": [{"name": "Example Root", "fingerprint": "<certificate SHA-256>", "spki": "<SubjectPublicKeyInfo SHA-256>"}],
+  "issuer_serials": [{"issuer": "<issuer DER hex>", "serial": "<serial INTEGER content hex>"}],
+  "subject_spkis": [{"subject": "<subject DER hex>", "spki": "<SubjectPublicKeyInfo SHA-256>"}]
+}
+```
+
+`fingerprints`, `spkis`, `issuer_serials`, and `subject_spkis` block matching certificates the same way the compiled-in blocklists do, and they are labeled `blocklist:external`. `denied` entries work like the built-in denylist (a match on the certificate or on its key) and are labeled `deny`.
+
+An external file only adds entries. The compiled-in denylist and blocklists always stay in effect, so a signed file cannot remove a compiled-in distrust. Each run loads one file: entries from a file loaded by an earlier run, or from another file, are not kept. Use a file that lists every entry you need.
+
+The signature is checked before the file is parsed. If the file or its signature cannot be read or fetched, the signature is missing or does not verify, no public key is given, or the file is malformed, trustprune prints one `WARNING:` line on stderr and uses only the compiled-in data. Unsigned or unverified data is never applied, and the command continues.
+
+`version -v` (or `trustprune -v --version`) prints a second line with the active blocklist data date and where it came from:
+
+```
+blocklist data: 2026-10-21 (compiled-in)
+blocklist data: 2026-12-20 (external blocklist.json)
+```
+
+The compiled-in date is the oldest data date among the compiled-in lists. With verified external data, the date is the newer of that date and the file's `date`.
+
+With `--non-interactive` (or `TRUSTPRUNE_NONINTERACTIVE=1`), trustprune prints `WARNING: blocklist data dated <date> is <n> days old (older than <N> days)` on stderr when the active blocklist data is older than `--blocklist-stale-days` days (default 90). The warning does not change the exit code.
+
+### Incident response
+
+When a CA or certificate is distrusted before the next trustprune release:
+
+1. Write a blocklist data file with the new entries and the current date. Use certificate SHA-256 fingerprints, and add the SubjectPublicKeyInfo SHA-256 under `denied` when a reissued certificate could reuse the key.
+2. Sign the exact file bytes with minisign and publish the file and its `.minisig` signature, for example at a stable https URL.
+3. Users run trustprune with `--blocklist-url <file or URL> --blocklist-pubkey <key>`. Offline users copy the file, its signature, and the public key and pass the local paths.
+4. Check the result with `trustprune --blocklist-url ... --blocklist-pubkey ... version -v` and with `list`, which labels the affected certificates `blocklist:external` or `deny`. The `blocklist data:` line of `version -v` shows `(external ...)` when the verified file is active and `(compiled-in)` otherwise. Its date is the newer of the compiled-in date and the file's `date`, so it is not always the file's own date. A loader warning, `WARNING: blocklist data ... was not applied`, means the file was not applied and only compiled-in data is in use. A staleness warning (`WARNING: blocklist data dated ... is ... days old ...`) does not mean that: it can appear while verified external data is still active.
+5. Include the same entries in the compiled-in lists in the next release.
+
+On the eMudhra incident in October 2026, the compromised intermediates were added to the compiled-in denylist, which needed a new release before users could rely on it. With `--blocklist-url`, the same entries can ship as a signed data file as soon as they are known, and an older release applies them once the file verifies.
+
 ## version
 
 ```bash
@@ -893,7 +955,7 @@ trustprune --version
 trustprune -V
 ```
 
-Prints the tool version and Go runtime version. `trustprune --version` is an alias of `trustprune version` and prints the same output. It is a root flag (`-version` and `-V` work the same way). Subcommands do not accept it (`trustprune list --version` is an unknown flag, and `trustprune list -V` reports `unknown flag -V`). `-v` is not a version alias; `-v`/`--verbose` is verbose on every command and before the subcommand (`trustprune -v list …`).
+Prints the tool version and Go runtime version. With `-v` / `--verbose` it adds a `blocklist data:` line with the active blocklist data date and source; see [Updatable blocklist data](#updatable-blocklist-data). `trustprune --version` is an alias of `trustprune version` and prints the same output. It is a root flag (`-version` and `-V` work the same way). Subcommands do not accept it (`trustprune list --version` is an unknown flag, and `trustprune list -V` reports `unknown flag -V`). `-v` is not a version alias; `-v`/`--verbose` is verbose on every command and before the subcommand (`trustprune -v list …`).
 
 ## Debugging
 

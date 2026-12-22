@@ -193,6 +193,9 @@ const (
 	BlocklistApple     = "Apple blocklist"
 	BlocklistCCADB     = "CCADB removed"
 	BlocklistMicrosoft = "Microsoft disabled"
+	// BlocklistExternal is a verified entry from an external signed
+	// blocklist data file loaded with --blocklist-url.
+	BlocklistExternal = "External blocklist data"
 )
 
 // BlocklistNames reports which embedded blocklists contain cert, in a
@@ -224,6 +227,9 @@ func BlocklistNames(cert *x509.Certificate) []string {
 	}
 	if fingerprintBlocked(microsoftDisabledBlocklistedFingerprints, fp) {
 		names = append(names, BlocklistMicrosoft)
+	}
+	if ExternalBlocklisted(cert) {
+		names = append(names, BlocklistExternal)
 	}
 	return names
 }
@@ -270,6 +276,7 @@ var listBlocklistIDs = []struct {
 	{BlocklistApple, "apple"},
 	{BlocklistCCADB, "ccadb"},
 	{BlocklistMicrosoft, "microsoft"},
+	{BlocklistExternal, "external"},
 }
 
 // BlocklistIDs returns the short names of embedded blocklists that contain
