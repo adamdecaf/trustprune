@@ -36,6 +36,18 @@ var (
 	}
 )
 
+// KnownUI reports whether name is a list presentation (case-insensitive).
+func KnownUI(name string) bool {
+	_, ok := uiOptions[strings.ToLower(name)]
+	return ok
+}
+
+// UnknownUIError reports that name is not a list presentation and lists
+// the valid values.
+func UnknownUIError(name string) error {
+	return fmt.Errorf("unknown ui %q (uis: %s)", name, strings.Join(GetUIs(), ", "))
+}
+
 // DefaultUI returns the standard output medium
 func DefaultUI() string {
 	return cliFormat
@@ -146,8 +158,12 @@ func ListCertificatesWithMeta(meta Meta, certs []*x509.Certificate, cfg *Config)
 		return WriteCount(cfg, len(certs))
 	}
 
-	// Show something meaningful if there's nothing otherwise
+	// Show something meaningful if there's nothing otherwise. When the
+	// store or source path is known, name it, as list --file does.
 	if len(certs) == 0 {
+		if cfg.SourcePath != "" {
+			return fmt.Errorf("no certificates in %s", cfg.SourcePath)
+		}
 		return errors.New("no certificates to display")
 	}
 
@@ -163,7 +179,7 @@ func ListCertificatesWithMeta(meta Meta, certs []*x509.Certificate, cfg *Config)
 
 	fn, ok := uiOptions[strings.ToLower(cfg.UI)]
 	if !ok {
-		return fmt.Errorf("unknown ui %q", cfg.UI)
+		return UnknownUIError(cfg.UI)
 	}
 	return fn(certs, cfg)
 }

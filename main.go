@@ -229,6 +229,7 @@ func newApp(st *runState) *cli.Command {
 			listCommand(st),
 			restoreCommand(st),
 			versionCommand(st),
+			helpCommand(),
 		},
 	}
 }
@@ -760,4 +761,59 @@ func rejectUnsupportedRoot(c *cli.Command) error {
 		return usageExit(c, fmt.Sprintf("%s: --root is not yet supported for %s (currently supported for list and backup)", c.Name, c.Name))
 	}
 	return nil
+}
+
+// helpCommand is trustprune's own "help" command. urfave's built-in help
+// command inherits the root ArgValidator, so "trustprune help list" failed
+// with unknown command "list" and pointed at "trustprune help --help",
+// which fails on the unknown --help flag. This command accepts --help/-h
+// and prints the root help, or the help of the named command.
+func helpCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "help",
+		Aliases:   []string{"h"},
+		Usage:     "Shows a list of commands or help for one command",
+		ArgsUsage: "[command]",
+		HideHelp:  true,
+		Flags: []cli.Flag{
+			&cli.BoolFlag{
+				Name:    "help",
+				Aliases: []string{"h"},
+				Usage:   "show help",
+				Local:   true,
+			},
+		},
+		OnUsageError: func(_ context.Context, _ *cli.Command, err error, _ bool) error {
+			return helpUsageExit(rewriteUsageError(err, nil, nil))
+		},
+		ArgValidator: helpArgValidator,
+		Action:       helpAction,
+	}
+}
+
+// helpUsageExit is a usage error whose hint points at the root help,
+// never at "trustprune help --help".
+func helpUsageExit(msg string) error {
+	return cli.Exit(msg+"\n"+helpHint(nil), usageExitCode)
+}
+
+func helpArgValidator(_ context.Context, c *cli.Command) error {
+	args := c.Args().Slice()
+	if len(args) > 1 {
+		return helpUsageExit(fmt.Sprintf("unexpected argument(s): %s", strings.Join(args[1:], " ")))
+	}
+	return nil
+}
+
+func helpAction(ctx context.Context, c *cli.Command) error {
+	root := c.Root()
+	args := c.Args().Slice()
+	if c.Bool("help") || len(args) == 0 {
+		return printRootHelp(root, root.Writer)
+	}
+	name := strings.ToLower(args[0])
+	if root.Command(name) == nil {
+		return helpUsageExit(fmt.Sprintf("unknown command %q", args[0]))
+	}
+	return cli.ShowCommandHelp(ctx, root, name)
 }

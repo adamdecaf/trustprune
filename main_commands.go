@@ -363,8 +363,18 @@ func appsCommand(st *runState) *cli.Command {
 			flagAppsFormat(),
 		},
 		ArgValidator: rejectPositionalArgs,
+		Before:       appsBefore,
 		Action:       withTrace(st, appsAction),
 	}
+}
+
+// appsBefore treats an unknown --format as a usage error (exit 2), like
+// the other commands' --format checks.
+func appsBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
+	if format := c.String("format"); !cmd.KnownAppsFormat(format) {
+		return ctx, usageExit(c, cmd.UnknownAppsFormatError(format).Error())
+	}
+	return ctx, nil
 }
 
 func appsAction(_ context.Context, c *cli.Command) error {
@@ -1181,6 +1191,10 @@ func listBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
 	format := c.String("format")
 	if !ui.KnownFormat(format) {
 		return ctx, usageExit(c, ui.UnknownFormatError(format).Error())
+	}
+	// --count ignores --ui, so only check --ui when it is used.
+	if !c.Bool("count") && !ui.KnownUI(c.String("ui")) {
+		return ctx, usageExit(c, ui.UnknownUIError(c.String("ui")).Error())
 	}
 	if err := checkBundleFlag(c); err != nil {
 		return ctx, err
