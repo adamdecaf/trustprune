@@ -17,11 +17,16 @@ package ui
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
@@ -191,6 +196,21 @@ func TestJSONCCADBMetadata(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &rows); err != nil {
 		t.Fatalf("json: %v\n%s", err, buf.String())
 	}
+	// Check the documented keys independently of the jsonCert struct tags.
+	var rawRows []map[string]json.RawMessage
+	if err := json.Unmarshal(buf.Bytes(), &rawRows); err != nil {
+		t.Fatalf("json: %v\n%s", err, buf.String())
+	}
+	if len(rawRows) != len(certs) {
+		t.Fatalf("json has %d rows, want %d", len(rawRows), len(certs))
+	}
+	for i, raw := range rawRows {
+		for _, key := range []string{"subject_country", "ccadb_owner", "ccadb_geographic_focus", "ccadb_countries"} {
+			if _, ok := raw[key]; !ok {
+				t.Errorf("json row %d is missing key %q", i, key)
+			}
+		}
+	}
 	byName := map[string]jsonCert{}
 	for _, r := range rows {
 		byName[strings.ToLower(r.SHA256)] = r
@@ -227,4 +247,80 @@ func TestNonVerboseTableHasNoCCADBColumns(t *testing.T) {
 func hexSHA256(c *x509.Certificate) string {
 	sum := sha256.Sum256(c.Raw)
 	return hex.EncodeToString(sum[:])
+}
+
+// certWithSubjectCountry returns a self-signed CA certificate whose Subject C
+// is country.
+func certWithSubjectCountry(t *testing.T, cn, country string) *x509.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(7),
+		Subject:      pkix.Name{CommonName: cn, Country: []string{country}},
+		NotBefore:    time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		NotAfter:     time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
+		IsCA:         true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
+
+// TestSubjectCountryControlWhitespace checks that control whitespace in
+// Subject C does not split a verbose table row, while tsv escapes it and
+// JSON encodes the value as-is.
+func TestSubjectCountryControlWhitespace(t *testing.T) {
+	const country = "US\nZZ\tYY\rXX"
+	cert := certWithSubjectCountry(t, "control-country", country)
+	if got := strings.Join(cert.Subject.Country, ","); got != country {
+		t.Fatalf("parsed Subject C = %q, want %q", got, country)
+	}
+	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+
+	var table bytes.Buffer
+	if err := (tablePrinter{verbose: true, path: "roots.pem", now: now}).write(&table, []*x509.Certificate{cert}); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(table.String(), "\n"), "\n")
+	// PATH line, header, and one certificate row.
+	if len(lines) != 3 {
+		t.Errorf("verbose table has %d lines, want 3:\n%q", len(lines), table.String())
+	}
+	if !strings.Contains(table.String(), "US ZZ YY XX") {
+		t.Errorf("verbose table SUBJECT-C not normalized:\n%q", table.String())
+	}
+
+	var tsv bytes.Buffer
+	if err := (tsvPrinter{tablePrinter{verbose: true, path: "roots.pem", now: now}}).write(&tsv, []*x509.Certificate{cert}); err != nil {
+		t.Fatal(err)
+	}
+	tsvLines := strings.Split(strings.TrimSuffix(tsv.String(), "\n"), "\n")
+	if len(tsvLines) != 2 {
+		t.Errorf("verbose tsv has %d lines, want 2:\n%q", len(tsvLines), tsv.String())
+	}
+	if !strings.Contains(tsv.String(), `US\nZZ\tYY\rXX`) {
+		t.Errorf("verbose tsv SUBJECT-C not escaped:\n%q", tsv.String())
+	}
+
+	var js bytes.Buffer
+	cfg := &Config{Format: "json", SourcePath: "roots.pem"}
+	if err := (jsonPrinter{meta: Meta{Name: "file"}, cfg: cfg, now: now}).write(&js, []*x509.Certificate{cert}); err != nil {
+		t.Fatal(err)
+	}
+	var rows []jsonCert
+	if err := json.Unmarshal(js.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].SubjectCountry != country {
+		t.Errorf("json subject_country = %q, want %q", rows[0].SubjectCountry, country)
+	}
 }

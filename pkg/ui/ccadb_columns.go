@@ -61,6 +61,11 @@ func (m ccadbMeta) ccadbCountry() string {
 	return strings.Join(m.countries, ",")
 }
 
+// tableControlWhitespace replaces control whitespace in table cells with a
+// space, the same way certutil cleans PKIX names for table output, so one
+// certificate stays on one table line.
+var tableControlWhitespace = strings.NewReplacer("\n", " ", "\r", " ", "\t", " ", "\f", " ", "\v", " ")
+
 // verboseCCADBCells returns the SUBJECT-C, COUNTRY, and OWNER cells for
 // verbose table and tsv output. SUBJECT-C is the certificate Subject C.
 // COUNTRY lists the countries in the CCADB Geographic Focus, and OWNER is
@@ -69,4 +74,16 @@ func (m ccadbMeta) ccadbCountry() string {
 func verboseCCADBCells(cert *x509.Certificate) []string {
 	m := lookupCCADB(cert)
 	return []string{dash(subjectCountry(cert)), dash(m.ccadbCountry()), dash(m.owner)}
+}
+
+// verboseCCADBTableCells is verboseCCADBCells for the aligned table, with
+// control whitespace replaced by spaces. tsv keeps the raw values so its
+// escaping can show tabs, newlines, and carriage returns, and JSON encodes
+// them as-is.
+func verboseCCADBTableCells(cert *x509.Certificate) []string {
+	cells := verboseCCADBCells(cert)
+	for i, c := range cells {
+		cells[i] = tableControlWhitespace.Replace(c)
+	}
+	return cells
 }

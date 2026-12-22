@@ -293,7 +293,11 @@ func (p tablePrinter) tableCells(cert *x509.Certificate, now time.Time, i int) [
 		cert.NotBefore.Format("2006-01-02"),
 		cert.NotAfter.Format("2006-01-02"),
 	)
-	cells = append(cells, verboseCCADBCells(cert)...)
+	ccadbCells := verboseCCADBCells(cert)
+	if !p.tsvNames {
+		ccadbCells = verboseCCADBTableCells(cert)
+	}
+	cells = append(cells, ccadbCells...)
 	return append(cells, label)
 }
 
