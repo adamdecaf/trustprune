@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 )
 
 // An offline Linux backup mirrors /usr/share/ca-certificates at its top
@@ -177,26 +178,63 @@ func OfflineSourceDirs(s any) []string {
 	var paths []string
 	if ls.dir != "" {
 		paths = append(paths, ls.root.abs(ls.dir))
+		// A write to the guest entry replaces it, even when it resolves elsewhere.
+		if entry := filepath.Join(ls.root.path, filepath.FromSlash(debianCertsDir)); entry != ls.root.abs(ls.dir) {
+			paths = append(paths, entry)
+		}
 	}
 	// Resolve guest symlinks inside the root, so the paths name the files
 	// the root itself uses. The guest entry is listed as well, because a
-	// write to it replaces the entry. An unresolved symlink is listed only
-	// as its guest entry: following it on the host could name a file the
-	// root does not use. A missing non-symlink keeps its guest path.
+	// write to it replaces the entry. Guest entries are compared as they
+	// are, without resolving symlinked parents on the host.
 	for _, guest := range []string{debianLocalDir, debianCertsConf} {
 		entry := filepath.Join(ls.root.path, filepath.FromSlash(guest))
 		if rel, err := ls.root.resolve("/" + guest); err == nil {
 			if resolved := ls.root.abs(rel); resolved != entry {
 				paths = append(paths, resolved)
 			}
-		} else if fi, lerr := ls.root.root.Lstat(guest); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
-			// Listed below as the guest entry.
-		} else if parent, perr := ls.root.resolve("/" + path.Dir(guest)); perr == nil {
-			if placed := ls.root.abs(path.Join(parent, path.Base(guest))); placed != entry {
-				paths = append(paths, placed)
-			}
 		}
 		paths = append(paths, entry)
+	}
+	return paths
+}
+
+// OfflineStoreEntries returns the host paths of the guest entries through
+// which an offline store is discovered, when such an entry is a symlink to
+// the resolved store file. Image consumers open the entry, so replacing it
+// changes the trust they see. Other stores return nil.
+func OfflineStoreEntries(s any) []string {
+	var o *offlineRoot
+	var resolved string
+	var guests []string
+	switch st := s.(type) {
+	case offlineLinuxStore:
+		o, resolved = st.root, st.bundlePath()
+		for _, ca := range cadirs {
+			guests = append(guests, ca.all)
+		}
+	case offlineOpenSSLStore:
+		o, resolved = st.root, st.path
+		guests = offlineOpenSSLPaths
+	case offlineFileStore:
+		o, resolved = st.root, st.path
+		guests = offlineCertifiPaths
+	default:
+		return nil
+	}
+	if o == nil || resolved == "" {
+		return nil
+	}
+	var paths []string
+	for _, guest := range guests {
+		rel, err := o.resolve(guest)
+		if err != nil || rel != resolved {
+			continue
+		}
+		entry := filepath.Join(o.path, filepath.FromSlash(strings.TrimPrefix(guest, "/")))
+		if entry != o.abs(resolved) {
+			paths = append(paths, entry)
+		}
 	}
 	return paths
 }

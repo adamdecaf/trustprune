@@ -240,6 +240,17 @@ func CreateFromStore(st createSource, opts CreateOptions) error {
 			if err != nil {
 				return err
 			}
+			if !overlaps {
+				for _, guest := range store.OfflineStoreEntries(any(st)) {
+					overlaps, err = createOutputOverlapsGuestPath(guest, out)
+					if err != nil {
+						return err
+					}
+					if overlaps {
+						break
+					}
+				}
+			}
 			if overlaps {
 				return fmt.Errorf("refusing to write %s over the certificate store; choose a different --out", out)
 			}
@@ -248,7 +259,9 @@ func CreateFromStore(st createSource, opts CreateOptions) error {
 				if opts.Check {
 					break
 				}
-				overlaps, err := createOutputOverlapsStore(src, out)
+				// Guest source paths are compared as the entries inside
+				// the root, without resolving them on the host.
+				overlaps, err := createOutputOverlapsGuestPath(src, out)
 				if err != nil {
 					return err
 				}
@@ -461,13 +474,10 @@ func createOutputOverlapsStore(storePath, out string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	// A store path that is itself a symlink is compared only as that
-	// entry. Resolving it on the host could follow a guest link to a file
-	// the root does not use.
+	// Keep the canonical target of the store path, so a host store reached
+	// through a symlink still protects the file it names. Also compare the
+	// store entry itself, because Rename replaces that entry.
 	storePaths := []string{storeCanon, storeEntry}
-	if fi, err := os.Lstat(storeEntry); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		storePaths = []string{storeEntry}
-	}
 	for _, sp := range storePaths {
 		for _, op := range []string{outCanon, outEntry} {
 			if sp == op {
@@ -496,6 +506,61 @@ func createOutputOverlapsStore(storePath, out string) (bool, error) {
 			}
 			return true, nil
 		}
+	}
+	return false, nil
+}
+
+// createOutputOverlapsGuestPath reports whether out names the guest path
+// p inside an offline root, is inside it when p is a directory, or names
+// the entry that Rename would replace there. p is compared as it is,
+// without resolving symlinks on the host, because a guest symlink is
+// resolved inside the root. The resolved in-root target is protected
+// separately by the path the store reports.
+func createOutputOverlapsGuestPath(p, out string) (bool, error) {
+	p = strings.TrimSpace(p)
+	out = strings.TrimSpace(out)
+	if p == "" || out == "" {
+		return false, nil
+	}
+	guest, err := filepath.Abs(p)
+	if err != nil {
+		return false, err
+	}
+	guest = filepath.Clean(guest)
+	outAbs, err := filepath.Abs(out)
+	if err != nil {
+		return false, err
+	}
+	outAbs = filepath.Clean(outAbs)
+	outEntry, err := createEntryPath(out)
+	if err != nil {
+		return false, err
+	}
+	outs := []string{outAbs, outEntry}
+	for _, op := range outs {
+		if op == guest {
+			return true, nil
+		}
+	}
+	fi, err := os.Lstat(guest)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !fi.IsDir() {
+		return false, nil
+	}
+	for _, op := range outs {
+		rel, err := filepath.Rel(guest, op)
+		if err != nil {
+			return false, err
+		}
+		if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		return true, nil
 	}
 	return false, nil
 }

@@ -1513,6 +1513,10 @@ func (s offlineLinuxStore) Restore(where string) error {
 	var swapped []*restoreSwap
 	rollback := func(cause error) error {
 		var problems []string
+		// Record that a rollback is in progress before it starts, so a
+		// later writer can finish it if this process stops between
+		// rolling back publication and rolling back the source swaps.
+		markerErr := o.root.WriteFile(offlineRestoreRollbackMarker, []byte(suffix+"\n"), 0o600)
 		if certsSnap != "" {
 			if err := restoreCertsSnapshotFn(o, certsSnap, suffix, snapMode); err != nil {
 				keepCertsSnap = true
@@ -1526,6 +1530,9 @@ func (s offlineLinuxStore) Restore(where string) error {
 		}
 		if len(problems) > 0 {
 			return fmt.Errorf("%w; rolling back the restore also failed, so the root may be partly restored: %s", cause, strings.Join(problems, "; "))
+		}
+		if markerErr == nil {
+			_ = o.root.Remove(offlineRestoreRollbackMarker)
 		}
 		return cause
 	}
@@ -1863,9 +1870,14 @@ func mirrorHostDirIntoRootExcept(src string, o *offlineRoot, dst string, skip fu
 			if err := o.root.WriteFile(d, data, info.Mode().Perm()); err != nil {
 				return err
 			}
+			// WriteFile applies the umask.
+			if err := o.root.Chmod(d, info.Mode().Perm()); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
+	// Mkdir applies the umask and adds owner access; keep the backup mode.
+	return o.root.Chmod(dst, st.Mode().Perm())
 }
 
 var errRootOpenSSLDirWrite = errors.New("--root write operations for openssl support a PEM bundle only; this root has only the hashed cert directory /etc/ssl/certs")
@@ -2071,6 +2083,12 @@ func sameRootDir(o *offlineRoot, a, b string) (bool, error) {
 // while holding the root write lock.
 func (s offlineLinuxStore) recoverInterruptedRestore() error {
 	o := s.root
+	rollingBack := false
+	if _, err := o.root.Lstat(offlineRestoreRollbackMarker); err == nil {
+		rollingBack = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	for _, guest := range []string{debianCertsDir, debianLocalDir, debianCertsConf} {
 		parent, base := path.Dir(guest), path.Base(guest)
 		gparent, err := o.resolve("/" + parent)
@@ -2116,6 +2134,17 @@ func (s offlineLinuxStore) recoverInterruptedRestore() error {
 		live = path.Join(rparent, base)
 		_, lerr := o.root.Lstat(live)
 		switch {
+		case lerr == nil && rollingBack:
+			if len(asides) > 1 {
+				return fmt.Errorf("a restore rollback was interrupted, and %d copies moved aside exist for %s (%s); move the right one back to %s", len(asides), o.abs(live), strings.Join(asides, ", "), o.abs(live))
+			}
+			if err := o.root.RemoveAll(live); err != nil {
+				return fmt.Errorf("finishing the interrupted restore rollback of %s: %w (the previous contents are in %s)", o.abs(live), err, o.abs(asides[0]))
+			}
+			if err := o.root.Rename(asides[0], live); err != nil {
+				return fmt.Errorf("finishing the interrupted restore rollback: moving %s back to %s: %w", o.abs(asides[0]), o.abs(live), err)
+			}
+			fmt.Fprintf(os.Stderr, "store/linux: finished an interrupted restore rollback: restored %s from %s\n", o.abs(live), o.abs(asides[0]))
 		case lerr == nil:
 			// A live entry does not prove the restore committed: a failed
 			// rollback can leave the replacement live and the original
@@ -2133,8 +2162,17 @@ func (s offlineLinuxStore) recoverInterruptedRestore() error {
 			return lerr
 		}
 	}
+	if rollingBack {
+		if err := o.root.Remove(offlineRestoreRollbackMarker); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	return nil
 }
+
+// offlineRestoreRollbackMarker is written in the root while a Debian
+// restore rolls back, and removed when the rollback finishes.
+const offlineRestoreRollbackMarker = ".trustprune-restore-rollback"
 
 // resolveGuestLink returns the root-relative path that the entry rel names
 // after following its symlink chain, resolved component by component
