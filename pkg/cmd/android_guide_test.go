@@ -324,3 +324,13 @@ func mintAndroidGuideCA(t *testing.T, cn string, serial int64, notAfter time.Tim
 	}
 	return cert
 }
+
+func TestAndroidBlocklistRank_External(t *testing.T) {
+	r, ok := androidBlocklistRank(allowlist.BlocklistExternal)
+	if !ok {
+		t.Fatal("external blocklist name has no rank")
+	}
+	if r <= androidRankMicrosoft || r >= androidRankAllowlist {
+		t.Fatalf("external rank = %d, want after microsoft (%d) and before not allowlisted (%d)", r, androidRankMicrosoft, androidRankAllowlist)
+	}
+}

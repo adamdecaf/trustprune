@@ -117,7 +117,14 @@ func BlocklistStale(date, now time.Time, maxAgeDays int) bool {
 	if date.IsZero() {
 		return true
 	}
-	return now.Sub(date) > time.Duration(maxAgeDays)*24*time.Hour
+	// Compare whole days and the remainder so a large maxAgeDays (such as
+	// 106752) cannot overflow the time.Duration multiplication.
+	age := now.Sub(date)
+	days := age / (24 * time.Hour)
+	if days != time.Duration(maxAgeDays) {
+		return days > time.Duration(maxAgeDays)
+	}
+	return age%(24*time.Hour) > 0
 }
 
 // BlocklistStaleWarning returns a WARNING line when date is older than
@@ -236,13 +243,25 @@ func inSet(m map[string]struct{}, v string) bool {
 	return ok
 }
 
-// Blocked reports whether cert is blocked by the compiled-in blocklists
-// (Blocklisted) or by verified external entries.
+// Blocked reports whether cert is blocked by the compiled-in blocklists or
+// by verified external entries in d. It does not consult the active
+// external data, so a snapshot decides only from its own entries.
 func (d *BlocklistData) Blocked(cert *x509.Certificate) bool {
-	if Blocklisted(cert) {
+	if compiledBlocklisted(cert) {
 		return true
 	}
 	return d.externalMatch(cert)
+}
+
+// compiledBlocklisted reports whether cert is on a compiled-in blocklist.
+// Unlike Blocklisted, it does not consult the active external data.
+func compiledBlocklisted(cert *x509.Certificate) bool {
+	for _, name := range BlocklistNames(cert) {
+		if name != BlocklistExternal {
+			return true
+		}
+	}
+	return false
 }
 
 // externalMatch reports whether cert matches a verified external blocklist
@@ -292,10 +311,12 @@ func (d *BlocklistData) externalDeniedOnly(cert *x509.Certificate) (bool, string
 	return false, ""
 }
 
-// Denied reports whether cert is on the built-in denylist (Denied) or on a
-// verified external denylist entry. name is the matching entry's label.
+// Denied reports whether cert is on the built-in denylist or on a verified
+// external denylist entry in d. name is the matching entry's label. It does
+// not consult the active external data, so a snapshot decides only from its
+// own entries.
 func (d *BlocklistData) Denied(cert *x509.Certificate) (bool, string) {
-	if denied, name := Denied(cert); denied {
+	if denied, name := compiledDenied(cert); denied {
 		return true, name
 	}
 	return d.externalDeniedOnly(cert)

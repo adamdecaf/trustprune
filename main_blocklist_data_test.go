@@ -16,6 +16,7 @@
 package main
 
 import (
+	"crypto/x509"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,9 +93,61 @@ func TestCLI_BlocklistURL_AppliesEntries(t *testing.T) {
 	if allowlist.OmitFromShippedAllowlist(blocked) != true {
 		t.Error("external entry not omitted")
 	}
-	al := allowlist.FromCertificates(nil).WithStrict(false)
+	// Both certificates are named, so Matches rejects them only because of
+	// the external blocklist and denylist entries.
+	al := allowlist.FromCertificates([]*x509.Certificate{blocked, deniedCert}).WithStrict(false)
+	if !al.Named(blocked) || !al.Named(deniedCert) {
+		t.Fatal("test certificates not named by the allowlist")
+	}
 	if al.Matches(blocked) || al.Matches(deniedCert) {
 		t.Error("allowlist Matches kept an externally blocked or denied certificate")
+	}
+	allowlist.SetActiveBlocklistData(nil)
+	if !al.Matches(blocked) || !al.Matches(deniedCert) {
+		t.Error("named certificates not accepted after clearing external data")
+	}
+}
+
+func TestCLI_BlocklistFlagsBeforeCommandKeepValues(t *testing.T) {
+	t.Setenv("TRUSTPRUNE_NONINTERACTIVE", "")
+	dir := t.TempDir()
+	// Uppercase letters in the file name and key must survive normalization.
+	path := filepath.Join(dir, "Blocklist.JSON")
+	_, fp := allowlist.BlocklistTestCertificateForTest(t)
+	pub := allowlist.SignBlocklistDataForTest(t, path, "2026-12-20T00:00:00Z", []string{fp}, nil)
+	sig := filepath.Join(dir, "Blocklist.SIG")
+	if err := os.Rename(path+".minisig", sig); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{
+		{"--blocklist-url", path, "--blocklist-signature", sig, "--blocklist-pubkey", pub, "Version", "-v"},
+		{"-blocklist-url", path, "-blocklist-pubkey", pub, "-blocklist-signature", sig, "version", "-v"},
+		{"--blocklist-stale-days", "100000", "--blocklist-url", path, "--blocklist-pubkey", pub, "--blocklist-signature", sig, "VERSION", "-v"},
+	} {
+		code, out, errOut := runOfflineCLI(t, args...)
+		if code != 0 || errOut != "" || !strings.Contains(out, "(external "+path+")") {
+			t.Errorf("%v: code=%d stdout=%q stderr=%q", args, code, out, errOut)
+		}
+	}
+
+	// A literal public key placed before the command is not lowercased.
+	b, err := os.ReadFile(pub) // #nosec G304 -- test temp file
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key string
+	for _, line := range strings.Split(string(b), "\n") {
+		if line != "" && !strings.HasPrefix(line, "untrusted comment:") {
+			key = strings.TrimSpace(line)
+		}
+	}
+	if key == "" || key == strings.ToLower(key) {
+		t.Fatalf("public key %q has no uppercase letters", key)
+	}
+	code, out, errOut := runOfflineCLI(t, "--blocklist-pubkey", key, "--blocklist-url", path, "--blocklist-signature", sig, "version", "-v")
+	if code != 0 || errOut != "" || !strings.Contains(out, "(external "+path+")") {
+		t.Errorf("literal key: code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 }
 

@@ -183,6 +183,9 @@ func TestBlocklistStale(t *testing.T) {
 		{"negative uses default", date.Add(91 * 24 * time.Hour), -5, true},
 		{"custom short limit", date.Add(8 * 24 * time.Hour), 7, true},
 		{"future date", date.Add(-24 * time.Hour), 90, false},
+		{"large limit just below overflow", date.Add(1000 * 24 * time.Hour), 106751, false},
+		{"limit at overflow", date.Add(1000 * 24 * time.Hour), 106752, false},
+		{"limit past overflow", date.Add(1000 * 24 * time.Hour), 1000000, false},
 	}
 	for _, c := range cases {
 		if got := BlocklistStale(date, c.now, c.days); got != c.want {
@@ -555,5 +558,62 @@ func TestDerHex(t *testing.T) {
 		if _, ok := derHex(s); ok {
 			t.Errorf("%q accepted", s)
 		}
+	}
+}
+
+func TestBlocklistDataReceiverIgnoresActiveExternalData(t *testing.T) {
+	certA := blocklistTestCert(t, "receiver-a", 21)
+	denyA := blocklistTestCert(t, "receiver-deny-a", 22)
+	certB := blocklistTestCert(t, "active-b", 23)
+	denyB := blocklistTestCert(t, "active-deny-b", 24)
+
+	load := func(fingerprints []string, denied map[string]string) *BlocklistData {
+		f := newBlocklistFixture(t)
+		file := blocklistFile{Version: 1, Date: "2026-12-20T00:00:00Z", Fingerprints: fingerprints}
+		for fp, name := range denied {
+			file.Denied = append(file.Denied, BlocklistDenied{Name: name, Fingerprint: fp})
+		}
+		f.write(t, blocklistJSON(t, file), true)
+		d, w := LoadBlocklistData(BlocklistDataOptions{Source: f.path, PubKey: f.pub})
+		if !d.External() || len(w) != 0 {
+			t.Fatalf("external=%v warnings=%q", d.External(), w)
+		}
+		return d
+	}
+	a := load([]string{certutil.GetHexSHA256Fingerprint(*certA)}, map[string]string{certutil.GetHexSHA256Fingerprint(*denyA): "denied by A"})
+	b := load([]string{certutil.GetHexSHA256Fingerprint(*certB)}, map[string]string{
+		certutil.GetHexSHA256Fingerprint(*denyB): "denied by B",
+		certutil.GetHexSHA256Fingerprint(*denyA): "denied by B",
+	})
+
+	prev := SetActiveBlocklistData(b)
+	defer SetActiveBlocklistData(prev)
+
+	// Package-level checks see the active data B.
+	if !Blocklisted(certB) {
+		t.Error("active external blocklist entry not blocklisted")
+	}
+	if denied, name := Denied(denyB); !denied || name != "denied by B" {
+		t.Errorf("active external denylist entry: %v %q", denied, name)
+	}
+
+	// Receiver A decides only from compiled-in data and its own entries.
+	if a.Blocked(certB) {
+		t.Error("receiver A blocked a certificate found only in active data B")
+	}
+	if !a.Blocked(certA) {
+		t.Error("receiver A lost its own blocklist entry")
+	}
+	if denied, _ := a.Denied(denyB); denied {
+		t.Error("receiver A denied a certificate found only in active data B")
+	}
+	if denied, name := a.Denied(denyA); !denied || name != "denied by A" {
+		t.Errorf("receiver A denial = %v %q, want its own label", denied, name)
+	}
+	if CompiledBlocklistData().Blocked(certB) {
+		t.Error("compiled-in receiver blocked an active external entry")
+	}
+	if denied, _ := CompiledBlocklistData().Denied(denyB); denied {
+		t.Error("compiled-in receiver denied an active external entry")
 	}
 }

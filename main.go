@@ -531,6 +531,21 @@ func chainArgValidator(_ context.Context, c *cli.Command) error {
 	return nil
 }
 
+// rootValueFlags are the root flags that take a separate value argument.
+// normalizeCLIArgs leaves that value unchanged.
+var rootValueFlags = map[string]bool{
+	"--root":                 true,
+	"-root":                  true,
+	"--blocklist-url":        true,
+	"-blocklist-url":         true,
+	"--blocklist-signature":  true,
+	"-blocklist-signature":   true,
+	"--blocklist-pubkey":     true,
+	"-blocklist-pubkey":      true,
+	"--blocklist-stale-days": true,
+	"-blocklist-stale-days":  true,
+}
+
 // normalizeCLIArgs lowercases the first non-flag argument so LIST matches list.
 func normalizeCLIArgs(args []string) []string {
 	out := append([]string(nil), args...)
@@ -539,7 +554,7 @@ func normalizeCLIArgs(args []string) []string {
 		if a == "--" {
 			break
 		}
-		if a == "--root" || a == "-root" {
+		if rootValueFlags[a] {
 			i++
 			continue
 		}

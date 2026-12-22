@@ -373,6 +373,18 @@ var deniedCerts = []deniedCert{
 // If the SPKI bytes are missing, Denied returns true: the key cannot be
 // compared, so the certificate is not treated as trusted.
 func Denied(cert *x509.Certificate) (denied bool, name string) {
+	if denied, name := compiledDenied(cert); denied {
+		return true, name
+	}
+	if denied, name := ActiveBlocklistData().externalDeniedOnly(cert); denied {
+		return true, name
+	}
+	return false, ""
+}
+
+// compiledDenied reports whether cert is on the built-in denylist only. It
+// does not consult the active external blocklist data.
+func compiledDenied(cert *x509.Certificate) (denied bool, name string) {
 	if cert == nil {
 		return false, ""
 	}
@@ -386,9 +398,6 @@ func Denied(cert *x509.Certificate) (denied bool, name string) {
 		if sameHex(e.fingerprint, fp) || sameHex(e.spki, spkiFP) {
 			return true, e.name
 		}
-	}
-	if denied, name := ActiveBlocklistData().externalDeniedOnly(cert); denied {
-		return true, name
 	}
 	return false, ""
 }

@@ -72,6 +72,8 @@ Every command exits 0 on success, 1 on a runtime error, and 2 on a usage error; 
 
 Allowlisting also applies Chromium's certificate blocklist, a Mozilla `certdata.txt` blocklist (server-auth distrust and roots whose distrust-after date has passed), Mozilla OneCRL (issuer+serial and subject+SPKI pairs of revoked intermediates), Apple's published blocked-certificate list, the [CCADB Mozilla Removed CA Certificate Report](https://ccadb.my.salesforce-sites.com/mozilla/RemovedCACertificateReportCSVFormat) (except removals that are only expiry or a voluntary / CA-requested withdrawal), the [CCADB Microsoft Included CA Certificate Report](https://ccadb.my.salesforce-sites.com/microsoft/IncludedCACertificateReportForMSFTCSV) (roots whose Microsoft Status is Disabled), and a built-in denylist of known-distrusted roots and their public keys (DigiNotar, CNNIC, WoSign, StartCom, Symantec legacy roots, the compromised eMudhra G3 intermediates, DYMO Root CA (for localhost), and the Sennheiser HeadSetup roots), so those certificates are never kept. That behavior cannot be disabled today.
 
+To add a distrust before the next release, `--blocklist-url <path|https URL> --blocklist-pubkey <key>` loads a minisign-signed blocklist data file whose entries are added to the compiled-in denylist and blocklists, for example `trustprune --blocklist-url blocklist.json --blocklist-pubkey minisign.pub allowlist --file roots.yaml --backup`. See [Updatable blocklist data](docs/usage.md#updatable-blocklist-data).
+
 ## Platform and application support
 
 Honest status as of November 2026. Levels match what the code does today.
