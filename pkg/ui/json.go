@@ -44,6 +44,20 @@ type jsonCert struct {
 	Blocklists    []string `json:"blocklists,omitempty"`
 	DistrustAfter string   `json:"distrust_after,omitempty"`
 	Labels        []string `json:"labels,omitempty"`
+
+	// SubjectCountry is the certificate Subject C, joined with "," when
+	// there are several. Empty when the subject has no C.
+	SubjectCountry string `json:"subject_country"`
+	// CCADBOwner is the CA owner from the CCADB included-roots report.
+	// Empty when the certificate is not in CCADB.
+	CCADBOwner string `json:"ccadb_owner"`
+	// CCADBGeographicFocus is the CCADB Geographic Focus, as reported.
+	// Empty when the certificate is not in CCADB.
+	CCADBGeographicFocus string `json:"ccadb_geographic_focus"`
+	// CCADBCountries lists the countries named in the CCADB Geographic
+	// Focus as ISO 3166-1 alpha-2 codes. Empty when the certificate is not
+	// in CCADB or the focus names no country, such as "Global".
+	CCADBCountries []string `json:"ccadb_countries"`
 }
 
 type jsonPrinter struct {
@@ -90,6 +104,14 @@ func (p jsonPrinter) write(w io.Writer, certs []*x509.Certificate) error {
 			Path:       path,
 			Blocklists: allowlist.BlocklistIDs(c),
 			Labels:     allowlist.ListLabels(c, now),
+		}
+		m := lookupCCADB(c)
+		row.SubjectCountry = subjectCountry(c)
+		row.CCADBOwner = m.owner
+		row.CCADBGeographicFocus = m.focus
+		row.CCADBCountries = m.countries
+		if row.CCADBCountries == nil {
+			row.CCADBCountries = []string{}
 		}
 		if after := allowlist.MozillaDistrustAfter(c); !after.IsZero() {
 			row.DistrustAfter = after.Format(time.RFC3339)
