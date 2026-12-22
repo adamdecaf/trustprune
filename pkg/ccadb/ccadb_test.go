@@ -21,6 +21,8 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -497,5 +499,54 @@ func TestOfflineRegenerationNeedsSnapshotTime(t *testing.T) {
 				t.Errorf("failed generation created %s", out)
 			}
 		})
+	}
+}
+
+// TestFetchWithPastDateRecordsFetchTime runs the generator with -fetch against
+// a local server and a past -date. generatedAt must be the supplied date, and
+// snapshotFetchedAt must be the time of the download, not the past date.
+func TestFetchWithPastDateRecordsFetchTime(t *testing.T) {
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go tool not on PATH")
+	}
+	report, err := os.ReadFile(filepath.Join("testdata", "ccadb-included-ca-certificates.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(report)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	out := filepath.Join(dir, "zz_generated_roots.go")
+	snapOut := filepath.Join(dir, "snapshot.csv")
+	const past = "2020-01-01T00:00:00Z"
+	before := time.Now().UTC().Add(-time.Second)
+	cmd := exec.Command(goTool, "run", filepath.Join("gen", "roots_gen.go"), "-fetch", "-url", srv.URL, "-snapshot-out", snapOut, "-out", out, "-date", past) //nolint:gosec // G204: fixed generator command with test-controlled paths
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generator: %v\n%s", err, b)
+	}
+	after := time.Now().UTC().Add(time.Second)
+
+	src := readGenerated(t, out)
+	if !strings.Contains(src, `generatedAt = "`+past+`"`) {
+		t.Errorf("generatedAt is not the supplied -date:\n%s", src)
+	}
+	m := regexp.MustCompile(`snapshotFetchedAt = "([^"]*)"`).FindStringSubmatch(src)
+	if m == nil {
+		t.Fatalf("no snapshotFetchedAt in output:\n%s", src)
+	}
+	fetched, err := time.Parse(time.RFC3339, m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fetched.Before(before) || fetched.After(after) {
+		t.Errorf("snapshotFetchedAt = %s, want the fetch time between %s and %s", fetched.Format(time.RFC3339), before.Format(time.RFC3339), after.Format(time.RFC3339))
+	}
+	if got, err := os.ReadFile(snapOut); err != nil || !bytes.Equal(got, report) { //nolint:gosec // G304: path is inside t.TempDir()
+		t.Errorf("snapshot-out not written with the downloaded report: %v", err)
 	}
 }

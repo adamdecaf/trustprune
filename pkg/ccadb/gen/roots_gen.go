@@ -59,7 +59,9 @@ const (
 func main() {
 	log.SetFlags(0)
 	fileFlag := flag.String("file", ccadb.SnapshotPath, "local CCADB Included CA Certificate Report CSV")
-	fetchFlag := flag.Bool("fetch", false, "download "+ccadb.ReportURL+" and replace the snapshot before generating")
+	fetchFlag := flag.Bool("fetch", false, "download the report and replace the snapshot before generating")
+	urlFlag := flag.String("url", ccadb.ReportURL, "report URL to download with -fetch")
+	snapshotOutFlag := flag.String("snapshot-out", ccadb.SnapshotPath, "where -fetch writes the downloaded snapshot")
 	outFlag := flag.String("out", defaultOut, "Go source to write")
 	dateFlag := flag.String("date", "", "generation time as RFC 3339 (default: now)")
 	flag.Parse()
@@ -71,11 +73,11 @@ func main() {
 	var err error
 	source := *fileFlag
 	if *fetchFlag {
-		body, err = download(ccadb.ReportURL)
+		body, err = download(*urlFlag)
 		if err != nil {
 			log.Fatalf("error downloading CCADB included CA report: %v", err)
 		}
-		source = ccadb.ReportURL
+		source = *urlFlag
 	} else {
 		body, err = os.ReadFile(*fileFlag)
 		if err != nil {
@@ -101,7 +103,9 @@ func main() {
 	// Without -fetch the retrieval time must come from the existing table.
 	// Falling back to the generation time would make an old snapshot look
 	// fresh, so offline generation fails when that value is unavailable.
-	fetched := when
+	// -date only sets generatedAt. A fetch records the actual download
+	// time, so a past -date cannot make a new snapshot look old.
+	fetched := time.Now().UTC()
 	if !*fetchFlag {
 		prev, err := previousSnapshotFetchedAt(*outFlag)
 		if err != nil {
@@ -116,7 +120,7 @@ func main() {
 		log.Fatalf("error formatting output: %v", err)
 	}
 	if *fetchFlag {
-		if err := writeFileAtomic(ccadb.SnapshotPath, body); err != nil {
+		if err := writeFileAtomic(*snapshotOutFlag, body); err != nil {
 			log.Fatalf("error writing snapshot: %v", err)
 		}
 	}
