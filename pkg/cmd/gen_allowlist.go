@@ -1,10 +1,11 @@
 // Copyright 2018 Adam Shannon
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
 // You may obtain a copy of the License at
 //
-//     http://www.apache.org/licenses/LICENSE-2.0
+//     https://www.gnu.org/licenses/gpl-3.0.html
 //
 // Unless required by applicable law or agreed to in writing, software
 // distributed under the License is distributed on an "AS IS" BASIS,
@@ -33,6 +34,7 @@ import (
 	"github.com/adamdecaf/trustprune/pkg/allowlist/gen"
 	"github.com/adamdecaf/trustprune/pkg/allowlist/preset"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"github.com/adamdecaf/trustprune/pkg/file"
 	"github.com/adamdecaf/trustprune/pkg/store"
 )
 
@@ -80,6 +82,15 @@ func GenerateAllowlist(opts GenerateAllowlistOptions) error {
 	output, err := filepath.Abs(opts.Output)
 	if err != nil {
 		return err
+	}
+	// Reject an --out that is an existing directory before any scanning.
+	if err := file.CheckOutDestination(output); err != nil {
+		return file.OutWriteError(opts.Output, err)
+	}
+	// Report a missing --out directory before any scanning.
+	// #nosec G703 -- --out is the user-requested output path
+	if _, err := os.Stat(filepath.Dir(output)); err != nil {
+		return file.OutWriteError(opts.Output, err)
 	}
 
 	started := time.Now()
@@ -179,7 +190,10 @@ func GenerateAllowlist(opts GenerateAllowlistOptions) error {
 	}
 
 	al := allowlist.FromCertificates(acc.GetCertificates())
-	return al.ToFile(output)
+	if err := al.ToFile(output); err != nil {
+		return file.OutWriteError(opts.Output, err)
+	}
+	return nil
 }
 
 // writeAllowlistSummary prints the CA summary table. Columns are separated

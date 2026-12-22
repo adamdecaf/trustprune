@@ -1,10 +1,11 @@
 // Copyright 2018 Adam Shannon
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
 // You may obtain a copy of the License at
 //
-//     http://www.apache.org/licenses/LICENSE-2.0
+//     https://www.gnu.org/licenses/gpl-3.0.html
 //
 // Unless required by applicable law or agreed to in writing, software
 // distributed under the License is distributed on an "AS IS" BASIS,
@@ -395,8 +396,16 @@ func getBackupParentDir() (string, error) {
 	return parent, nil
 }
 
-// backupParentDisplay is a user-facing path for dry-run previews.
+// backupParentDisplay is a user-facing path for dry-run previews. It is
+// the resolved backup parent, the same directory a real backup uses, so a
+// custom HOME or --root shows where the backup would go. When the home
+// directory is unavailable it falls back to the conventional location.
 func backupParentDisplay() string {
+	if uhome := file.HomeDir(); uhome != "" {
+		if parent := primaryBackupParent(uhome); parent != "" {
+			return parent
+		}
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return "~/Library/trustprune"

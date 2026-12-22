@@ -1,10 +1,11 @@
 // Copyright 2018 Adam Shannon
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
 // You may obtain a copy of the License at
 //
-//     http://www.apache.org/licenses/LICENSE-2.0
+//     https://www.gnu.org/licenses/gpl-3.0.html
 //
 // Unless required by applicable law or agreed to in writing, software
 // distributed under the License is distributed on an "AS IS" BASIS,
@@ -16,6 +17,7 @@ package ui
 
 import (
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -83,11 +85,14 @@ func writeToConfiguredOutput(cfg *Config, write func(io.Writer) error) error {
 // file, including when path is also the input file. On failure the destination
 // is left as it was and the temporary file is removed.
 func publishOutfile(path string, write func(io.Writer) error) error {
+	if err := file.CheckOutDestination(path); err != nil {
+		return err
+	}
 	dir := filepath.Dir(path)
 	// #nosec G304 -- -out is the user-requested output path; stage beside it so rename stays on one filesystem
 	tmp, err := os.CreateTemp(dir, ".trustprune-out-*")
 	if err != nil {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	tmpName := tmp.Name()
 	published := false
@@ -99,21 +104,27 @@ func publishOutfile(path string, write func(io.Writer) error) error {
 
 	if err := tmp.Chmod(file.TempFilePermissions); err != nil {
 		_ = tmp.Close()
-		return err
+		return file.OutWriteError(path, err)
 	}
 	writeErr := write(tmp)
 	closeErr := tmp.Close()
 	if writeErr != nil {
+		// A failed write to the staging file (for example a full disk or a
+		// file-size limit) names the staging file; report --out instead.
+		var pe *os.PathError
+		if errors.As(writeErr, &pe) && pe.Path == tmpName {
+			return file.OutWriteError(path, writeErr)
+		}
 		return writeErr
 	}
 	if closeErr != nil {
-		return closeErr
+		return file.OutWriteError(path, closeErr)
 	}
 	// os.Rename replaces an existing file (Unix rename; Windows MoveFileEx
 	// with MOVEFILE_REPLACE_EXISTING). The destination is untouched until here.
 	// #nosec G304 -- -out is the user-requested output path
 	if err := os.Rename(tmpName, path); err != nil {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	published = true
 	return nil

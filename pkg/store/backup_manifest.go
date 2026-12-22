@@ -1,10 +1,11 @@
 // Copyright 2026 Adam Shannon
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
 // You may obtain a copy of the License at
 //
-//     http://www.apache.org/licenses/LICENSE-2.0
+//     https://www.gnu.org/licenses/gpl-3.0.html
 //
 // Unless required by applicable law or agreed to in writing, software
 // distributed under the License is distributed on an "AS IS" BASIS,
@@ -439,6 +440,12 @@ func markUncounted(entries []backupTrustEntry) []backupTrustEntry {
 // keyed by its relative path and target (the backup copies the link). A missing
 // dir is an error unless missingOK.
 func treeTrustEntries(dir, label string, followLinks, missingOK bool, stateFor func(path string) string) ([]backupTrustEntry, error) {
+	return treeTrustEntriesExcept(dir, label, followLinks, missingOK, nil, stateFor)
+}
+
+// treeTrustEntriesExcept is treeTrustEntries and skips top-level entries of
+// dir whose names match skipTop, when skipTop is not nil.
+func treeTrustEntriesExcept(dir, label string, followLinks, missingOK bool, skipTop func(string) bool, stateFor func(path string) string) ([]backupTrustEntry, error) {
 	if _, err := os.Stat(dir); err != nil {
 		if missingOK && errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -468,6 +475,9 @@ func treeTrustEntries(dir, label string, followLinks, missingOK bool, stateFor f
 			return err
 		}
 		for _, e := range ents {
+			if skipTop != nil && d == dir && skipTop(e.Name()) {
+				continue
+			}
 			p := filepath.Join(d, e.Name())
 			rel, err := filepath.Rel(dir, p)
 			if err != nil {

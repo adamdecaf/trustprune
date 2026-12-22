@@ -1,10 +1,11 @@
 // Copyright 2018 Adam Shannon
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
 // You may obtain a copy of the License at
 //
-//     http://www.apache.org/licenses/LICENSE-2.0
+//     https://www.gnu.org/licenses/gpl-3.0.html
 //
 // Unless required by applicable law or agreed to in writing, software
 // distributed under the License is distributed on an "AS IS" BASIS,
@@ -35,6 +36,18 @@ var (
 		"web":     showCertsOnWeb,
 	}
 )
+
+// KnownUI reports whether name is a list presentation (case-insensitive).
+func KnownUI(name string) bool {
+	_, ok := uiOptions[strings.ToLower(name)]
+	return ok
+}
+
+// UnknownUIError reports that name is not a list presentation and lists
+// the valid values.
+func UnknownUIError(name string) error {
+	return fmt.Errorf("unknown ui %q (uis: %s)", name, strings.Join(GetUIs(), ", "))
+}
 
 // DefaultUI returns the standard output medium
 func DefaultUI() string {
@@ -146,8 +159,12 @@ func ListCertificatesWithMeta(meta Meta, certs []*x509.Certificate, cfg *Config)
 		return WriteCount(cfg, len(certs))
 	}
 
-	// Show something meaningful if there's nothing otherwise
+	// Show something meaningful if there's nothing otherwise. When the
+	// store or source path is known, name it, as list --file does.
 	if len(certs) == 0 {
+		if cfg.SourcePath != "" {
+			return fmt.Errorf("no certificates in %s", cfg.SourcePath)
+		}
 		return errors.New("no certificates to display")
 	}
 
@@ -163,7 +180,7 @@ func ListCertificatesWithMeta(meta Meta, certs []*x509.Certificate, cfg *Config)
 
 	fn, ok := uiOptions[strings.ToLower(cfg.UI)]
 	if !ok {
-		return fmt.Errorf("unknown ui %q", cfg.UI)
+		return UnknownUIError(cfg.UI)
 	}
 	return fn(certs, cfg)
 }

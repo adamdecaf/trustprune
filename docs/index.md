@@ -61,4 +61,4 @@ trustprune restore --app java
 
 - [GitHub repository](https://github.com/adamdecaf/trustprune)
 - [Releases](https://github.com/adamdecaf/trustprune/releases)
-- License: [Apache 2.0](https://github.com/adamdecaf/trustprune/blob/master/LICENSE)
+- License: [GNU General Public License v3.0 (GPLv3)](https://github.com/adamdecaf/trustprune/blob/master/LICENSE)

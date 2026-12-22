@@ -1,10 +1,11 @@
 // Copyright 2026 Adam Shannon
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
 // You may obtain a copy of the License at
 //
-//     http://www.apache.org/licenses/LICENSE-2.0
+//     https://www.gnu.org/licenses/gpl-3.0.html
 //
 // Unless required by applicable law or agreed to in writing, software
 // distributed under the License is distributed on an "AS IS" BASIS,
@@ -25,6 +26,7 @@ import (
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"github.com/adamdecaf/trustprune/pkg/file"
 	"github.com/adamdecaf/trustprune/pkg/mobileconfig"
 	"github.com/adamdecaf/trustprune/pkg/store"
 )
@@ -240,8 +242,34 @@ func CreateFromStore(st createSource, opts CreateOptions) error {
 			if err != nil {
 				return err
 			}
+			if !overlaps {
+				for _, guest := range store.OfflineStoreEntries(any(st)) {
+					overlaps, err = createOutputOverlapsGuestPath(guest, out)
+					if err != nil {
+						return err
+					}
+					if overlaps {
+						break
+					}
+				}
+			}
 			if overlaps {
 				return fmt.Errorf("refusing to write %s over the certificate store; choose a different --out", out)
+			}
+			// --check writes nothing, so it may compare against a CA source.
+			for _, src := range store.OfflineSourceDirs(any(st)) {
+				if opts.Check {
+					break
+				}
+				// Guest source paths are compared as the entries inside
+				// the root, without resolving them on the host.
+				overlaps, err := createOutputOverlapsGuestPath(src, out)
+				if err != nil {
+					return err
+				}
+				if overlaps {
+					return fmt.Errorf("refusing to write %s over the CA source %s of the certificate store; choose a different --out", out, src)
+				}
 			}
 		}
 	}
@@ -385,11 +413,14 @@ func encodeCreatePEM(certs []*x509.Certificate) ([]byte, error) {
 // The bytes land in a sibling temp file and replace path only after the
 // write and chmod succeed, so a failure leaves an existing path untouched.
 func writeCreateFile(path string, body []byte) error {
+	if err := file.CheckOutDestination(path); err != nil {
+		return err
+	}
 	dir := filepath.Dir(path)
 	// #nosec G304 -- --out is the user-requested PEM path; stage beside it so rename stays on one filesystem
 	tmp, err := os.CreateTemp(dir, ".trustprune-create-*")
 	if err != nil {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	tmpName := tmp.Name()
 	published := false
@@ -400,20 +431,20 @@ func writeCreateFile(path string, body []byte) error {
 	}()
 	if _, err := tmp.Write(body); err != nil {
 		_ = tmp.Close()
-		return err
+		return file.OutWriteError(path, err)
 	}
 	// CreateTemp uses 0600, and umask would narrow a direct WriteFile.
 	// chmod after the bytes are written so the published file is 0644.
 	if err := tmp.Chmod(createFilePerm); err != nil { //nolint:gosec // G302: PEM CA bundles are world-readable by design
 		_ = tmp.Close()
-		return err
+		return file.OutWriteError(path, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	// #nosec G304 -- --out is the user-requested PEM path
 	if err := os.Rename(tmpName, path); err != nil {
-		return err
+		return file.OutWriteError(path, err)
 	}
 	published = true
 	return nil
@@ -436,27 +467,126 @@ func createOutputOverlapsStore(storePath, out string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if storeCanon == outCanon {
-		return true, nil
+	// Rename replaces the output entry itself, even when it is a symlink
+	// to somewhere else, so also compare the resolved output parent plus
+	// the unchanged basename. The store entry is compared the same way,
+	// because the store path may be a symlink that is replaced.
+	outEntry, err := createEntryPath(out)
+	if err != nil {
+		return false, err
 	}
-	st, err := os.Stat(storeCanon)
+	storeEntry, err := createEntryPath(storePath)
+	if err != nil {
+		return false, err
+	}
+	// Keep the canonical target of the store path, so a host store reached
+	// through a symlink still protects the file it names. Also compare the
+	// store entry itself, because Rename replaces that entry.
+	storePaths := []string{storeCanon, storeEntry}
+	for _, sp := range storePaths {
+		for _, op := range []string{outCanon, outEntry} {
+			if sp == op {
+				return true, nil
+			}
+		}
+	}
+	for _, sp := range storePaths {
+		st, err := os.Stat(sp)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return false, err
+		}
+		if !st.IsDir() {
+			continue
+		}
+		for _, op := range []string{outCanon, outEntry} {
+			rel, err := filepath.Rel(sp, op)
+			if err != nil {
+				return false, err
+			}
+			if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				continue
+			}
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// createOutputOverlapsGuestPath reports whether out names the guest path
+// p inside an offline root, is inside it when p is a directory, or names
+// the entry that Rename would replace there. p is compared as it is,
+// without resolving symlinks on the host, because a guest symlink is
+// resolved inside the root. The resolved in-root target is protected
+// separately by the path the store reports.
+func createOutputOverlapsGuestPath(p, out string) (bool, error) {
+	p = strings.TrimSpace(p)
+	out = strings.TrimSpace(out)
+	if p == "" || out == "" {
+		return false, nil
+	}
+	guest, err := filepath.Abs(p)
+	if err != nil {
+		return false, err
+	}
+	guest = filepath.Clean(guest)
+	outAbs, err := filepath.Abs(out)
+	if err != nil {
+		return false, err
+	}
+	outAbs = filepath.Clean(outAbs)
+	outEntry, err := createEntryPath(out)
+	if err != nil {
+		return false, err
+	}
+	outs := []string{outAbs, outEntry}
+	for _, op := range outs {
+		if op == guest {
+			return true, nil
+		}
+	}
+	fi, err := os.Lstat(guest)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
 		return false, err
 	}
-	if !st.IsDir() {
+	if !fi.IsDir() {
 		return false, nil
 	}
-	rel, err := filepath.Rel(storeCanon, outCanon)
+	for _, op := range outs {
+		rel, err := filepath.Rel(guest, op)
+		if err != nil {
+			return false, err
+		}
+		if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+// createEntryPath returns the absolute path of the entry itself: its
+// parent directory resolved, plus its unchanged basename.
+func createEntryPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return false, nil
+	abs = filepath.Clean(abs)
+	parent, name := filepath.Split(abs)
+	if parent == "" || name == "" {
+		return abs, nil
 	}
-	return true, nil
+	parentResolved, perr := filepath.EvalSymlinks(filepath.Clean(parent))
+	if perr != nil || parentResolved == "" {
+		return abs, nil
+	}
+	return filepath.Join(parentResolved, name), nil
 }
 
 // canonicalCreatePath returns an absolute cleaned path. An existing path,
