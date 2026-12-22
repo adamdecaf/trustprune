@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestKeystoreCodec_FinalSigmaWordBoundary(t *testing.T) {
@@ -269,5 +270,98 @@ func TestKeystoreCodec_PKCS12IdenticalUnnamedRetention(t *testing.T) {
 	_ = before
 	if got := certAliasBySHA(t, out, local); got != "2" {
 		t.Errorf("surviving identical unnamed entry loaded by keytool as %q, want \"2\"", got)
+	}
+}
+
+func TestKeystoreCodec_FinalSigmaCombiningMarks(t *testing.T) {
+	in := "A\u03a3\u0301\u0300B"
+	if got, want := javaLowerCase(in), "a\u03c3\u0301\u0300b"; got != want {
+		t.Errorf("javaLowerCase(%q) = %q, want %q", in, got, want)
+	}
+	if got, want := javaLowerCase("A\u03a3-A"), "a\u03c3-a"; got != want {
+		t.Errorf("javaLowerCase hyphen case = %q, want %q", got, want)
+	}
+	cert := codecCert(t, "localcert.pem")
+	other := codecCert(t, "example.crt")
+	k := &parsedKeystore{format: keystorePKCS12}
+	k.entries = append(k.entries,
+		keystoreEntry{alias: in, cert: cert, when: time.Now()},
+		keystoreEntry{alias: "a\u03c3\u0301\u0300b", cert: other, when: time.Now()},
+	)
+	if _, err := k.encode("changeit"); err == nil {
+		t.Error("PKCS#12 accepted a\u03c3\u0301\u0300b beside A\u03a3\u0301\u0300B")
+	}
+	k2 := &parsedKeystore{format: keystorePKCS12}
+	k2.entries = append(k2.entries,
+		keystoreEntry{alias: in, cert: cert, when: time.Now()},
+		keystoreEntry{alias: "a\u03c2\u0301\u0300b", cert: other, when: time.Now()},
+	)
+	if _, err := k2.encode("changeit"); err != nil {
+		t.Errorf("PKCS#12 rejected a\u03c2\u0301\u0300b beside A\u03a3\u0301\u0300B: %v", err)
+	}
+}
+
+// keytoolEntryAliases returns the alias keytool reports for each entry,
+// keyed by entry type and, for certificates, SHA-256 fingerprint.
+func keytoolEntryList(t *testing.T, data []byte) string {
+	t.Helper()
+	p := codecWrite(t, "list.p12", data)
+	out, err := runKeytool(t, "-list", "-v", "-keystore", p, "-storepass", "changeit")
+	if err != nil {
+		t.Fatalf("keytool -list: %v: %s", err, out)
+	}
+	return out
+}
+
+func TestKeystoreCodec_PKCS12FirstShroudedKeyWithoutID(t *testing.T) {
+	if _, err := exec.LookPath("keytool"); err != nil {
+		t.Skip("keytool not installed")
+	}
+	local := codecCert(t, "localcert.pem")
+	anon := opensslAnonymousPKCS12(t, local)
+	if anon == nil {
+		return
+	}
+	named := shroudedKeyBag(t)
+	unnamed := pkcs12StripBagAttributes(t, named)
+	for _, tc := range []struct {
+		name string
+		bags [][]byte
+		want string
+	}{
+		// Java admits the first shrouded key even without a localKeyId, so
+		// the unnamed key takes alias "1" and the cert gets "2".
+		{"unnamed key first", [][]byte{unnamed, named}, "2"},
+		// Java skips the later key without a localKeyId, so the cert is "1".
+		{"named key first", [][]byte{named, unnamed}, "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k, err := parseKeystore(anon, "changeit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			pkcs12InsertBags(t, k, tc.bags...) //nolint
+			before, err := k.encode("changeit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			k2, err := parseKeystore(before, "changeit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := k2.encode("changeit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, data := range [][]byte{before, after} {
+				list := keytoolEntryList(t, data)
+				if got := certAliasBySHA(t, data, local); got != tc.want {
+					t.Errorf("unnamed trusted cert loaded by keytool as %q, want %q\n%s", got, tc.want, list)
+				}
+				if !strings.Contains(list, "PrivateKeyEntry") {
+					t.Errorf("private key missing:\n%s", list)
+				}
+			}
+		})
 	}
 }

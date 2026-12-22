@@ -453,12 +453,21 @@ func finalSigma(runes []rune, i int) bool {
 // wordJoined reports whether Java's word breaker keeps a and b, two adjacent
 // characters, in the same word. Both must be characters that can sit inside a
 // word, and at least one must be a letter or digit, so that punctuation such
-// as "--" still separates words.
+// as "--" still separates words. Consecutive combining marks also stay in the
+// same word, so "A\u03a3\u0301\u0300B" lowercases to "a\u03c3\u0301\u0300b".
 func wordJoined(a, b rune) bool {
 	if !javaWordChar(a) || !javaWordChar(b) {
 		return false
 	}
-	return unicode.IsLetter(a) || unicode.IsDigit(a) || unicode.IsLetter(b) || unicode.IsDigit(b)
+	if unicode.IsLetter(a) || unicode.IsDigit(a) || unicode.IsLetter(b) || unicode.IsDigit(b) {
+		return true
+	}
+	return combiningMark(a) && combiningMark(b)
+}
+
+// combiningMark reports whether r is a nonspacing or enclosing combining mark.
+func combiningMark(r rune) bool {
+	return unicode.In(r, unicode.Mn, unicode.Me)
 }
 
 // javaWordChar reports whether r can occur inside a word of Java's English
@@ -1433,8 +1442,8 @@ type p12Slot struct {
 // writes that alias into the bag as its friendlyName.
 //
 // Only bags Java loads are listed. Java ignores plain keyBag bags, and it
-// skips a shrouded private-key bag without a localKeyId unless the file
-// holds exactly one shrouded private-key bag.
+// skips a shrouded private-key bag without a localKeyId unless it is the
+// first shrouded private-key bag in the file.
 func pkcs12Slots(k *parsedKeystore, layout *pkcs12Layout) ([]p12Slot, error) {
 	entryOf := map[string][]int{}
 	for i, e := range k.entries {
@@ -1442,18 +1451,12 @@ func pkcs12Slots(k *parsedKeystore, layout *pkcs12Layout) ([]p12Slot, error) {
 			entryOf[string(e.raw)] = append(entryOf[string(e.raw)], i)
 		}
 	}
-	privateKeys := 0
-	for _, b := range layout.bags {
-		var bag p12SafeBag
-		if _, err := asn1.Unmarshal(b.raw.FullBytes, &bag); err != nil {
-			return nil, err
-		}
-		if bag.ID.Equal(oidShroudedKeyBag) {
-			privateKeys++
-		}
-	}
 	var slots []p12Slot
 	counter := 0
+	// privateKeys counts the shrouded private-key bags seen so far, as Java
+	// does while loading, so the first such bag is admitted even without a
+	// localKeyId when later key bags follow it.
+	privateKeys := 0
 	for bi, b := range layout.bags {
 		var bag p12SafeBag
 		if _, err := asn1.Unmarshal(b.raw.FullBytes, &bag); err != nil {
@@ -1474,6 +1477,7 @@ func pkcs12Slots(k *parsedKeystore, layout *pkcs12Layout) ([]p12Slot, error) {
 			// the caller named an unnamed entry.
 			slot.named = e.aliasPresent || e.alias != ""
 		case bag.ID.Equal(oidShroudedKeyBag):
+			privateKeys++
 			if !pkcs12BagHasLocalKeyID(&bag) && privateKeys != 1 {
 				// Java skips this key bag before assigning an alias.
 				continue
