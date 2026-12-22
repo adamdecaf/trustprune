@@ -1,3 +1,4 @@
 *.golden text eol=lf
 pkg/allowlist/testdata/minisign/* text eol=lf
 pkg/store/testdata/chrome_root_store/* -text
+pkg/ccadb/testdata/*.csv text eol=lf

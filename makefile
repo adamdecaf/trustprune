@@ -110,7 +110,7 @@ $(BETTERLEAKS_BIN):
 	cp "$$tmp/betterleaks" "$@"; \
 	chmod +x "$@"
 
-.PHONY: generate allowlists denylists web-allowlist top1m-allowlist
+.PHONY: generate allowlists denylists web-allowlist top1m-allowlist update-ccadb ccadb-roots
 generate:
 	CGO_ENABLED=0 go run pkg/allowlist/blocklist_gen.go -file pkg/allowlist/testdata/chromium-ssl-blocklist.tar.gz -commit 1acdbf06cfb80e82bfc7371c508c85088425b9d7 -date 2026-10-21T17:46:56Z
 	CGO_ENABLED=0 go run pkg/allowlist/mozilla_blocklist_gen.go
@@ -154,6 +154,20 @@ denylists:
 # It does not download.
 allowlists:
 	CGO_ENABLED=0 go run pkg/allowlist/mozilla_allowlist_gen.go -file testdata/certdata.txt.gz -out docs/downloads/allowlists/mozilla-included.yaml
+
+# ccadb-roots rewrites pkg/ccadb/zz_generated_roots.go, the CCADB
+# included-root metadata table (owner and Geographic Focus per root SHA-256),
+# from the checked-in snapshot
+# pkg/ccadb/testdata/ccadb-included-ca-certificates.csv
+# (CCADB Mozilla Included CA Certificate Report). It does not download.
+ccadb-roots:
+	CGO_ENABLED=0 go run pkg/ccadb/gen/roots_gen.go -file pkg/ccadb/testdata/ccadb-included-ca-certificates.csv -out pkg/ccadb/zz_generated_roots.go
+
+# update-ccadb downloads the current CCADB Mozilla Included CA Certificate
+# Report, replaces the checked-in snapshot, and rewrites the embedded table.
+# It dials the network and is not part of make generate, which stays offline.
+update-ccadb:
+	CGO_ENABLED=0 go run pkg/ccadb/gen/roots_gen.go -fetch -out pkg/ccadb/zz_generated_roots.go
 
 # web-allowlist writes the top-sites web baseline. It dials the network and
 # is not part of make allowlists or make generate, which stay offline.
