@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -40,7 +41,9 @@ import (
 //
 // An external file only adds entries. The compiled-in data is always part
 // of the active set, so a signed file can never remove a compiled-in
-// distrust, and an old signed file that is replayed cannot undo a later one.
+// distrust. Entries from other external files are not kept: each load
+// builds fresh external state, and SetActiveBlocklistData replaces the
+// active value.
 // Unsigned, unverified, unreadable, or malformed data is never applied: the
 // loader keeps the compiled-in data and returns a WARNING.
 
@@ -419,11 +422,19 @@ func readBlocklistRef(ref, kind string, max int64, fo FetchOptions) ([]byte, err
 }
 
 // defaultBlocklistSignatureRef is ref + ".minisig". For a URL the suffix is
-// added to the path, before any query.
+// added to the parsed URL path, so the host, port, and query are kept. An
+// empty path is treated as "/", and a trailing "/" is kept.
 func defaultBlocklistSignatureRef(ref string) string {
 	if remote, err := refKindIsURL(ref, "blocklist data"); err == nil && remote {
-		if i := strings.IndexAny(ref, "?#"); i >= 0 {
-			return ref[:i] + ".minisig" + ref[i:]
+		if u, err := url.Parse(ref); err == nil {
+			if u.Path == "" {
+				u.Path = "/"
+			}
+			u.Path += ".minisig"
+			if u.RawPath != "" {
+				u.RawPath += ".minisig"
+			}
+			return u.String()
 		}
 	}
 	return ref + ".minisig"

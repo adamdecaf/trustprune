@@ -501,11 +501,20 @@ func TestLoadBlocklistData_HTTPS(t *testing.T) {
 
 func TestDefaultBlocklistSignatureRef(t *testing.T) {
 	cases := map[string]string{
-		"/tmp/b.json":                     "/tmp/b.json.minisig",
-		"https://example.com/b.json":      "https://example.com/b.json.minisig",
-		"https://example.com/b.json?v=1":  "https://example.com/b.json.minisig?v=1",
-		"https://example.com/b.json#frag": "https://example.com/b.json.minisig#frag",
-		`C:\data\b.json`:                  `C:\data\b.json.minisig`,
+		"/tmp/b.json":                        "/tmp/b.json.minisig",
+		"blocklist.json":                     "blocklist.json.minisig",
+		`C:\data\b.json`:                     `C:\data\b.json.minisig`,
+		"https://example.com/blocklist.json": "https://example.com/blocklist.json.minisig",
+		"https://example.com":                "https://example.com/.minisig",
+		"https://example.com:8443":           "https://example.com:8443/.minisig",
+		"https://example.com?v=1":            "https://example.com/.minisig?v=1",
+		"https://example.com:8443?v=1":       "https://example.com:8443/.minisig?v=1",
+		"https://example.com/data.json?v=1":  "https://example.com/data.json.minisig?v=1",
+		"https://example.com/dir/":           "https://example.com/dir/.minisig",
+		"https://example.com/":               "https://example.com/.minisig",
+		"https://example.com/b.json#frag":    "https://example.com/b.json.minisig#frag",
+		"https://user@example.com/b.json":    "https://user@example.com/b.json.minisig",
+		"https://example.com/a%20b.json":     "https://example.com/a%20b.json.minisig",
 	}
 	for in, want := range cases {
 		if got := defaultBlocklistSignatureRef(in); got != want {
