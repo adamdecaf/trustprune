@@ -399,6 +399,28 @@ func TestCountriesInFocusWordBoundary(t *testing.T) {
 // TestOfflineRegenerationKeepsSnapshotTime checks that regenerating the table
 // from the checked-in snapshot does not move snapshotFetchedAt forward, so the
 // freshness test still sees the age of the downloaded report.
+// genResult runs the generator offline (-file snapshot, no -fetch) with -out
+// set to out and -date set to date, and returns its combined output.
+func genResult(t *testing.T, goTool, out, date string) ([]byte, error) {
+	t.Helper()
+	snapshot := filepath.Join("testdata", "ccadb-included-ca-certificates.csv")
+	cmd := exec.Command(goTool, "run", filepath.Join("gen", "roots_gen.go"), "-file", snapshot, "-out", out, "-date", date) //nolint:gosec // G204: fixed generator command with test-controlled paths
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	return cmd.CombinedOutput()
+}
+
+func readGenerated(t *testing.T, path string) string {
+	t.Helper()
+	src, err := os.ReadFile(path) //nolint:gosec // G304: path is inside t.TempDir() or the package directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(src)
+}
+
+// TestOfflineRegenerationKeepsSnapshotTime checks that regenerating the table
+// from the checked-in snapshot does not move snapshotFetchedAt forward, so the
+// freshness test still sees the age of the downloaded report.
 func TestOfflineRegenerationKeepsSnapshotTime(t *testing.T) {
 	goTool, err := exec.LookPath("go")
 	if err != nil {
@@ -406,30 +428,25 @@ func TestOfflineRegenerationKeepsSnapshotTime(t *testing.T) {
 	}
 	dir := t.TempDir()
 	out := filepath.Join(dir, "zz_generated_roots.go")
-	snapshot := filepath.Join("testdata", "ccadb-included-ca-certificates.csv")
-	run := func(date string) string {
-		t.Helper()
-		cmd := exec.Command(goTool, "run", filepath.Join("gen", "roots_gen.go"), "-file", snapshot, "-out", out, "-date", date)
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-		if b, err := cmd.CombinedOutput(); err != nil {
+	// Start from an output that already records a snapshot retrieval time.
+	if err := os.WriteFile(out, []byte(readGenerated(t, "zz_generated_roots.go")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := `snapshotFetchedAt = "` + SnapshotFetchedAt().Format(time.RFC3339) + `"`
+	if !strings.Contains(readGenerated(t, out), want) {
+		t.Fatalf("starting output is missing %s", want)
+	}
+	for _, date := range []string{"2020-01-01T00:00:00Z", "2026-12-22T00:00:00Z"} {
+		if b, err := genResult(t, goTool, out, date); err != nil {
 			t.Fatalf("generator: %v\n%s", err, b)
 		}
-		src, err := os.ReadFile(out) //nolint:gosec // G304: path is inside t.TempDir()
-		if err != nil {
-			t.Fatal(err)
+		src := readGenerated(t, out)
+		if !strings.Contains(src, `generatedAt = "`+date+`"`) {
+			t.Errorf("offline regeneration did not set generatedAt to %s", date)
 		}
-		return string(src)
-	}
-	first := run("2020-01-01T00:00:00Z")
-	if !strings.Contains(first, `snapshotFetchedAt = "2020-01-01T00:00:00Z"`) {
-		t.Fatalf("first generation did not record the fetch time:\n%s", first)
-	}
-	second := run("2026-12-22T00:00:00Z")
-	if !strings.Contains(second, `generatedAt = "2026-12-22T00:00:00Z"`) {
-		t.Errorf("offline regeneration did not update generatedAt")
-	}
-	if !strings.Contains(second, `snapshotFetchedAt = "2020-01-01T00:00:00Z"`) {
-		t.Errorf("offline regeneration changed snapshotFetchedAt:\n%s", second)
+		if !strings.Contains(src, want) {
+			t.Errorf("offline regeneration changed snapshotFetchedAt:\n%s", src)
+		}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -437,5 +454,48 @@ func TestOfflineRegenerationKeepsSnapshotTime(t *testing.T) {
 	}
 	if len(entries) != 1 {
 		t.Errorf("generator left temporary files: %v", entries)
+	}
+}
+
+// TestOfflineRegenerationNeedsSnapshotTime checks that offline generation
+// fails, instead of stamping the generation time, when the previous
+// snapshotFetchedAt cannot be read.
+func TestOfflineRegenerationNeedsSnapshotTime(t *testing.T) {
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go tool not on PATH")
+	}
+	cases := map[string]struct {
+		seed   string
+		exists bool
+	}{
+		"missing output file": {},
+		"missing constant":    {seed: "package ccadb\n", exists: true},
+		"empty constant":      {seed: "package ccadb\n\nconst snapshotFetchedAt = \"\"\n", exists: true},
+		"invalid constant":    {seed: "package ccadb\n\nconst snapshotFetchedAt = \"yesterday\"\n", exists: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "zz_generated_roots.go")
+			if tc.exists {
+				if err := os.WriteFile(out, []byte(tc.seed), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b, err := genResult(t, goTool, out, "2026-12-22T00:00:00Z")
+			if err == nil {
+				t.Fatalf("offline generation succeeded without a previous snapshotFetchedAt:\n%s", b)
+			}
+			if !strings.Contains(string(b), "offline generation needs the snapshot retrieval time") {
+				t.Errorf("unexpected error output:\n%s", b)
+			}
+			if tc.exists {
+				if got := readGenerated(t, out); got != tc.seed {
+					t.Errorf("failed generation changed the output:\n%s", got)
+				}
+			} else if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Errorf("failed generation created %s", out)
+			}
+		})
 	}
 }

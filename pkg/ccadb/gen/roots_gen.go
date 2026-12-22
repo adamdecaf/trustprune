@@ -98,15 +98,16 @@ func main() {
 
 	// The snapshot retrieval time changes only when -fetch downloads a new
 	// report. Offline regeneration carries the previous value forward.
+	// Without -fetch the retrieval time must come from the existing table.
+	// Falling back to the generation time would make an old snapshot look
+	// fresh, so offline generation fails when that value is unavailable.
 	fetched := when
 	if !*fetchFlag {
 		prev, err := previousSnapshotFetchedAt(*outFlag)
 		if err != nil {
-			log.Fatalf("error reading snapshot retrieval time from %s: %v", *outFlag, err)
+			log.Fatalf("offline generation needs the snapshot retrieval time from %s: %v; restore that file from version control, or run with -fetch to download the report again", *outFlag, err)
 		}
-		if !prev.IsZero() {
-			fetched = prev
-		}
+		fetched = prev
 	}
 
 	sum := sha256.Sum256(bytes.ReplaceAll(body, []byte("\r\n"), []byte("\n")))
@@ -209,19 +210,19 @@ var generatedRoots = map[string]generatedRoot{
 var snapshotFetchedAtRE = regexp.MustCompile(`(?m)^const snapshotFetchedAt = "([^"]*)"`)
 
 // previousSnapshotFetchedAt returns the snapshotFetchedAt constant in the
-// existing generated file at path. It returns the zero time when the file
-// does not exist or has no such constant.
+// existing generated file at path. It returns an error when the file does
+// not exist, the constant is missing or empty, or the value is not RFC 3339.
 func previousSnapshotFetchedAt(path string) (time.Time, error) {
 	src, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return time.Time{}, nil
-	}
 	if err != nil {
 		return time.Time{}, err
 	}
 	m := snapshotFetchedAtRE.FindSubmatch(src)
 	if m == nil {
-		return time.Time{}, nil
+		return time.Time{}, errors.New("no snapshotFetchedAt constant")
+	}
+	if len(m[1]) == 0 {
+		return time.Time{}, errors.New("empty snapshotFetchedAt constant")
 	}
 	t, err := time.Parse(time.RFC3339, string(m[1]))
 	if err != nil {
