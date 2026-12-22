@@ -18,7 +18,7 @@ nav_order: 12
 {:toc}
 </details>
 
-trustprune is open source under the [Apache License 2.0](https://github.com/adamdecaf/trustprune/blob/master/LICENSE), and anyone can use it to list, back up, allowlist, and restore CA trust stores. Teams that want help planning or carrying out those changes across a fleet can contact us directly.
+trustprune is open source under the [GNU General Public License v3.0 (GPLv3)](https://github.com/adamdecaf/trustprune/blob/master/LICENSE), and anyone can use it to list, back up, allowlist, and restore CA trust stores. Teams that want help planning or carrying out those changes across a fleet can contact us directly.
 
 **Email: [support@trustprune.com](mailto:support@trustprune.com)**
 

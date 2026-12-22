@@ -1,10 +1,11 @@
 // Copyright 2026 Adam Shannon
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
 // You may obtain a copy of the License at
 //
-//     http://www.apache.org/licenses/LICENSE-2.0
+//     https://www.gnu.org/licenses/gpl-3.0.html
 //
 // Unless required by applicable law or agreed to in writing, software
 // distributed under the License is distributed on an "AS IS" BASIS,
@@ -32,7 +33,7 @@ import (
 // which is licensed under MPL-2.0. That package is not imported. Current
 // releases of the module no longer contain it, and the last revision that
 // does sets go 1.14 and pulls a large module graph, including cgo packages.
-// This file is original Apache-2.0 code; the upstream sources were not copied.
+// This file is original GPL-3.0-only code; the upstream sources were not copied.
 //
 // A certificate is trusted for TLS when a matching CKO_NSS_TRUST object sets
 // CKA_TRUST_SERVER_AUTH to CKT_NSS_TRUSTED_DELEGATOR. It is not trusted when

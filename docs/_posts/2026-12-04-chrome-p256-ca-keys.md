@@ -56,4 +56,4 @@ Do not strip Amazon Root CA 3, GlobalSign ECC Root CA - R4, or e-Szigno Root CA 
 - [Platforms](https://trustprune.com/platforms.html#chrome-root-store-macos-and-windows), including the Chrome Root Store snapshot
 - [Allowlists](https://trustprune.com/allowlists.html) and the Mozilla included-root baseline
 
-Changing CA trust stores can break TLS, cut off access and reduce security, so back up first and proceed at your own risk. trustprune is provided as is, with no warranty, under the Apache License 2.0, and its authors and contributors accept no liability.
+Changing CA trust stores can break TLS, cut off access and reduce security, so back up first and proceed at your own risk. trustprune is provided as is, with no warranty, under the GNU General Public License v3.0 (GPLv3), and its authors and contributors accept no liability.
