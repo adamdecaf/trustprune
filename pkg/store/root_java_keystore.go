@@ -30,9 +30,13 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
+
+	"github.com/adamdecaf/trustprune/pkg/certutil"
 )
 
 // keystoreEntry is one trusted certificate entry of a Java keystore.
@@ -126,7 +130,9 @@ type jksReader struct {
 }
 
 func (r *jksReader) need(n int) error {
-	if n < 0 || r.off+n > len(r.b) {
+	// Compare against the remaining bytes instead of r.off+n, which can
+	// overflow on 32-bit builds for a declared length near 2^31.
+	if n < 0 || n > len(r.b)-r.off {
 		return errors.New("truncated JKS keystore")
 	}
 	return nil
@@ -168,7 +174,60 @@ func (r *jksReader) utf() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return string(b), nil
+	return decodeJKSModifiedUTF8(b)
+}
+
+// decodeJKSModifiedUTF8 decodes Java modified UTF-8, the encoding JKS uses
+// for strings: U+0000 is C0 80, and supplementary characters are written as
+// a surrogate pair with each surrogate in three bytes.
+func decodeJKSModifiedUTF8(b []byte) (string, error) {
+	bad := errors.New("invalid modified UTF-8 in JKS keystore")
+	units := make([]uint16, 0, len(b))
+	for i := 0; i < len(b); {
+		c := b[i]
+		switch {
+		case c >= 0x01 && c <= 0x7f:
+			units = append(units, uint16(c))
+			i++
+		case c&0xe0 == 0xc0:
+			if i+1 >= len(b) || b[i+1]&0xc0 != 0x80 {
+				return "", bad
+			}
+			u := uint16(c&0x1f)<<6 | uint16(b[i+1]&0x3f)
+			if u != 0 && u < 0x80 {
+				return "", bad
+			}
+			units = append(units, u)
+			i += 2
+		case c&0xf0 == 0xe0:
+			if i+2 >= len(b) || b[i+1]&0xc0 != 0x80 || b[i+2]&0xc0 != 0x80 {
+				return "", bad
+			}
+			u := uint16(c&0x0f)<<12 | uint16(b[i+1]&0x3f)<<6 | uint16(b[i+2]&0x3f)
+			if u < 0x800 {
+				return "", bad
+			}
+			units = append(units, u)
+			i += 3
+		default:
+			// 0x00, four-byte sequences, and stray continuation bytes are
+			// not valid modified UTF-8.
+			return "", bad
+		}
+	}
+	return string(utf16.Decode(units)), nil
+}
+
+// appendJKSModifiedUTF8Unit appends one UTF-16 code unit in modified UTF-8.
+func appendJKSModifiedUTF8Unit(out []byte, c uint16) []byte {
+	switch {
+	case c >= 0x0001 && c <= 0x007f:
+		return append(out, byte(c))
+	case c <= 0x07ff:
+		return append(out, byte(0xc0|c>>6), byte(0x80|c&0x3f)) //nolint:gosec // modified UTF-8 prefix bits
+	default:
+		return append(out, byte(0xe0|c>>12), byte(0x80|(c>>6)&0x3f), byte(0x80|c&0x3f)) //nolint:gosec // modified UTF-8 prefix bits
+	}
 }
 
 // jksPasswordBytes encodes the password as UTF-16BE, as JKS does.
@@ -232,7 +291,7 @@ func parseJKS(data []byte, password string) (*parsedKeystore, error) {
 			if certType != "X.509" {
 				return nil, fmt.Errorf("unsupported JKS certificate type %q", certType)
 			}
-			cert, err := x509.ParseCertificate(der)
+			cert, err := certutil.ParseCertificate(der)
 			if err != nil {
 				return nil, fmt.Errorf("JKS entry %q: %w", alias, err)
 			}
@@ -284,32 +343,59 @@ func parseJKS(data []byte, password string) (*parsedKeystore, error) {
 	return k, nil
 }
 
-func jksUTF(s string) []byte {
-	out := make([]byte, 2, 2+len(s))
-	binary.BigEndian.PutUint16(out, uint16(len(s))) //nolint:gosec // alias length fits
-	return append(out, s...)
+// jksUTF encodes s as a JKS modified UTF-8 string with its 2-byte length.
+func jksUTF(s string) ([]byte, error) {
+	var enc []byte
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			return nil, errors.New("JKS string is not valid UTF-8")
+		}
+		if r > 0xffff {
+			r1, r2 := utf16.EncodeRune(r)
+			enc = appendJKSModifiedUTF8Unit(enc, uint16(r1)) //nolint:gosec // surrogate fits in 16 bits
+			enc = appendJKSModifiedUTF8Unit(enc, uint16(r2)) //nolint:gosec // surrogate fits in 16 bits
+		} else {
+			enc = appendJKSModifiedUTF8Unit(enc, uint16(r)) //nolint:gosec // BMP rune fits in 16 bits
+		}
+		i += size
+	}
+	if len(enc) > math.MaxUint16 {
+		return nil, fmt.Errorf("JKS string is %d bytes, maximum is %d", len(enc), math.MaxUint16)
+	}
+	out := make([]byte, 2, 2+len(enc))
+	binary.BigEndian.PutUint16(out, uint16(len(enc))) //nolint:gosec // length checked above
+	return append(out, enc...), nil
 }
 
-func encodeJKSEntry(e keystoreEntry, version uint32) []byte {
+func encodeJKSEntry(e keystoreEntry, version uint32) ([]byte, error) {
 	if e.raw != nil {
-		return e.raw
+		return e.raw, nil
 	}
 	out := make([]byte, 4)
 	binary.BigEndian.PutUint32(out, jksTagTrustedCert)
 	// JKS stores aliases in lower case, and keytool looks entries up by the
 	// lower-cased alias, so an alias with upper-case letters would be listed
 	// in the entry count but reported as missing.
-	out = append(out, jksUTF(strings.ToLower(e.alias))...)
+	alias, err := jksUTF(strings.ToLower(e.alias))
+	if err != nil {
+		return nil, fmt.Errorf("JKS alias %q: %w", e.alias, err)
+	}
+	out = append(out, alias...)
 	ts := make([]byte, 8)
 	binary.BigEndian.PutUint64(ts, uint64(e.when.UnixMilli())) //nolint:gosec // timestamp bits
 	out = append(out, ts...)
 	if version == 2 {
-		out = append(out, jksUTF("X.509")...)
+		certType, err := jksUTF("X.509")
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, certType...)
 	}
 	n := make([]byte, 4)
 	binary.BigEndian.PutUint32(n, uint32(len(e.cert.Raw))) //nolint:gosec // certificate length fits
 	out = append(out, n...)
-	return append(out, e.cert.Raw...)
+	return append(out, e.cert.Raw...), nil
 }
 
 func encodeJKS(k *parsedKeystore, password string) ([]byte, error) {
@@ -342,13 +428,21 @@ func encodeJKS(k *parsedKeystore, password string) ([]byte, error) {
 		if slot.idx >= len(k.entries) || removedEntries[slot.idx] {
 			continue
 		}
-		out = append(out, encodeJKSEntry(k.entries[slot.idx], version)...)
+		entry, err := encodeJKSEntry(k.entries[slot.idx], version)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entry...)
 		written[slot.idx] = true
 	}
 	// New entries go at the end.
 	for i, e := range k.entries {
 		if !written[i] && e.cert != nil {
-			out = append(out, encodeJKSEntry(e, version)...)
+			entry, err := encodeJKSEntry(e, version)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, entry...)
 		}
 	}
 	h := sha1.New() //nolint:gosec // JKS integrity uses SHA-1 by definition
@@ -443,6 +537,10 @@ type p12RawBag struct {
 	item int
 	raw  asn1.RawValue
 	cert bool
+	// modeled is set when the bag became a trusted certificate entry, so a
+	// rewrite drops it only if that entry was removed. Certificate bags the
+	// parser did not model (non-X.509 or untrusted chain bags) are kept.
+	modeled bool
 }
 
 func bmpPassword(password string) []byte {
@@ -628,11 +726,12 @@ func decryptSafeContents(alg pkixAlgorithm, encrypted []byte, password string) (
 		if kdf.Iterations <= 0 || kdf.Iterations > pkcs12MaxIterations {
 			return nil, errors.New("invalid PBKDF2 iteration count")
 		}
-		keyLen := 32
-		if kdf.KeyLength > 0 {
-			keyLen = kdf.KeyLength
+		// AES-256-CBC needs a 32-byte key. Reject any other declared length
+		// before deriving, so a huge KeyLength cannot force a huge allocation.
+		if kdf.KeyLength != 0 && kdf.KeyLength != 32 {
+			return nil, fmt.Errorf("invalid PBKDF2 key length %d for AES-256-CBC", kdf.KeyLength)
 		}
-		key := pkcs12PBKDF2(newHash, []byte(password), kdf.Salt, kdf.Iterations, keyLen)
+		key := pkcs12PBKDF2(newHash, []byte(password), kdf.Salt, kdf.Iterations, 32)
 		block, err := aes.NewCipher(key)
 		if err != nil {
 			return nil, err
@@ -784,7 +883,7 @@ func parsePKCS12(data []byte, password string) (*parsedKeystore, error) {
 			if err != nil {
 				return nil, err
 			}
-			cert, err := x509.ParseCertificate(der.Bytes)
+			cert, err := certutil.ParseCertificate(der.Bytes)
 			if err != nil {
 				return nil, fmt.Errorf("PKCS#12 certificate bag: %w", err)
 			}
@@ -804,6 +903,7 @@ func parsePKCS12(data []byte, password string) (*parsedKeystore, error) {
 				continue
 			}
 			k.entries = append(k.entries, keystoreEntry{alias: alias, cert: cert, raw: rb.FullBytes})
+			layout.bags[len(layout.bags)-1].modeled = true
 		}
 	}
 	return k, nil
@@ -934,16 +1034,17 @@ func encodePKCS12(k *parsedKeystore, password string) ([]byte, error) {
 			foundCertItem = true
 		}
 		if b.cert && b.raw.FullBytes != nil {
-			// Certificate bags without the trusted usage attribute belong to
-			// key entries and are kept.
-			if isTrustedBag(b.raw.FullBytes) && !kept[string(b.raw.FullBytes)] {
+			// Only trusted certificate entries the parser modeled can be
+			// removed. Other certificate bags (key chain bags and non-X.509
+			// bags) are kept unchanged.
+			if b.modeled && !kept[string(b.raw.FullBytes)] {
 				continue
 			}
 		}
 		items[b.item] = append(items[b.item], b.raw.FullBytes...)
 	}
 	for _, e := range k.entries {
-		if e.raw == nil {
+		if e.raw == nil && e.cert != nil {
 			items[certItem] = append(items[certItem], pkcs12CertBag(e)...)
 		}
 	}
@@ -992,19 +1093,6 @@ func encodePKCS12(k *parsedKeystore, password string) ([]byte, error) {
 		pfxBody = append(pfxBody, derSeq(derSeq(alg, derOctet(mac)), derOctet(salt), derInt(iterations))...)
 	}
 	return derSeq(pfxBody), nil
-}
-
-func isTrustedBag(raw []byte) bool {
-	var bag p12SafeBag
-	if _, err := asn1.Unmarshal(raw, &bag); err != nil {
-		return false
-	}
-	for _, a := range bag.Attributes {
-		if a.ID.Equal(oidTrustedUsage) {
-			return true
-		}
-	}
-	return false
 }
 
 // decodePKCS12Name decodes a BMPString or UTF8String attribute value.
@@ -1074,9 +1162,8 @@ func encryptSafeContents(alg pkixAlgorithm, plain []byte, password string) ([]by
 		case "1.2.840.113549.2.11":
 			newHash = sha512.New
 		}
-		keyLen := 32
-		if kdf.KeyLength > 0 {
-			keyLen = kdf.KeyLength
+		if kdf.KeyLength != 0 && kdf.KeyLength != 32 {
+			return nil, nil, fmt.Errorf("invalid PBKDF2 key length %d for AES-256-CBC", kdf.KeyLength)
 		}
 		salt := make([]byte, 20)
 		iv := make([]byte, aes.BlockSize)
@@ -1086,7 +1173,7 @@ func encryptSafeContents(alg pkixAlgorithm, plain []byte, password string) ([]by
 		if _, err := rand.Read(iv); err != nil {
 			return nil, nil, err
 		}
-		key := pkcs12PBKDF2(newHash, []byte(password), salt, kdf.Iterations, keyLen)
+		key := pkcs12PBKDF2(newHash, []byte(password), salt, kdf.Iterations, 32)
 		block, err := aes.NewCipher(key)
 		if err != nil {
 			return nil, nil, err
