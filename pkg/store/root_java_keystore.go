@@ -398,10 +398,62 @@ func encodeJKSEntry(e keystoreEntry, version uint32) ([]byte, error) {
 	return append(out, e.cert.Raw...), nil
 }
 
+// jksOtherAlias reads the alias of a preserved non-certificate JKS entry.
+// The alias is a modified UTF-8 string right after the 4-byte entry tag, so
+// it can be read without decrypting the entry's key.
+func jksOtherAlias(raw []byte) (string, error) {
+	r := &jksReader{b: raw}
+	if _, err := r.u32(); err != nil {
+		return "", err
+	}
+	return r.utf()
+}
+
+// checkJKSAliases rejects a keystore in which two written entries share an
+// alias after Java's lower-casing, counting preserved private-key entries.
+// Java looks entries up by alias, so it could not address both entries.
+func checkJKSAliases(k *parsedKeystore) error {
+	seen := map[string]string{}
+	add := func(alias string) error {
+		if alias == "" {
+			// Bags without a friendly name, such as those written by
+			// openssl, have no alias to collide on.
+			return nil
+		}
+		key := strings.ToLower(alias)
+		if prev, ok := seen[key]; ok {
+			return fmt.Errorf("JKS alias %q is already used by entry %q", alias, prev)
+		}
+		seen[key] = alias
+		return nil
+	}
+	for _, raw := range k.others {
+		alias, err := jksOtherAlias(raw)
+		if err != nil {
+			return fmt.Errorf("JKS private-key entry alias: %w", err)
+		}
+		if err := add(alias); err != nil {
+			return err
+		}
+	}
+	for _, e := range k.entries {
+		if e.cert == nil {
+			continue
+		}
+		if err := add(e.alias); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func encodeJKS(k *parsedKeystore, password string) ([]byte, error) {
 	version := k.version
 	if version == 0 {
 		version = 2
+	}
+	if err := checkJKSAliases(k); err != nil {
+		return nil, err
 	}
 	out := make([]byte, 12)
 	binary.BigEndian.PutUint32(out, 0xfeedfeed)
@@ -455,22 +507,25 @@ func encodeJKS(k *parsedKeystore, password string) ([]byte, error) {
 // ------------------------------------------------------------ PKCS#12
 
 var (
-	oidData          = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 1}
-	oidEncryptedData = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 6}
-	oidCertBag       = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 12, 10, 1, 3}
-	oidX509Cert      = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 22, 1}
-	oidFriendlyName  = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 20}
-	oidTrustedUsage  = asn1.ObjectIdentifier{2, 16, 840, 1, 113894, 746875, 1, 1}
-	oidAnyUsage      = asn1.ObjectIdentifier{2, 5, 29, 37, 0}
-	oidPBES2         = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 5, 13}
-	oidPBKDF2        = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 5, 12}
-	oidPBES1SHA1DES3 = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 12, 1, 3}
-	oidPBES1SHA1RC2  = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 12, 1, 6}
-	oidAES256CBC     = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 1, 42}
-	oidSHA1          = asn1.ObjectIdentifier{1, 3, 14, 3, 2, 26}
-	oidSHA256        = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}
-	oidSHA384        = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 2}
-	oidSHA512        = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 3}
+	oidData           = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 1}
+	oidEncryptedData  = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 6}
+	oidCertBag        = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 12, 10, 1, 3}
+	oidX509Cert       = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 22, 1}
+	oidFriendlyName   = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 20}
+	oidTrustedUsage   = asn1.ObjectIdentifier{2, 16, 840, 1, 113894, 746875, 1, 1}
+	oidAnyUsage       = asn1.ObjectIdentifier{2, 5, 29, 37, 0}
+	oidKeyBag         = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 12, 10, 1, 1}
+	oidShroudedKeyBag = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 12, 10, 1, 2}
+	oidSecretBag      = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 12, 10, 1, 5}
+	oidPBES2          = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 5, 13}
+	oidPBKDF2         = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 5, 12}
+	oidPBES1SHA1DES3  = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 12, 1, 3}
+	oidPBES1SHA1RC2   = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 12, 1, 6}
+	oidAES256CBC      = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 1, 42}
+	oidSHA1           = asn1.ObjectIdentifier{1, 3, 14, 3, 2, 26}
+	oidSHA256         = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}
+	oidSHA384         = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 2}
+	oidSHA512         = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 3}
 )
 
 const pkcs12MaxIterations = 1 << 22
@@ -1010,6 +1065,76 @@ func pkcs12CertBag(e keystoreEntry) []byte {
 	return derSeq(derOID(oidCertBag), derExplicit0(certBag), attrs)
 }
 
+// pkcs12BagAlias returns the friendlyName attribute of a bag, if it has one.
+func pkcs12BagAlias(raw []byte) (string, bool) {
+	var bag p12SafeBag
+	if _, err := asn1.Unmarshal(raw, &bag); err != nil {
+		return "", false
+	}
+	for _, a := range bag.Attributes {
+		if a.ID.Equal(oidFriendlyName) {
+			return decodePKCS12Name(a.Value.Bytes), true
+		}
+	}
+	return "", false
+}
+
+// checkPKCS12Aliases rejects a keystore in which two written entries share
+// a friendly name after lower-casing: trusted certificate entries, and
+// preserved key and secret-key bags. Certificate bags in a key entry's
+// chain carry the key's friendly name and are not separate entries, so
+// they are not counted.
+func checkPKCS12Aliases(k *parsedKeystore, layout *pkcs12Layout, kept map[string]bool) error {
+	seen := map[string]string{}
+	add := func(alias string) error {
+		if alias == "" {
+			// Bags without a friendly name, such as those written by
+			// openssl, have no alias to collide on.
+			return nil
+		}
+		key := strings.ToLower(alias)
+		if prev, ok := seen[key]; ok {
+			return fmt.Errorf("PKCS#12 alias %q is already used by entry %q", alias, prev)
+		}
+		seen[key] = alias
+		return nil
+	}
+	for _, b := range layout.bags {
+		var bag p12SafeBag
+		if _, err := asn1.Unmarshal(b.raw.FullBytes, &bag); err != nil {
+			return err
+		}
+		switch {
+		case b.modeled:
+			if !kept[string(b.raw.FullBytes)] {
+				continue
+			}
+			for _, e := range k.entries {
+				if e.raw != nil && string(e.raw) == string(b.raw.FullBytes) {
+					if err := add(e.alias); err != nil {
+						return err
+					}
+					break
+				}
+			}
+		case bag.ID.Equal(oidKeyBag) || bag.ID.Equal(oidShroudedKeyBag) || bag.ID.Equal(oidSecretBag):
+			if alias, ok := pkcs12BagAlias(b.raw.FullBytes); ok {
+				if err := add(alias); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for _, e := range k.entries {
+		if e.raw == nil && e.cert != nil {
+			if err := add(e.alias); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // encodePKCS12 rewrites the keystore, keeping the original layout: bags of
 // removed entries are dropped, new entries are appended to the item that
 // held certificate bags (or the first item), and each item is re-encrypted
@@ -1024,6 +1149,9 @@ func encodePKCS12(k *parsedKeystore, password string) ([]byte, error) {
 		if e.raw != nil && e.cert != nil {
 			kept[string(e.raw)] = true
 		}
+	}
+	if err := checkPKCS12Aliases(k, layout, kept); err != nil {
+		return nil, err
 	}
 	items := make([][]byte, len(layout.contents))
 	certItem := 0
