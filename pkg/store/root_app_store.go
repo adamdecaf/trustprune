@@ -198,10 +198,6 @@ func (s offlineOpenSSLStore) GetLatestBackup() (string, error) {
 
 func (s offlineOpenSSLStore) closeRoot() error { return s.root.Close() }
 
-func (offlineOpenSSLStore) Add([]*x509.Certificate) error    { return errRootWriteNotSupported }
-func (offlineOpenSSLStore) Remove(allowlist.Allowlist) error { return errRootWriteNotSupported }
-func (offlineOpenSSLStore) Restore(string) error             { return errRootWriteNotSupported }
-
 func (s offlineFileStore) GetInfo() *Info {
 	return &Info{Name: s.label + "-root", Path: s.root.abs(s.path)}
 }

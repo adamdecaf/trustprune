@@ -26,13 +26,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 	"github.com/adamdecaf/trustprune/pkg/file"
 )
 
 var (
-	errRootWriteNotSupported = errors.New("write operations are not yet supported with --root (currently supported for list and backup)")
+	errRootWriteNotSupported = errors.New("write operations are not yet supported with --root for this store (currently supported for the Linux platform store and openssl)")
 
 	offlineOpenSSLPaths = []string{
 		"/etc/ssl/certs/ca-certificates.crt", // Debian/Ubuntu/Alpine
@@ -125,7 +124,45 @@ func platformInOpenRoot(o *offlineRoot) (Store, error) {
 		}
 		return s, nil
 	}
+	// A Debian/Ubuntu/Alpine root whose bundle is missing, for example
+	// after an interrupted rebuild removed a dangling bundle symlink
+	// before publishing the new bundle, can still be opened when its
+	// certificate directory and CA source directory exist, so a retry can
+	// recreate the bundle.
+	if s, ok := o.debianStoreWithoutBundle(); ok {
+		return s, nil
+	}
 	return nil, storeNotFound("linux", "CA bundle", o.path, "no known Linux CA store layout found in root")
+}
+
+// debianStoreWithoutBundle returns a Debian-style offline store for a root
+// with no readable bundle, when /etc/ssl/certs and
+// /usr/share/ca-certificates are directories and the root has no p11-kit
+// layout.
+func (o *offlineRoot) debianStoreWithoutBundle() (offlineLinuxStore, bool) {
+	isDir := func(guest string) (string, bool) {
+		rel, err := o.resolve(guest)
+		if err != nil {
+			return "", false
+		}
+		st, err := o.root.Stat(rel)
+		return rel, err == nil && st.IsDir()
+	}
+	for _, p11 := range []string{"/etc/pki/ca-trust", "/etc/ca-certificates"} {
+		if _, ok := isDir(p11); ok {
+			return offlineLinuxStore{}, false
+		}
+	}
+	etcRel, ok := isDir("/" + debianEtcCertDir)
+	if !ok {
+		return offlineLinuxStore{}, false
+	}
+	dirRel, ok := isDir("/" + debianCertsDir)
+	if !ok {
+		return offlineLinuxStore{}, false
+	}
+	allRel := path.Join(etcRel, debianBundleName)
+	return offlineLinuxStore{root: o, all: &allRel, dir: dirRel}, true
 }
 
 // ForAppInRoot opens app's trust store inside an offline root filesystem
@@ -290,8 +327,11 @@ func (s offlineLinuxStore) backupTrustEntries() ([]backupTrustEntry, error) {
 		}
 	}
 	var out []backupTrustEntry
-	err := s.root.walkTree(s.dir, "", blocklistRel, &out)
-	return out, err
+	if err := s.root.walkTree(s.dir, "", blocklistRel, &out); err != nil {
+		return nil, err
+	}
+	local, conf, err := s.backupExtraEntries()
+	return append(append(out, local...), conf...), err
 }
 
 // backupContentEntries hashes a backup Backup made with the same rules as
@@ -308,12 +348,25 @@ func (s offlineLinuxStore) backupContentEntries(backup string) ([]backupTrustEnt
 			}
 		}
 	}
-	return treeTrustEntries(backup, "", false, false, func(p string) string {
+	var scanSkip func(string) bool
+	if has, err := debianBackupHasSidecars(backup); err != nil {
+		return nil, err
+	} else if has {
+		// Skip the sidecars that record the other trust sources; they
+		// are hashed separately below.
+		scanSkip = isDebianBackupSidecar
+	}
+	out, err := treeTrustEntriesExcept(backup, "", false, false, scanSkip, func(p string) string {
 		if underSlashDir(p, backup, blocklistRel) {
 			return "distrusted"
 		}
 		return "trusted"
 	})
+	if err != nil {
+		return nil, err
+	}
+	local, conf, err := debianBackupExtraContentEntries(backup)
+	return append(append(out, local...), conf...), err
 }
 
 func underSlashDir(p, base, rel string) bool {
@@ -389,9 +442,19 @@ func (s offlineLinuxStore) Backup() error {
 			fmt.Sprintf("copy %s into %s/%s/<timestamp>/%s", s.root.abs(s.bundlePath()), backupParentDisplay(), ns, path.Base(s.bundlePath())))
 		return nil
 	}
+	// Hold the root write lock so the mirrored tree and the sidecars all
+	// come from one trust state.
+	unlock, err := lockOfflineRootWrites(s.root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return publishOfflineBackup(ns, func(dir string) error {
 		if s.dir != "" {
-			return s.root.mirrorDir(s.dir, dir)
+			if err := s.root.mirrorDir(s.dir, dir); err != nil {
+				return err
+			}
+			return s.writeBackupExtras(dir)
 		}
 		return s.root.copyFile(s.bundlePath(), filepath.Join(dir, path.Base(s.bundlePath())))
 	})
@@ -402,10 +465,6 @@ func (s offlineLinuxStore) GetLatestBackup() (string, error) {
 }
 
 func (s offlineLinuxStore) closeRoot() error { return s.root.Close() }
-
-func (offlineLinuxStore) Add([]*x509.Certificate) error    { return errRootWriteNotSupported }
-func (offlineLinuxStore) Remove(allowlist.Allowlist) error { return errRootWriteNotSupported }
-func (offlineLinuxStore) Restore(string) error             { return errRootWriteNotSupported }
 
 // relUnder returns the slash-separated path of rel relative to dir, both
 // resolved paths relative to the same root, and whether rel is dir or
