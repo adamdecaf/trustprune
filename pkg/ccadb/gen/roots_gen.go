@@ -92,7 +92,7 @@ func main() {
 		when = when.UTC()
 	}
 
-	sum := sha256.Sum256(body)
+	sum := sha256.Sum256(bytes.ReplaceAll(body, []byte("\r\n"), []byte("\n")))
 	out, err := render(records, when, hex.EncodeToString(sum[:]))
 	if err != nil {
 		log.Fatalf("error formatting output: %v", err)
@@ -161,7 +161,8 @@ const generatedAt = %s
 const generatedSourceURL = %s
 
 // generatedSnapshotSHA256 is the SHA-256 of the CSV snapshot this table was
-// generated from, lowercase hex.
+// generated from, lowercase hex, with CRLF line endings normalized to LF so
+// the value is the same on Windows checkouts.
 const generatedSnapshotSHA256 = %s
 
 type generatedRoot struct {

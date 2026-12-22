@@ -318,7 +318,7 @@ func TestGeneratedTableIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(body)
+	sum := sha256.Sum256(bytes.ReplaceAll(body, []byte("\r\n"), []byte("\n")))
 	if got := hex.EncodeToString(sum[:]); got != generatedSnapshotSHA256 {
 		t.Errorf("snapshot SHA-256 %s differs from generated table %s; regenerate with make update-ccadb", got, generatedSnapshotSHA256)
 	}

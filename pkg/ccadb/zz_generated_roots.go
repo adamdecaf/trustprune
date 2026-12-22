@@ -19,17 +19,18 @@
 // Source snapshot: pkg/ccadb/testdata/ccadb-included-ca-certificates.csv
 // Regenerate with: make update-ccadb (from the snapshot) or
 // CGO_ENABLED=0 go run pkg/ccadb/gen/roots_gen.go -fetch (download the current report).
-// Generated on 2026-12-22T04:06:25Z, any modifications will be overwritten
+// Generated on 2026-12-22T04:14:04Z, any modifications will be overwritten
 package ccadb
 
 // generatedAt is when this table was generated, RFC 3339 UTC.
-const generatedAt = "2026-12-22T04:06:25Z"
+const generatedAt = "2026-12-22T04:14:04Z"
 
 // generatedSourceURL is the CCADB report this table was generated from.
 const generatedSourceURL = "https://ccadb.my.salesforce-sites.com/mozilla/IncludedCACertificateReportCSVFormat"
 
 // generatedSnapshotSHA256 is the SHA-256 of the CSV snapshot this table was
-// generated from, lowercase hex.
+// generated from, lowercase hex, with CRLF line endings normalized to LF so
+// the value is the same on Windows checkouts.
 const generatedSnapshotSHA256 = "3a0eefc65ccd629fa504dbba6de5944ddad9e7aa580a2dadaabdc0252b4cc58b"
 
 type generatedRoot struct {
