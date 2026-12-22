@@ -1,10 +1,11 @@
 // Copyright 2026 Adam Shannon
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
 // You may obtain a copy of the License at
 //
-//     http://www.apache.org/licenses/LICENSE-2.0
+//     https://www.gnu.org/licenses/gpl-3.0.html
 //
 // Unless required by applicable law or agreed to in writing, software
 // distributed under the License is distributed on an "AS IS" BASIS,
@@ -21,8 +22,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/adamdecaf/trustprune/pkg/allowlist"
 )
 
 func loadTestBundlePEM(t *testing.T) []byte {
@@ -200,15 +199,9 @@ func TestPlatformInRoot_DistroLayouts(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(created, "example.crt")); err != nil {
 			t.Fatalf("mirrored cert missing in backup: %v", err)
 		}
-		// Write operations are refused in Part 1.
-		if err := s.Add(certs); !errors.Is(err, errRootWriteNotSupported) {
-			t.Fatalf("Add: err=%v, want errRootWriteNotSupported", err)
-		}
-		if err := s.Remove(allowlist.Allowlist{}); !errors.Is(err, errRootWriteNotSupported) {
-			t.Fatalf("Remove: err=%v, want errRootWriteNotSupported", err)
-		}
-		if err := s.Restore(""); !errors.Is(err, errRootWriteNotSupported) {
-			t.Fatalf("Restore: err=%v, want errRootWriteNotSupported", err)
+		// Restore puts the backup just taken back, inside the root.
+		if err := s.Restore(""); err != nil {
+			t.Fatalf("Restore: %v", err)
 		}
 	})
 
@@ -317,8 +310,12 @@ func TestForAppInRoot(t *testing.T) {
 			if err != nil || created == "" {
 				t.Fatalf("Backup(%s): created=%q err=%v", app, created, err)
 			}
-			if err := s.Restore(""); !errors.Is(err, errRootWriteNotSupported) {
+			err = s.Restore("")
+			if app == "certifi" && !errors.Is(err, errRootWriteNotSupported) {
 				t.Fatalf("Restore(%s): err=%v, want errRootWriteNotSupported", app, err)
+			}
+			if app != "certifi" && err != nil {
+				t.Fatalf("Restore(%s): %v", app, err)
 			}
 		})
 	}

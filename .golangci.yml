@@ -6,6 +6,14 @@ linters:
     - gosec
     - errorlint
     - misspell
+  settings:
+    gosec:
+      # CLI takes user-supplied store/cert paths by design. G702 and G703 are
+      # the taint-analysis counterparts of G204 and G304, and their results
+      # vary between runs.
+      excludes:
+        - G702
+        - G703
   exclusions:
     warn-unused: true
     rules:
@@ -73,10 +81,6 @@ linters:
       - path: pkg/ui/
         linters: [gosec]
         text: "G204:"
-      # Backup/restore tests walk temp dirs; path is rooted under t.TempDir().
-      - path: _test\.go
-        linters: [gosec]
-        text: "G703:"
       - path: _test\.go
         linters: [gosec]
         text: "G122:"

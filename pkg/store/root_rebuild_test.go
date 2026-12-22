@@ -1,10 +1,11 @@
 // Copyright 2026 Adam Shannon
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
 // You may obtain a copy of the License at
 //
-//     http://www.apache.org/licenses/LICENSE-2.0
+//     https://www.gnu.org/licenses/gpl-3.0.html
 //
 // Unless required by applicable law or agreed to in writing, software
 // distributed under the License is distributed on an "AS IS" BASIS,
@@ -86,6 +87,9 @@ func snapshotRootTree(t *testing.T, dir string) map[string]string {
 			return err
 		}
 		rel, _ := filepath.Rel(dir, p)
+		if rel == offlineRootLockName {
+			return nil
+		}
 		switch {
 		case info.Mode()&os.ModeSymlink != 0:
 			target, err := os.Readlink(p)
@@ -1291,5 +1295,97 @@ func TestOfflineRebuild_RefusesDuplicateGeneratedLinkName(t *testing.T) {
 		if _, ok := before[p]; !ok {
 			t.Errorf("refused rebuild created %s", p)
 		}
+	}
+}
+
+func TestOfflineRebuild_UnreadableBundleTargetPublishesReadableBundle(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("symlinks and file permissions")
+	}
+	offlineHome(t)
+	root, _, b := debianTestRoot(t)
+	writeRootFile(t, root, "etc/ssl/private/secret.pem", []byte("unreadable"))
+	if err := os.Chmod(filepath.Join(root, "etc/ssl/private/secret.pem"), 0); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(certs(root), "ca-certificates.crt")
+	if err := os.Remove(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../private/secret.pem", bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := regenerateInRoot(t, root); err != nil {
+		t.Fatalf("regenerateDebian: %v", err)
+	}
+	st, err := os.Lstat(bundle)
+	if err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("bundle is not a regular file: %v", err)
+	}
+	if st.Mode().Perm()&0o444 == 0 {
+		t.Errorf("bundle mode = %o, want a readable mode", st.Mode().Perm())
+	}
+	s, err := PlatformInRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = CloseOfflineRoot(s) }()
+	list, err := s.(Lister).List(nil)
+	if err != nil {
+		t.Fatalf("List after rebuild: %v", err)
+	}
+	if len(list) != 2 {
+		t.Errorf("List returned %d certs, want 2", len(list))
+	}
+	_ = b
+}
+
+func TestOfflineRebuild_MissingBundleRootCanBeReopenedAndRebuilt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	offlineHome(t)
+	root, _, b := debianTestRoot(t)
+	bundle := filepath.Join(certs(root), "ca-certificates.crt")
+	// An interrupted rebuild removed a dangling bundle symlink during
+	// rehash and stopped before publishing the new bundle.
+	if err := os.Remove(bundle); err != nil {
+		t.Fatal(err)
+	}
+	s, err := PlatformInRoot(root)
+	if err != nil {
+		t.Fatalf("PlatformInRoot with missing bundle: %v", err)
+	}
+	defer func() { _ = CloseOfflineRoot(s) }()
+	ls, ok := s.(offlineLinuxStore)
+	if !ok {
+		t.Fatalf("PlatformInRoot returned %T", s)
+	}
+	if err := ls.debianLayout(); err != nil {
+		t.Fatalf("debianLayout: %v", err)
+	}
+	if info := ls.GetInfo(); info == nil || filepath.Clean(info.Path) != filepath.Clean(bundle) {
+		t.Errorf("GetInfo path = %+v, want %s", info, bundle)
+	}
+	if err := ls.regenerateDebian(); err != nil {
+		t.Fatalf("retry regenerateDebian: %v", err)
+	}
+	list, err := ls.List(nil)
+	if err != nil {
+		t.Fatalf("List after retry: %v", err)
+	}
+	if len(list) != 2 {
+		t.Errorf("List returned %d certs, want 2", len(list))
+	}
+	_ = b
+
+	// A root without the Debian certificate directory is still not found.
+	empty := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(empty, "usr/share/ca-certificates"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := PlatformInRoot(empty); err == nil {
+		_ = CloseOfflineRoot(s)
+		t.Errorf("PlatformInRoot opened a root without /etc/ssl/certs")
 	}
 }

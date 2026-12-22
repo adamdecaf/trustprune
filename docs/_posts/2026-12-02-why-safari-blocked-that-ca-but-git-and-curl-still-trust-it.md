@@ -134,4 +134,4 @@ Linux has the same kind of split: a system CA directory and generated bundle (`u
 - [Why](https://trustprune.com/why.html)
 - [Apple Support HT149555](https://support.apple.com/en-us/149555)
 
-Changing CA trust stores can break TLS, cut off access and reduce security, so back up first and proceed at your own risk. trustprune is provided as is, with no warranty, under the Apache License 2.0, and its authors and contributors accept no liability.
+Changing CA trust stores can break TLS, cut off access and reduce security, so back up first and proceed at your own risk. trustprune is provided as is, with no warranty, under the GNU General Public License v3.0 (GPLv3), and its authors and contributors accept no liability.
