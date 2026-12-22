@@ -31,8 +31,10 @@ import (
 	"fmt"
 	"hash"
 	"math"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -47,6 +49,10 @@ type keystoreEntry struct {
 	// raw is the encoded entry (JKS) or safe bag (PKCS#12), kept so entries
 	// that are rewritten keep their attributes. Nil for new entries.
 	raw []byte
+	// aliasPresent is false for a PKCS#12 trusted certificate bag without a
+	// friendlyName attribute, which Java loads under a generated numeric
+	// alias. JKS entries and new entries always carry an alias.
+	aliasPresent bool
 }
 
 type keystoreFormat int
@@ -377,7 +383,7 @@ func encodeJKSEntry(e keystoreEntry, version uint32) ([]byte, error) {
 	// JKS stores aliases in lower case, and keytool looks entries up by the
 	// lower-cased alias, so an alias with upper-case letters would be listed
 	// in the entry count but reported as missing.
-	alias, err := jksUTF(strings.ToLower(e.alias))
+	alias, err := jksUTF(javaLowerCase(e.alias))
 	if err != nil {
 		return nil, fmt.Errorf("JKS alias %q: %w", e.alias, err)
 	}
@@ -398,6 +404,63 @@ func encodeJKSEntry(e keystoreEntry, version uint32) ([]byte, error) {
 	return append(out, e.cert.Raw...), nil
 }
 
+// javaLowerCase lowercases s the way Java's String.toLowerCase(Locale.ENGLISH)
+// does, which is how JKS and PKCS#12 look up aliases. Unlike Go's
+// strings.ToLower it applies the full lowercase mapping, where U+0130 becomes
+// "i" followed by U+0307, and the context-dependent mapping of a final Greek
+// capital sigma to U+03C2.
+func javaLowerCase(s string) string {
+	runes := []rune(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	for i, r := range runes {
+		switch {
+		case r == 0x0130:
+			b.WriteString("i\u0307")
+		case r == 0x03A3 && finalSigma(runes, i):
+			b.WriteRune(0x03C2)
+		default:
+			b.WriteRune(unicode.ToLower(r))
+		}
+	}
+	return b.String()
+}
+
+// finalSigma reports whether the sigma at index i is preceded by a cased
+// character and not followed by one, ignoring case-ignorable characters.
+func finalSigma(runes []rune, i int) bool {
+	before := false
+	for j := i - 1; j >= 0; j-- {
+		if caseIgnorable(runes[j]) {
+			continue
+		}
+		before = casedRune(runes[j])
+		break
+	}
+	if !before {
+		return false
+	}
+	for j := i + 1; j < len(runes); j++ {
+		if caseIgnorable(runes[j]) {
+			continue
+		}
+		return !casedRune(runes[j])
+	}
+	return true
+}
+
+func casedRune(r rune) bool {
+	return unicode.IsUpper(r) || unicode.IsLower(r) || unicode.IsTitle(r) ||
+		unicode.Is(unicode.Other_Uppercase, r) || unicode.Is(unicode.Other_Lowercase, r)
+}
+
+func caseIgnorable(r rune) bool {
+	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf, unicode.Lm, unicode.Sk) ||
+		r == '\'' || r == '.' || r == ':' || r == 0x00B7 || r == 0x0387 || r == 0x055F || r == 0x05F4 ||
+		r == 0x037E || r == 0x1FBD || (r >= 0x1FBF && r <= 0x1FC1) || (r >= 0x1FCD && r <= 0x1FCF) ||
+		(r >= 0x1FDD && r <= 0x1FDF) || (r >= 0x1FED && r <= 0x1FEF) || (r >= 0x1FFD && r <= 0x1FFE)
+}
+
 // jksOtherAlias reads the alias of a preserved non-certificate JKS entry.
 // The alias is a modified UTF-8 string right after the 4-byte entry tag, so
 // it can be read without decrypting the entry's key.
@@ -415,12 +478,8 @@ func jksOtherAlias(raw []byte) (string, error) {
 func checkJKSAliases(k *parsedKeystore) error {
 	seen := map[string]string{}
 	add := func(alias string) error {
-		if alias == "" {
-			// Bags without a friendly name, such as those written by
-			// openssl, have no alias to collide on.
-			return nil
-		}
-		key := strings.ToLower(alias)
+		// JKS entries always carry an alias, so an empty alias counts too.
+		key := javaLowerCase(alias)
 		if prev, ok := seen[key]; ok {
 			return fmt.Errorf("JKS alias %q is already used by entry %q", alias, prev)
 		}
@@ -943,11 +1002,13 @@ func parsePKCS12(data []byte, password string) (*parsedKeystore, error) {
 				return nil, fmt.Errorf("PKCS#12 certificate bag: %w", err)
 			}
 			alias := ""
+			aliasPresent := false
 			trusted := false
 			for _, a := range bag.Attributes {
 				switch {
 				case a.ID.Equal(oidFriendlyName):
 					alias = decodePKCS12Name(a.Value.Bytes)
+					aliasPresent = true
 				case a.ID.Equal(oidTrustedUsage):
 					trusted = true
 				}
@@ -957,7 +1018,7 @@ func parsePKCS12(data []byte, password string) (*parsedKeystore, error) {
 			if !trusted {
 				continue
 			}
-			k.entries = append(k.entries, keystoreEntry{alias: alias, cert: cert, raw: rb.FullBytes})
+			k.entries = append(k.entries, keystoreEntry{alias: alias, cert: cert, raw: rb.FullBytes, aliasPresent: aliasPresent})
 			layout.bags[len(layout.bags)-1].modeled = true
 		}
 	}
@@ -1079,60 +1140,177 @@ func pkcs12BagAlias(raw []byte) (string, bool) {
 	return "", false
 }
 
-// checkPKCS12Aliases rejects a keystore in which two written entries share
-// a friendly name after lower-casing: trusted certificate entries, and
-// preserved key and secret-key bags. Certificate bags in a key entry's
-// chain carry the key's friendly name and are not separate entries, so
-// they are not counted.
-func checkPKCS12Aliases(k *parsedKeystore, layout *pkcs12Layout, kept map[string]bool) error {
+// p12Slot describes one entry Java loads from a PKCS#12 file, in file order.
+type p12Slot struct {
+	bag     int    // index into layout.bags
+	entry   int    // index into k.entries for modeled trusted entries, else -1
+	alias   string // the alias Java assigns on load
+	present bool   // the bag has a friendlyName attribute
+	named   bool   // Java uses an explicit friendly name for this slot
+}
+
+// pkcs12Slots lists the entries Java loads, with the aliases it assigns.
+// Bags Java admits without a friendlyName get numeric aliases "1", "2", ...
+// in file order, in the same map as explicit names. A modeled entry whose
+// alias the caller changed counts as explicitly named.
+func pkcs12Slots(k *parsedKeystore, layout *pkcs12Layout) ([]p12Slot, error) {
+	entryOf := map[string][]int{}
+	for i, e := range k.entries {
+		if e.raw != nil {
+			entryOf[string(e.raw)] = append(entryOf[string(e.raw)], i)
+		}
+	}
+	var slots []p12Slot
+	counter := 0
+	for bi, b := range layout.bags {
+		var bag p12SafeBag
+		if _, err := asn1.Unmarshal(b.raw.FullBytes, &bag); err != nil {
+			return nil, err
+		}
+		slot := p12Slot{bag: bi, entry: -1}
+		switch {
+		case b.modeled:
+			ids := entryOf[string(b.raw.FullBytes)]
+			if len(ids) == 0 {
+				return nil, errors.New("PKCS#12 trusted certificate bag has no entry")
+			}
+			slot.entry = ids[0]
+			entryOf[string(b.raw.FullBytes)] = ids[1:]
+			e := k.entries[slot.entry]
+			slot.alias, slot.present = e.alias, e.aliasPresent
+			slot.named = e.aliasPresent || e.alias != ""
+		case bag.ID.Equal(oidKeyBag) || bag.ID.Equal(oidShroudedKeyBag) || bag.ID.Equal(oidSecretBag):
+			slot.alias, slot.present = pkcs12BagAlias(b.raw.FullBytes)
+			slot.named = slot.present
+		default:
+			// Chain certificate bags and other bags are not separate entries.
+			continue
+		}
+		if !slot.named {
+			counter++
+			slot.alias = strconv.Itoa(counter)
+		}
+		slots = append(slots, slot)
+	}
+	return slots, nil
+}
+
+// pkcs12RetainedCounts counts, per raw bag, the parsed entries the caller
+// kept. Counting occurrences lets clearing one of two identical bags remove
+// only one of them.
+func pkcs12RetainedCounts(k *parsedKeystore) map[string]int {
+	kept := map[string]int{}
+	for _, e := range k.entries {
+		if e.raw != nil && e.cert != nil {
+			kept[string(e.raw)]++
+		}
+	}
+	return kept
+}
+
+// checkPKCS12Aliases rejects a rewrite in which two entries Java loads would
+// share an alias after Java's lower-casing, counting the numeric aliases Java
+// gives bags without a friendlyName. Retained unnamed entries are written
+// with that numeric alias as an explicit friendly name, so removing another
+// unnamed entry does not renumber them.
+func checkPKCS12Aliases(k *parsedKeystore, layout *pkcs12Layout) error {
+	slots, err := pkcs12Slots(k, layout)
+	if err != nil {
+		return err
+	}
+	kept := pkcs12RetainedCounts(k)
 	seen := map[string]string{}
 	add := func(alias string) error {
-		if alias == "" {
-			// Bags without a friendly name, such as those written by
-			// openssl, have no alias to collide on.
-			return nil
-		}
-		key := strings.ToLower(alias)
+		key := javaLowerCase(alias)
 		if prev, ok := seen[key]; ok {
 			return fmt.Errorf("PKCS#12 alias %q is already used by entry %q", alias, prev)
 		}
 		seen[key] = alias
 		return nil
 	}
-	for _, b := range layout.bags {
-		var bag p12SafeBag
-		if _, err := asn1.Unmarshal(b.raw.FullBytes, &bag); err != nil {
-			return err
-		}
-		switch {
-		case b.modeled:
-			if !kept[string(b.raw.FullBytes)] {
+	for _, slot := range slots {
+		if slot.entry >= 0 {
+			key := string(layout.bags[slot.bag].raw.FullBytes)
+			if kept[key] == 0 {
 				continue
 			}
-			for _, e := range k.entries {
-				if e.raw != nil && string(e.raw) == string(b.raw.FullBytes) {
-					if err := add(e.alias); err != nil {
-						return err
-					}
-					break
-				}
-			}
-		case bag.ID.Equal(oidKeyBag) || bag.ID.Equal(oidShroudedKeyBag) || bag.ID.Equal(oidSecretBag):
-			if alias, ok := pkcs12BagAlias(b.raw.FullBytes); ok {
-				if err := add(alias); err != nil {
-					return err
-				}
-			}
+			kept[key]--
+		}
+		if err := add(slot.alias); err != nil {
+			return err
 		}
 	}
 	for _, e := range k.entries {
 		if e.raw == nil && e.cert != nil {
+			// New bags always carry a friendlyName attribute.
 			if err := add(e.alias); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// derContent returns the content bytes of one DER element.
+func derContent(elem []byte) ([]byte, error) {
+	if len(elem) < 2 {
+		return nil, errors.New("truncated DER element")
+	}
+	n := int(elem[1])
+	off := 2
+	if n&0x80 != 0 {
+		l := n & 0x7f
+		if l == 0 || l > 4 || len(elem) < 2+l {
+			return nil, errors.New("invalid DER length")
+		}
+		n = 0
+		for _, b := range elem[2 : 2+l] {
+			n = n<<8 | int(b)
+		}
+		off = 2 + l
+	}
+	if len(elem)-off < n {
+		return nil, errors.New("truncated DER element")
+	}
+	return elem[off : off+n], nil
+}
+
+// pkcs12BagWithFriendlyName returns the bag with a friendlyName attribute
+// added, keeping its other attributes.
+func pkcs12BagWithFriendlyName(raw []byte, alias string) ([]byte, error) {
+	body, err := derContent(raw)
+	if err != nil {
+		return nil, err
+	}
+	attr := derSeq(derOID(oidFriendlyName), derWrap(0x31, derBMPString(alias)))
+	var parts [][]byte
+	rest := body
+	for len(rest) > 0 {
+		var v asn1.RawValue
+		next, err := asn1.Unmarshal(rest, &v)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, v.FullBytes)
+		rest = next
+	}
+	if len(parts) < 2 {
+		return nil, errors.New("invalid PKCS#12 bag")
+	}
+	var attrs []byte
+	if len(parts) > 2 {
+		if parts[2][0] != 0x31 {
+			return nil, errors.New("invalid PKCS#12 bag attributes")
+		}
+		inner, err := derContent(parts[2])
+		if err != nil {
+			return nil, err
+		}
+		attrs = inner
+	}
+	out := append(append([]byte{}, parts[0]...), parts[1]...)
+	out = append(out, derWrap(0x31, append(append([]byte{}, attrs...), attr...))...)
+	return derWrap(0x30, out), nil
 }
 
 // encodePKCS12 rewrites the keystore, keeping the original layout: bags of
@@ -1144,32 +1322,65 @@ func encodePKCS12(k *parsedKeystore, password string) ([]byte, error) {
 	if layout == nil || len(layout.contents) == 0 {
 		layout = defaultPKCS12Layout()
 	}
-	kept := map[string]bool{}
-	for _, e := range k.entries {
-		if e.raw != nil && e.cert != nil {
-			kept[string(e.raw)] = true
-		}
-	}
-	if err := checkPKCS12Aliases(k, layout, kept); err != nil {
+	if err := checkPKCS12Aliases(k, layout); err != nil {
 		return nil, err
 	}
+	slots, err := pkcs12Slots(k, layout)
+	if err != nil {
+		return nil, err
+	}
+	kept := pkcs12RetainedCounts(k)
+	// Retained unnamed entries get the numeric alias Java assigned them on
+	// load as an explicit friendly name, so removing another unnamed entry
+	// cannot renumber them.
+	stamp := map[int]string{}
+	for _, slot := range slots {
+		if slot.named {
+			continue
+		}
+		if slot.entry >= 0 {
+			key := string(layout.bags[slot.bag].raw.FullBytes)
+			if kept[key] == 0 {
+				continue
+			}
+			kept[key]--
+			if k.entries[slot.entry].aliasPresent {
+				// The caller gave the retained entry an explicit empty name.
+				continue
+			}
+		}
+		stamp[slot.bag] = slot.alias
+	}
+	kept = pkcs12RetainedCounts(k)
 	items := make([][]byte, len(layout.contents))
 	certItem := 0
 	foundCertItem := false
-	for _, b := range layout.bags {
+	for bi, b := range layout.bags {
 		if b.cert && !foundCertItem {
 			certItem = b.item
 			foundCertItem = true
 		}
-		if b.cert && b.raw.FullBytes != nil {
+		raw := b.raw.FullBytes
+		if b.cert && raw != nil {
 			// Only trusted certificate entries the parser modeled can be
 			// removed. Other certificate bags (key chain bags and non-X.509
 			// bags) are kept unchanged.
-			if b.modeled && !kept[string(b.raw.FullBytes)] {
-				continue
+			if b.modeled {
+				key := string(raw)
+				if kept[key] == 0 {
+					continue
+				}
+				kept[key]--
 			}
 		}
-		items[b.item] = append(items[b.item], b.raw.FullBytes...)
+		if alias, ok := stamp[bi]; ok {
+			named, err := pkcs12BagWithFriendlyName(raw, alias)
+			if err != nil {
+				return nil, err
+			}
+			raw = named
+		}
+		items[b.item] = append(items[b.item], raw...)
 	}
 	for _, e := range k.entries {
 		if e.raw == nil && e.cert != nil {

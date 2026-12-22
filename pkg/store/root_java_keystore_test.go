@@ -16,7 +16,9 @@
 package store
 
 import (
+	"bytes"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/binary"
 	"encoding/pem"
 	"errors"
@@ -425,6 +427,26 @@ func TestKeystoreCodec_LegacyRC2(t *testing.T) {
 	check("des3", data)
 }
 
+// codecKeyEntryBytes returns the encoded private-key entries of a JKS
+// keystore, or the key bags of a PKCS#12 keystore, in file order.
+func codecKeyEntryBytes(t *testing.T, k *parsedKeystore) [][]byte {
+	t.Helper()
+	if k.format == keystoreJKS {
+		return k.others
+	}
+	var out [][]byte
+	for _, b := range k.p12.bags {
+		var bag p12SafeBag
+		if _, err := asn1.Unmarshal(b.raw.FullBytes, &bag); err != nil {
+			t.Fatal(err)
+		}
+		if bag.ID.Equal(oidKeyBag) || bag.ID.Equal(oidShroudedKeyBag) {
+			out = append(out, b.raw.FullBytes)
+		}
+	}
+	return out
+}
+
 func TestKeystoreCodec_KeepsPrivateKeyEntries(t *testing.T) {
 	keytoolPath(t)
 	local := codecCert(t, "localcert.pem")
@@ -461,6 +483,24 @@ func TestKeystoreCodec_KeepsPrivateKeyEntries(t *testing.T) {
 			}
 			if !strings.Contains(list, "PrivateKeyEntry") || strings.Contains(list, "local,") || !strings.Contains(list, "example,") {
 				t.Fatalf("private key not kept or entries wrong:\n%s", list)
+			}
+			// keytool -list shows only metadata, so compare the preserved
+			// private-key bytes of the rewritten keystore with the original.
+			after, err := parseKeystore(out, "changeit")
+			if err != nil {
+				t.Fatalf("parse rewritten keystore: %v", err)
+			}
+			want, got := codecKeyEntryBytes(t, k), codecKeyEntryBytes(t, after)
+			if len(want) == 0 {
+				t.Fatal("original keystore has no private-key entry")
+			}
+			if len(got) != len(want) {
+				t.Fatalf("rewritten keystore has %d private-key entries, want %d", len(got), len(want))
+			}
+			for i := range want {
+				if !bytes.Equal(got[i], want[i]) {
+					t.Errorf("private-key entry %d changed on rewrite", i)
+				}
 			}
 		})
 	}
