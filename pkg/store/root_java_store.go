@@ -96,7 +96,14 @@ func javaInOpenRoot(o *offlineRoot, override string) (Store, error) {
 	if strings.TrimSpace(override) != "" {
 		guest := override
 		if filepath.IsAbs(override) {
-			if rel, err := filepath.Rel(o.path, override); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			// A host path under the root keeps its suffix as written, so
+			// ".." components are resolved inside the root in order,
+			// through any symlinks they follow, instead of being cleaned
+			// away first.
+			prefix := strings.TrimSuffix(o.path, string(filepath.Separator)) + string(filepath.Separator)
+			if suffix, ok := strings.CutPrefix(override, prefix); ok {
+				guest = "/" + filepath.ToSlash(suffix)
+			} else if rel, err := filepath.Rel(o.path, override); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				guest = "/" + filepath.ToSlash(rel)
 			}
 		}

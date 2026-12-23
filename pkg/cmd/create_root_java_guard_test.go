@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"crypto/x509"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"github.com/adamdecaf/trustprune/pkg/store"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,5 +182,53 @@ func TestCreateInRoot_RefusesLinkTraversedByJavaStoreOverride(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "out.pem")
 	if err := CreateInRootStore("java", root, "link/../cacerts", CreateOptions{AllowlistPath: alPath, Out: other}); err != nil {
 		t.Errorf("create --out elsewhere: %v", err)
+	}
+}
+
+func TestCreateInRoot_AbsoluteJavaStoreOverrideKeepsTraversal(t *testing.T) {
+	skipGuardSymlinks(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TRUSTPRUNE_JAVA_STOREPASS", "")
+	ks, err := os.ReadFile(filepath.Join("..", "..", "testdata", "java-root", "local-jks.cacerts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	alPath := filepath.Join(t.TempDir(), "allow.yaml")
+	fp := certutil.GetHexSHA256Fingerprint(*javaGuardCert(t))
+	if err := os.WriteFile(alPath, []byte("fingerprints:\n  - \""+fp+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "data", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Both keystores exist. Followed in order, <root>/link/../cacerts goes
+	// through link -> /data/sub and reaches /data/cacerts; cleaned first,
+	// it would name <root>/cacerts instead.
+	if err := os.WriteFile(filepath.Join(root, "data", "cacerts"), ks, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "cacerts"), []byte("not a keystore"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink("/data/sub", link); err != nil {
+		t.Fatal(err)
+	}
+	override := root + string(filepath.Separator) + "link" + string(filepath.Separator) + ".." + string(filepath.Separator) + "cacerts"
+	st, err := store.ForAppInRootStore("java", root, override)
+	if err != nil {
+		t.Fatalf("open %s: %v", override, err)
+	}
+	got := st.(store.Informer).GetInfo().Path
+	_ = store.CloseOfflineRoot(st)
+	if want := filepath.Join(root, "data", "cacerts"); got != want {
+		t.Fatalf("selected keystore %s, want %s", got, want)
+	}
+	if err := CreateInRootStore("java", root, override, CreateOptions{AllowlistPath: alPath, Out: link}); err == nil || !strings.Contains(err.Error(), "certificate store") {
+		t.Errorf("create --out on the link traversed by --store: err = %v, want refusal", err)
+	}
+	if got, err := os.Readlink(link); err != nil || got != "/data/sub" {
+		t.Errorf("link was replaced: %q, %v", got, err)
 	}
 }
