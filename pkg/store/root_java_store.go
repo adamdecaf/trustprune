@@ -367,13 +367,18 @@ func readOfflineJavaBackupSource(backup string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(b)), nil
+	return sourceRecordPath(b), nil
 }
 
 // checkJavaBackupSource refuses an offline Java backup recorded for another
 // keystore in the root, unless --force is set. A backup directory without a
 // recorded source, or a keystore file named directly, is accepted.
 func (s offlineJavaStore) checkJavaBackupSource(src string) error {
+	// Look the source record up by the resolved backup path, so a symlink
+	// alias of a recorded backup, whatever its name, is checked too.
+	if resolved, err := filepath.EvalSymlinks(src); err == nil {
+		src = resolved
+	}
 	dir := src
 	if st, err := os.Stat(src); err != nil || !st.IsDir() {
 		if filepath.Base(src) != javaBackupFilename {

@@ -1438,14 +1438,26 @@ func isOfflineBackupPath(backup string) bool {
 }
 
 // offlineBackupPathUnder reports whether backup is
-// <parent>/roots/<id>/<store>/<backup>.
+// <parent>/roots/<id>/<store>/<backup>, or, for the per-keystore Java
+// layout, <parent>/roots/<id>/java/<keystore>/<backup>.
 func offlineBackupPathUnder(parent, backup string) bool {
 	rel, err := filepath.Rel(parent, backup)
 	if err != nil {
 		return false
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	return len(parts) == 4 && parts[0] == "roots" && parts[1] != ".." && parts[2] != ".."
+	if len(parts) < 4 || parts[0] != "roots" {
+		return false
+	}
+	for _, p := range parts[1:] {
+		if p == ".." {
+			return false
+		}
+	}
+	if len(parts) == 4 {
+		return true
+	}
+	return len(parts) == 5 && parts[2] == javaBackupDir
 }
 
 // offlineBundleMarkerSuffix ends the marker written beside an offline

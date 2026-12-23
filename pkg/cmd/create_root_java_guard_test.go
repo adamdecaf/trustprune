@@ -16,6 +16,7 @@
 package cmd
 
 import (
+	"bytes"
 	"crypto/x509"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 	"os"
@@ -88,4 +89,60 @@ func javaGuardCert(t *testing.T) *x509.Certificate {
 		t.Fatalf("read localcert.pem: %v", err)
 	}
 	return certs[0]
+}
+
+func TestCreateInRoot_RefusesIntermediateJavaKeystoreLink(t *testing.T) {
+	skipGuardSymlinks(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TRUSTPRUNE_JAVA_STOREPASS", "")
+	ks, err := os.ReadFile(filepath.Join("..", "..", "testdata", "java-root", "local-jks.cacerts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	alPath := filepath.Join(t.TempDir(), "allow.yaml")
+	fp := certutil.GetHexSHA256Fingerprint(*javaGuardCert(t))
+	if err := os.WriteFile(alPath, []byte("fingerprints:\n  - \""+fp+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	// candidate -> /opt/A -> /opt/B -> real keystore, all absolute guest links
+	links := map[string]string{
+		"usr/lib/jvm/java-21/lib/security/cacerts": "/opt/A",
+		"opt/A": "/opt/B",
+		"opt/B": "/opt/real/cacerts",
+	}
+	for name, target := range links {
+		full := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, full); err != nil {
+			t.Fatal(err)
+		}
+	}
+	real := filepath.Join(root, "opt", "real", "cacerts")
+	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(real, ks, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"usr/lib/jvm/java-21/lib/security/cacerts", "opt/A", "opt/B", "opt/real/cacerts"} {
+		out := filepath.Join(root, filepath.FromSlash(name))
+		if err := CreateInRoot("java", root, CreateOptions{AllowlistPath: alPath, Out: out}); err == nil || !strings.Contains(err.Error(), "certificate store") {
+			t.Errorf("create --out %s: err = %v, want refusal", name, err)
+		}
+	}
+	for name, target := range links {
+		if got, err := os.Readlink(filepath.Join(root, filepath.FromSlash(name))); err != nil || got != target {
+			t.Errorf("link %s was replaced: %q, %v", name, got, err)
+		}
+	}
+	if got, _ := os.ReadFile(real); !bytes.Equal(got, ks) {
+		t.Error("keystore changed")
+	}
+	other := filepath.Join(t.TempDir(), "out.pem")
+	if err := CreateInRoot("java", root, CreateOptions{AllowlistPath: alPath, Out: other}); err != nil {
+		t.Errorf("create --out elsewhere: %v", err)
+	}
 }

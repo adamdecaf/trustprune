@@ -260,15 +260,89 @@ func OfflineStoreEntries(s any) []string {
 		return nil
 	}
 	var paths []string
+	seen := map[string]bool{}
+	add := func(guest string) {
+		entry := filepath.Join(o.path, filepath.FromSlash(strings.TrimPrefix(guest, "/")))
+		if entry != o.abs(resolved) && !seen[entry] {
+			seen[entry] = true
+			paths = append(paths, entry)
+		}
+	}
+	_, isJava := s.(offlineJavaStore)
 	for _, guest := range guests {
 		rel, err := o.resolve(guest)
 		if err != nil || rel != resolved {
 			continue
 		}
-		entry := filepath.Join(o.path, filepath.FromSlash(strings.TrimPrefix(guest, "/")))
-		if entry != o.abs(resolved) {
-			paths = append(paths, entry)
+		add(guest)
+		if !isJava {
+			continue
+		}
+		// Links further along the chain, such as an intermediate link
+		// between the discovered entry and the keystore, are entries a
+		// guest opens too.
+		for _, link := range o.symlinkChain(guest) {
+			add(link)
 		}
 	}
 	return paths
+}
+
+// symlinkChain returns the guest paths, as "/a/b", of every symlink met
+// while resolving guestPath inside the root, in the order they are met.
+// Link targets are followed as guest paths, so absolute targets stay inside
+// the root. It returns nil when resolution fails, for example because a
+// link leaves the root.
+func (o *offlineRoot) symlinkChain(guestPath string) []string {
+	remaining := splitGuestPath(guestPath)
+	var stack []string
+	var links []string
+	hops := 0
+	rel := func() string {
+		if len(stack) == 0 {
+			return "."
+		}
+		return path.Join(stack...)
+	}
+	for len(remaining) > 0 {
+		seg := remaining[0]
+		remaining = remaining[1:]
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if len(stack) == 0 {
+				return nil
+			}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		cand := path.Join(rel(), seg)
+		fi, err := o.root.Lstat(cand)
+		if err != nil {
+			return nil
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			hops++
+			if hops > maxRootSymlinkHops {
+				return nil
+			}
+			links = append(links, "/"+cand)
+			target, err := o.root.Readlink(cand)
+			if err != nil || filepath.VolumeName(target) != "" {
+				return nil
+			}
+			tSlash := strings.ReplaceAll(target, "\\", "/")
+			if strings.HasPrefix(tSlash, "/") {
+				stack = nil
+			}
+			remaining = append(splitGuestPath(tSlash), remaining...)
+			continue
+		}
+		if len(remaining) > 0 && !fi.IsDir() {
+			return nil
+		}
+		stack = append(stack, seg)
+	}
+	return links
 }
