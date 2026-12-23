@@ -181,3 +181,53 @@ func TestListCountryInvalid(t *testing.T) {
 		t.Errorf("list --help does not describe --country:\n%s", res.stdout)
 	}
 }
+
+func TestListCountryAcrobatAndWhitespace(t *testing.T) {
+	bin := cliBinary(t)
+	home := t.TempDir()
+	file := writeListCountrySamples(t)
+
+	res := runCLI(t, bin, home, "list", "--app", "acrobat", "--country", "US")
+	if res.code != 2 || !strings.Contains(res.stderr, "--app acrobat") || !strings.Contains(res.stderr, "--country") {
+		t.Errorf("list --app acrobat --country US: code=%d stderr=%q, want exit 2 naming acrobat and --country", res.code, res.stderr)
+	}
+
+	for _, bad := range []string{" US ", " US", "US ", "\tUS"} {
+		res := runCLI(t, bin, home, "list", "--file", file, "--country", bad)
+		if res.code != 2 || !strings.Contains(res.stderr, "--country") {
+			t.Errorf("--country %q: code=%d stderr=%q, want exit 2", bad, res.code, res.stderr)
+		}
+	}
+}
+
+func TestListCountryOut(t *testing.T) {
+	bin := cliBinary(t)
+	home := t.TempDir()
+	file := writeListCountrySamples(t)
+
+	for _, format := range []string{"table", "json"} {
+		outPath := filepath.Join(t.TempDir(), "out.txt")
+		res := runCLI(t, bin, home, "list", "--file", file, "--country", "US", "--format", format, "--out", outPath)
+		if res.code != 0 {
+			t.Fatalf("%s: code=%d stderr=%s", format, res.code, res.stdout+res.stderr)
+		}
+		if res.stdout != "" {
+			t.Errorf("%s: stdout = %q, want empty with --out", format, res.stdout)
+		}
+		// #nosec G304 -- output path under t.TempDir
+		body, err := os.ReadFile(outPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if format == "json" {
+			got = jsonListNames(t, string(body))
+		} else {
+			got = textListNames(string(body))
+		}
+		want := sortedNames([]string{"QuoVadis Root CA 2 G3", "COMODO RSA Certification Authority"})
+		if got != want {
+			t.Errorf("%s --out: got %q, want %q\n%s", format, got, want, body)
+		}
+	}
+}

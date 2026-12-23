@@ -1200,7 +1200,8 @@ FORMATTING
   A certificate that is not in CCADB, or whose focus names no country (such as
   "Global"), is matched only by its Subject C. --count counts the certificates kept.
   When nothing matches, list prints an empty listing and exits 0. A value that is not
-  two ASCII letters is a usage error (exit 2).
+  two ASCII letters is a usage error (exit 2). --app acrobat prints a trust settings
+  report, not certificates, and cannot be combined with --country (exit 2).
     trustprune list --country US
     trustprune list --country jp -v
 
@@ -1315,8 +1316,12 @@ func listBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
 		return ctx, usageExit(c, "--allowlist is only used with --ui web")
 	}
 	if c.IsSet("country") {
-		if country := flagString(c, "country"); !ui.IsCountryCode(country) {
-			return ctx, usageExit(c, fmt.Sprintf("--country %q: want an ISO 3166-1 alpha-2 code such as US", c.String("country")))
+		// Check the raw value so surrounding whitespace is rejected too.
+		if country := c.String("country"); !ui.IsCountryCode(country) {
+			return ctx, usageExit(c, fmt.Sprintf("--country %q: want an ISO 3166-1 alpha-2 code such as US", country))
+		}
+		if strings.EqualFold(app, "acrobat") {
+			return ctx, usageExit(c, "list --app acrobat prints a trust settings report, not certificates, and cannot be combined with --country")
 		}
 	}
 	return ctx, rejectIncompatibleStore(c)
