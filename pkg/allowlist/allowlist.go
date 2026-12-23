@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/adamdecaf/trustprune/pkg/ccadb"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 	"github.com/adamdecaf/trustprune/pkg/file"
 	"gopkg.in/yaml.v3"
@@ -39,6 +40,12 @@ type Allowlist struct {
 	// ISO 3166-1 two-letter country codes used to match
 	// RFC 2253 Distinguished Names in certificates
 	Countries []string `json:"Countries,omitempty" yaml:"countries,omitempty"`
+
+	// CountrySource selects which country Countries is matched against:
+	// CountrySourceSubject (the default, also when omitted or empty) matches
+	// the certificate Subject C, and CountrySourceCCADB matches the countries
+	// named in the root's CCADB Geographic Focus.
+	CountrySource string `json:"country-source,omitempty" yaml:"country-source,omitempty"`
 
 	// strict, when true, causes Matches to reject a CA certificate that
 	// uses an ECDSA P-256 key, even when this allowlist names it.
@@ -135,18 +142,56 @@ func (a Allowlist) Named(cert *x509.Certificate) bool {
 		}
 	}
 
-	// check Country in Subject (ASCII ISO codes only; EqualFold
-	// would otherwise treat Uſ as matching US)
-	for i := range cert.Subject.Country {
+	// check Country (ASCII ISO codes only; EqualFold would otherwise
+	// treat Uſ as matching US). country-source ccadb uses the countries
+	// named in the CCADB Geographic Focus; otherwise Subject C.
+	countries := cert.Subject.Country
+	if a.usesCCADBCountry() {
+		countries = nil
+		if info, ok := ccadb.LookupCert(cert); ok {
+			countries = info.Countries
+		}
+	}
+	for i := range countries {
 		for j := range a.Countries {
-			if isASCIICountryCode(cert.Subject.Country[i]) &&
+			if isASCIICountryCode(countries[i]) &&
 				isASCIICountryCode(a.Countries[j]) &&
-				strings.EqualFold(cert.Subject.Country[i], a.Countries[j]) {
+				strings.EqualFold(countries[i], a.Countries[j]) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// Country source values for Allowlist.CountrySource.
+const (
+	// CountrySourceSubject matches Countries against the certificate
+	// Subject C. It is the default when country-source is omitted or empty.
+	CountrySourceSubject = "subject"
+	// CountrySourceCCADB matches Countries against the countries named in
+	// the root's CCADB Geographic Focus (ISO 3166-1 alpha-2). A certificate
+	// that is not in the CCADB included-roots table, or whose focus names no
+	// country (such as "Global"), has no CCADB country and is not matched by
+	// countries; it can still be named by fingerprint. A focus that names
+	// several countries matches any of them.
+	CountrySourceCCADB = "ccadb"
+)
+
+// usesCCADBCountry reports whether Countries is matched against CCADB.
+// Callers that parse files have already rejected unknown values.
+func (a Allowlist) usesCCADBCountry() bool {
+	return strings.EqualFold(strings.TrimSpace(a.CountrySource), CountrySourceCCADB)
+}
+
+// validateCountrySource accepts an omitted or empty country-source, or
+// "subject" or "ccadb" in any case with surrounding spaces ignored.
+func validateCountrySource(source string) error {
+	switch strings.ToLower(strings.TrimSpace(source)) {
+	case "", CountrySourceSubject, CountrySourceCCADB:
+		return nil
+	}
+	return fmt.Errorf("country-source %q: want %q or %q", source, CountrySourceCCADB, CountrySourceSubject)
 }
 
 func fingerprintBlocked(list []string, fp string) bool {
@@ -462,6 +507,9 @@ func FromBytes(b []byte) (Allowlist, error) {
 		if err := validateFingerprints(al.Fingerprints); err != nil {
 			return Allowlist{}, err
 		}
+		if err := validateCountrySource(al.CountrySource); err != nil {
+			return Allowlist{}, err
+		}
 		return al, nil
 	}
 
@@ -471,6 +519,9 @@ func FromBytes(b []byte) (Allowlist, error) {
 		return al, fmt.Errorf("unable to read allowlist: %w", err)
 	}
 	if err := validateFingerprints(al.Fingerprints); err != nil {
+		return Allowlist{}, err
+	}
+	if err := validateCountrySource(al.CountrySource); err != nil {
 		return Allowlist{}, err
 	}
 	return al, nil

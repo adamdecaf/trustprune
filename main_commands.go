@@ -1194,6 +1194,17 @@ FORMATTING
     trustprune list -v
     trustprune list --verbose
 
+  --country XX shows only certificates from one country (ISO 3166-1 alpha-2, any case).
+  A certificate is kept when XX is its Subject C or one of the countries named in its
+  CCADB Geographic Focus. A focus that names several countries matches any of them.
+  A certificate that is not in CCADB, or whose focus names no country (such as
+  "Global"), is matched only by its Subject C. --count counts the certificates kept.
+  When nothing matches, list prints an empty listing and exits 0. A value that is not
+  two ASCII letters is a usage error (exit 2). --app acrobat prints a trust settings
+  report, not certificates, and cannot be combined with --country (exit 2).
+    trustprune list --country US
+    trustprune list --country jp -v
+
   DAYS (non-verbose table): "expired" when NotAfter is past; "N!" when 0 <= N < 90 days
   remain; plain N otherwise. -v and --format json keep numeric days (json also has expired).
   LABELS is "-" when none apply. Values come from the built-in denylist and the
@@ -1252,6 +1263,7 @@ APPS
 			flagAllowlistSHA256(),
 			flagAllowlistSignature(),
 			flagAllowlistPubKey(),
+			flagListCountry(),
 		},
 		ArgValidator: rejectPositionalArgs,
 		Before:       listBefore,
@@ -1302,6 +1314,15 @@ func listBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
 	}
 	if flagString(c, "allowlist") != "" && !strings.EqualFold(flagString(c, "ui"), "web") && !isAndroidListApp(app) {
 		return ctx, usageExit(c, "--allowlist is only used with --ui web")
+	}
+	if c.IsSet("country") {
+		// Check the raw value so surrounding whitespace is rejected too.
+		if country := c.String("country"); !ui.IsCountryCode(country) {
+			return ctx, usageExit(c, fmt.Sprintf("--country %q: want an ISO 3166-1 alpha-2 code such as US", country))
+		}
+		if strings.EqualFold(app, "acrobat") {
+			return ctx, usageExit(c, "list --app acrobat prints a trust settings report, not certificates, and cannot be combined with --country")
+		}
 	}
 	return ctx, rejectIncompatibleStore(c)
 }

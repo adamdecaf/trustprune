@@ -95,6 +95,15 @@ func ListAndroidGuide(dir string, cfg *ui.Config) error {
 	}
 	now := time.Now()
 	var rows []androidDisable
+	if cfg != nil && cfg.Country != "" {
+		var kept []certutil.AndroidFile
+		for i := range files {
+			if ui.MatchesCountry(files[i].Cert, cfg.Country) {
+				kept = append(kept, files[i])
+			}
+		}
+		files = kept
+	}
 	for i := range files {
 		if !al.Matches(files[i].Cert) {
 			rows = append(rows, rankAndroidDisable(files[i], now))

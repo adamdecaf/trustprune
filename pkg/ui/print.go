@@ -418,49 +418,50 @@ func AlignTable(headers []string, rows [][]string) string {
 	return alignTable(headers, rows)
 }
 
-type opensslPrinter struct {
-	tmp *os.File
-}
+// opensslPrinter prints certificates with "openssl x509 -text". The
+// temporary file it uses exists only while write runs, so no file is left
+// behind, including when there are no certificates to print.
+type opensslPrinter struct{}
 
-func (p opensslPrinter) printCertificate(w io.Writer, cert []*x509.Certificate) error {
-	err := certutil.ToFile(p.tmp.Name(), cert)
+func (opensslPrinter) printCertificate(w io.Writer, tmpName string, cert []*x509.Certificate) error {
+	err := certutil.ToFile(tmpName, cert)
 	if err != nil {
 		return err
 	}
 
-	out, err := exec.Command("openssl", "x509", "-in", p.tmp.Name(), "-noout", "-text").CombinedOutput()
+	out, err := exec.Command("openssl", "x509", "-in", tmpName, "-noout", "-text").CombinedOutput()
 	if err != nil {
 		return err
 	}
 
-	fmt.Fprintln(w, string(out))
+	if _, err := fmt.Fprintln(w, string(out)); err != nil {
+		return fmt.Errorf("write openssl output: %w", err)
+	}
 	return nil
 }
 
 // printCertsOpenSSL shells out to openssl (if available) to print out each certificate
 func (p opensslPrinter) write(w io.Writer, certs []*x509.Certificate) error {
-	if p.tmp == nil {
-		tmp, err := os.CreateTemp("", "trustprune-print-cert")
-		if err != nil {
-			return err
-		}
-		p.tmp = tmp
+	if len(certs) == 0 {
+		return nil
 	}
+	tmp, err := os.CreateTemp("", "trustprune-print-cert")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	_ = tmp.Close()
+	defer func() { _ = os.Remove(tmpName) }()
 
 	for i := range certs {
-		err := p.printCertificate(w, certs[i:i+1])
-		if err != nil {
+		if err := p.printCertificate(w, tmpName, certs[i:i+1]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (p opensslPrinter) close() {
-	if p.tmp != nil {
-		_ = os.Remove(p.tmp.Name())
-	}
-}
+func (opensslPrinter) close() {}
 
 // longPrinter prints each certificate as a multi-line block.
 // Empty slice fields stay hidden, matching the former short listing.

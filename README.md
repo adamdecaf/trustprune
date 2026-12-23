@@ -44,7 +44,7 @@ trustprune create --file urls.yaml --format jks --out trusted.jks
 trustprune create --file urls.yaml --format mobileconfig --out roots.mobileconfig
 ```
 
-Allowlist files are YAML or JSON. See [docs/allowlists.md](docs/allowlists.md) for fingerprints, country filters, and generating an allowlist from hostnames, platform presets, or browser history.
+Allowlist files are YAML or JSON. See [docs/allowlists.md](docs/allowlists.md) for fingerprints, country filters, and generating an allowlist from hostnames, platform presets, or browser history. Country filters match the certificate Subject C by default; `country-source: ccadb` matches the countries named in the root's CCADB Geographic Focus instead, and omitting the key (or `country-source: subject`) keeps the Subject C behavior.
 
 A Mozilla included-root baseline (roots `certdata.txt` trusts for server authentication) is at [docs/downloads/allowlists/mozilla-included.yaml](docs/downloads/allowlists/mozilla-included.yaml). A data-driven web baseline (the subset of those roots that anchored TLS chains of popular sites) is at [docs/downloads/allowlists/web.yaml](docs/downloads/allowlists/web.yaml). A top-1-million baseline, the same kind of file generated from a complete Tranco top-1-million list instead of a sample, is at [docs/downloads/allowlists/top1m.yaml](docs/downloads/allowlists/top1m.yaml). `--file` accepts those https URLs or a local copy. Steps are under [Baseline allowlists](docs/allowlists.md#baseline-allowlists). The web baseline's header records whether it is a complete scan of its source list or only a sample.
 
@@ -155,6 +155,7 @@ go install github.com/adamdecaf/trustprune@latest
 # Platform store
 trustprune list                          # table (default); formats: table, long, json, openssl, observatory
 trustprune list -v                       # full fingerprint, serial, path, dates, Subject C, CCADB country and owner
+trustprune list --country US             # only certificates whose Subject C or CCADB country is US
 trustprune -v list                       # same; -v/--verbose is accepted on every command and before the subcommand
 trustprune list --format long           # multi-line dump
 trustprune list --format openssl

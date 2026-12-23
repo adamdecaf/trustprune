@@ -25,6 +25,7 @@ Allowlists represent an operation which disables certificate trust in a certific
 
 - `fingerprints`: The SHA-256 fingerprint of a certificate (YAML and JSON). Matching ignores case, colons, and spaces, so an OpenSSL-style `AA:BB:...` value or uppercase hex is the same digest. An entry that is not 64 hex digits after that cleanup is an error: `<file>: fingerprints[N] "<value>": want 64 hex digits (SHA-256)`. If the compact form is 40 hex digits, the error adds `looks like SHA-1`.
 - `Countries`: ISO 3166-1 two-letter country codes of certificates to keep. (e.g. `US` - United States and `JP` - Japan)
+- `country-source`: Which country `countries` is matched against: `subject` (the default, also when the key is omitted or empty) matches the certificate Subject C, and `ccadb` matches the countries named in the root's CCADB Geographic Focus. The value ignores case and surrounding spaces. Any other value is an error: `country-source "<value>": want "ccadb" or "subject"`. With `ccadb`, a focus that names several countries (such as `USA, UK, Global`) matches any of them. A certificate that is not in the CCADB included-roots table, or whose focus names no country (such as `Global`), has no CCADB country, so `countries` does not match it; it can still be kept by fingerprint. Allowlists without `country-source` behave as before.
 
 Allowlists are stored in yaml or json files. There is a basic structure to them which allows for multiple methods of allowlisting. The structure looks like:
 
@@ -37,6 +38,10 @@ fingerprints:
 countries:
  - "US"
  - "JP"
+
+# Optional: match countries against the certificate Subject C (subject, the default)
+# or the countries named in the CCADB Geographic Focus (ccadb)
+country-source: subject
 ```
 
 ```json
