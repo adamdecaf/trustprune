@@ -22,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -106,7 +105,9 @@ func javaInOpenRoot(o *offlineRoot, override string) (Store, error) {
 			return nil, fmt.Errorf("store/java: keystore %s in root %s: %w", override, o.path, err)
 		}
 		resolved = r
-		guests = append(guests, strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(filepath.ToSlash(guest), "/")), "/"))
+		// Keep the override as given, without cleaning it, so a link that
+		// a ".." component steps back through is still walked later.
+		guests = append(guests, strings.TrimPrefix(filepath.ToSlash(guest), "/"))
 	} else {
 		candidates := []string{offlineJavaDebianCacerts}
 		if dir, err := o.resolve("/" + offlineJavaJVMDir); err == nil {

@@ -274,7 +274,9 @@ func OfflineStoreEntries(s any) []string {
 		if err != nil || rel != resolved {
 			continue
 		}
-		add(guest)
+		if !hasDotDotComponent(guest) {
+			add(guest)
+		}
 		if !isJava {
 			continue
 		}
@@ -345,4 +347,16 @@ func (o *offlineRoot) symlinkChain(guestPath string) []string {
 		stack = append(stack, seg)
 	}
 	return links
+}
+
+// hasDotDotComponent reports whether a slash-separated guest path has a ".."
+// component. Joining such a path lexically under the root can name a
+// different entry than the one the guest reaches.
+func hasDotDotComponent(guest string) bool {
+	for _, seg := range strings.Split(guest, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
 }
