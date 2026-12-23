@@ -215,20 +215,26 @@ func TestCreateInRoot_AbsoluteJavaStoreOverrideKeepsTraversal(t *testing.T) {
 	if err := os.Symlink("/data/sub", link); err != nil {
 		t.Fatal(err)
 	}
-	override := root + string(filepath.Separator) + "link" + string(filepath.Separator) + ".." + string(filepath.Separator) + "cacerts"
-	st, err := store.ForAppInRootStore("java", root, override)
-	if err != nil {
-		t.Fatalf("open %s: %v", override, err)
-	}
-	got := st.(store.Informer).GetInfo().Path
-	_ = store.CloseOfflineRoot(st)
-	if want := filepath.Join(root, "data", "cacerts"); got != want {
-		t.Fatalf("selected keystore %s, want %s", got, want)
-	}
-	if err := CreateInRootStore("java", root, override, CreateOptions{AllowlistPath: alPath, Out: link}); err == nil || !strings.Contains(err.Error(), "certificate store") {
-		t.Errorf("create --out on the link traversed by --store: err = %v, want refusal", err)
-	}
-	if got, err := os.Readlink(link); err != nil || got != "/data/sub" {
-		t.Errorf("link was replaced: %q, %v", got, err)
+	sep := string(filepath.Separator)
+	parent, base := filepath.Dir(root), filepath.Base(root)
+	// The root may be spelled with a redundant separator or a "."
+	// component; the suffix after it is still kept as written.
+	for _, spelled := range []string{root, parent + sep + sep + base, parent + sep + "." + sep + base, root + sep} {
+		override := spelled + sep + "link" + sep + ".." + sep + "cacerts"
+		st, err := store.ForAppInRootStore("java", root, override)
+		if err != nil {
+			t.Fatalf("open %s: %v", override, err)
+		}
+		got := st.(store.Informer).GetInfo().Path
+		_ = store.CloseOfflineRoot(st)
+		if want := filepath.Join(root, "data", "cacerts"); got != want {
+			t.Errorf("--store %s: selected keystore %s, want %s", override, got, want)
+		}
+		if err := CreateInRootStore("java", root, override, CreateOptions{AllowlistPath: alPath, Out: link}); err == nil || !strings.Contains(err.Error(), "certificate store") {
+			t.Errorf("--store %s: create --out on the link traversed by --store: err = %v, want refusal", override, err)
+		}
+		if got, err := os.Readlink(link); err != nil || got != "/data/sub" {
+			t.Errorf("--store %s: link was replaced: %q, %v", override, got, err)
+		}
 	}
 }

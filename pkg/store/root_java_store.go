@@ -90,6 +90,64 @@ func ForAppInRootStore(app, root, override string) (Store, error) {
 	return s, nil
 }
 
+// suffixUnderRoot returns the part of the absolute host path override that
+// follows the root directory root, as written, and reports whether override
+// names a path inside root. root is a cleaned absolute path. The components
+// of override that spell the root may use redundant separators or "."
+// components, as in /tmp//image or /tmp/./image for the root /tmp/image.
+// The suffix is not cleaned, so its ".." components stay for resolution
+// inside the root in order. A path that names the root itself, or that does
+// not spell the root before any other component, is not matched.
+func suffixUnderRoot(root, override string) (string, bool) {
+	if filepath.VolumeName(root) != filepath.VolumeName(override) {
+		return "", false
+	}
+	want := rootComponents(root)
+	i := len(filepath.VolumeName(override))
+	matched := 0
+	for matched < len(want) {
+		for i < len(override) && os.IsPathSeparator(override[i]) {
+			i++
+		}
+		if i == len(override) {
+			return "", false
+		}
+		j := i
+		for j < len(override) && !os.IsPathSeparator(override[j]) {
+			j++
+		}
+		switch comp := override[i:j]; comp {
+		case ".":
+		case want[matched]:
+			matched++
+		default:
+			return "", false
+		}
+		i = j
+	}
+	// The root must end at a component boundary, and a separator must
+	// follow it so the override names something inside the root.
+	if i == len(override) || !os.IsPathSeparator(override[i]) {
+		return "", false
+	}
+	for i < len(override) && os.IsPathSeparator(override[i]) {
+		i++
+	}
+	if i == len(override) {
+		return "", false
+	}
+	return override[i:], true
+}
+
+// rootComponents splits a cleaned absolute path into its components below
+// the volume and root separator.
+func rootComponents(p string) []string {
+	sep := func(r rune) bool {
+		return r == '/' || (r == '\\' && filepath.Separator == '\\')
+	}
+	return strings.FieldsFunc(p[len(filepath.VolumeName(p)):], sep)
+}
+
 func javaInOpenRoot(o *offlineRoot, override string) (Store, error) {
 	var resolved string
 	var guests []string
@@ -100,8 +158,7 @@ func javaInOpenRoot(o *offlineRoot, override string) (Store, error) {
 			// ".." components are resolved inside the root in order,
 			// through any symlinks they follow, instead of being cleaned
 			// away first.
-			prefix := strings.TrimSuffix(o.path, string(filepath.Separator)) + string(filepath.Separator)
-			if suffix, ok := strings.CutPrefix(override, prefix); ok {
+			if suffix, ok := suffixUnderRoot(o.path, override); ok {
 				guest = "/" + filepath.ToSlash(suffix)
 			} else if rel, err := filepath.Rel(o.path, override); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				guest = "/" + filepath.ToSlash(rel)

@@ -349,11 +349,12 @@ func (o *offlineRoot) symlinkChain(guestPath string) []string {
 	return links
 }
 
-// hasDotDotComponent reports whether a slash-separated guest path has a ".."
-// component. Joining such a path lexically under the root can name a
-// different entry than the one the guest reaches.
+// hasDotDotComponent reports whether a guest path has a ".." component.
+// Backslashes separate components too, as in splitGuestPath. Joining such a
+// path lexically under the root can name a different entry than the one the
+// guest reaches.
 func hasDotDotComponent(guest string) bool {
-	for _, seg := range strings.Split(guest, "/") {
+	for _, seg := range strings.Split(strings.ReplaceAll(guest, "\\", "/"), "/") {
 		if seg == ".." {
 			return true
 		}
