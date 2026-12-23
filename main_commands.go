@@ -52,7 +52,7 @@ func addCommand(st *runState) *cli.Command {
     trustprune add --file <path> --app openssl --bundle /path/to/ca-bundle.pem
 
 OFFLINE ROOTS
-  --root <dir> changes the Linux platform store, or with --app openssl its
+  --root <dir> changes the Linux platform store (or --app linux), or with --app openssl its
   PEM bundle, inside an offline root filesystem directory instead of the
   host. Platform writes need the Debian/Ubuntu/Alpine layout; a p11-kit
   layout (Fedora/RHEL or Arch) is refused. OpenSSL writes need a PEM
@@ -220,7 +220,7 @@ func allowlistCommand(st *runState) *cli.Command {
     trustprune allowlist --app openssl --file allowlist.json --bundle /path/to/ca-bundle.pem
 
 OFFLINE ROOTS
-  --root <dir> changes the Linux platform store, or with --app openssl its
+  --root <dir> changes the Linux platform store (or --app linux), or with --app openssl its
   PEM bundle, inside an offline root filesystem directory instead of the
   host. Platform writes need the Debian/Ubuntu/Alpine layout; a p11-kit
   layout (Fedora/RHEL or Arch) is refused. OpenSSL writes need a PEM
@@ -453,7 +453,7 @@ func backupCommand(st *runState) *cli.Command {
     trustprune backup --app openssl --bundle /path/to/ca-bundle.pem
 
 OFFLINE ROOTS
-  --root <dir> reads the Linux platform store, or with --app openssl or
+  --root <dir> reads the Linux platform store (or --app linux), or with --app openssl or
   --app certifi that app's store, inside an offline root filesystem
   directory instead of the host. --root cannot be combined with --store or
   --bundle.
@@ -809,7 +809,7 @@ func createCommand(st *runState) *cli.Command {
   --out equal to the store path, or a path inside a directory store, is refused.
 
 OFFLINE ROOTS
-  --root <dir> reads the Linux platform store, or with --app openssl or
+  --root <dir> reads the Linux platform store (or --app linux), or with --app openssl or
   --app certifi that app's store, inside an offline root filesystem
   directory instead of the host. --root cannot be combined with --store or
   --bundle.
@@ -1230,7 +1230,7 @@ FORMATTING
     trustprune list --format observatory --out report.yaml
 
 OFFLINE ROOTS
-  --root <dir> reads the Linux platform store, or with --app openssl or
+  --root <dir> reads the Linux platform store (or --app linux), or with --app openssl or
   --app certifi that app's store, inside an offline root filesystem
   directory instead of the host. --root cannot be combined with --file,
   --url, --store, or --bundle.
@@ -1376,7 +1376,7 @@ func restoreCommand(st *runState) *cli.Command {
     trustprune restore --app firefox --backup <backup-dir> --force
 
 OFFLINE ROOTS
-  --root <dir> changes the Linux platform store, or with --app openssl its
+  --root <dir> changes the Linux platform store (or --app linux), or with --app openssl its
   PEM bundle, inside an offline root filesystem directory instead of the
   host. Platform writes need the Debian/Ubuntu/Alpine layout; a p11-kit
   layout (Fedora/RHEL or Arch) is refused. OpenSSL writes need a PEM

@@ -107,7 +107,7 @@ Honest status as of November 2026. Levels match what the code does today.
 
 
 
-`--root <dir>` operates on the Linux platform store, or with `--app openssl` or `--app certifi` that app's store, inside an offline root filesystem directory instead of the host. `list`, `backup`, and `create` read the platform, openssl, or certifi store there. `add`, `allowlist`, and `restore` change the platform or openssl store there: platform writes need the Debian/Ubuntu/Alpine layout (a p11-kit layout is refused), openssl writes need a PEM bundle rather than only a hashed cert directory, and certifi is read-only with `--root`. `--store` and `--bundle` cannot be combined with `--root`; `list` also refuses `--file` and `--url`, and `allowlist` also refuses `--verify-hosts` and `--verify-file`. Other commands refuse `--root` with exit 2. See [Offline roots](docs/backup-restore.md#offline-roots---root).
+`--root <dir>` operates on the Linux platform store (no `--app`, or `--app linux`), or with `--app openssl` or `--app certifi` that app's store, inside an offline root filesystem directory instead of the host. `list`, `backup`, and `create` read the platform, openssl, or certifi store there. `add`, `allowlist`, and `restore` change the platform or openssl store there: platform writes need the Debian/Ubuntu/Alpine layout (a p11-kit layout is refused), openssl writes need a PEM bundle rather than only a hashed cert directory, and certifi is read-only with `--root`. `--store` and `--bundle` cannot be combined with `--root`; `list` also refuses `--file` and `--url`, and `allowlist` also refuses `--verify-hosts` and `--verify-file`. Other commands refuse `--root` with exit 2. See [Offline roots](docs/backup-restore.md#offline-roots---root).
 
 ## Environment
 
