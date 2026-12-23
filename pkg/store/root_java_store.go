@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -113,9 +114,25 @@ func javaInOpenRoot(o *offlineRoot, override string) (Store, error) {
 				names := make([]string, 0, len(entries))
 				for _, e := range entries {
 					// Regular files such as a README cannot hold a JVM.
-					// Symlinks are kept: they may name a JVM directory
-					// elsewhere in the root, and resolution checks them.
-					if e.isDir() || e.isSymlink() {
+					if e.isDir() {
+						names = append(names, e.name)
+						continue
+					}
+					if !e.isSymlink() {
+						continue
+					}
+					// A symlink is kept only when it leads to a directory
+					// inside the root. One that leaves the root is an error,
+					// as elsewhere in offline roots. A broken link, a link
+					// loop, or a link to a file is skipped.
+					target, err := o.resolve("/" + offlineJavaJVMDir + "/" + e.name)
+					if err != nil {
+						if errors.Is(err, ErrRootEscape) {
+							return nil, fmt.Errorf("store/java: %s/%s in root %s: %w", offlineJavaJVMDir, e.name, o.path, err)
+						}
+						continue
+					}
+					if st, err := o.root.Stat(target); err == nil && st.IsDir() {
 						names = append(names, e.name)
 					}
 				}

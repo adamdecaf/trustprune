@@ -23,6 +23,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/binary"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -212,24 +213,54 @@ func TestOfflineJava_ConcurrentAddsKeepBoth(t *testing.T) {
 }
 
 func TestOfflineJava_DiscoverySkipsFilesInJVMDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privileges on windows")
+	}
 	local := javaTestCert(t, "localcert.pem")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(javaStorePassEnv, "")
 	root := t.TempDir()
-	writeJavaRootFile(t, root, "usr/lib/jvm/README", []byte("jvms\n"))
 	ks := buildJavaKeystore(t, "JKS", "changeit", []string{"local"}, []*x509.Certificate{local})
-	if runtime.GOOS != "windows" {
-		// A JVM directory reached through an in-root symlink is still found.
-		writeJavaRootFile(t, root, "usr/lib/jvm/real-jdk/lib/security/cacerts", ks)
-		if err := os.Symlink("real-jdk", filepath.Join(root, "usr", "lib", "jvm", "java-21")); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		writeJavaRootFile(t, root, "usr/lib/jvm/java-21/lib/security/cacerts", ks)
+	// A regular file, a symlink to it, and a broken symlink sort before the
+	// JVM symlink and must not stop discovery.
+	writeJavaRootFile(t, root, "usr/lib/jvm/README", []byte("jvms\n"))
+	jvm := filepath.Join(root, "usr", "lib", "jvm")
+	if err := os.Symlink("README", filepath.Join(jvm, "00-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing-jdk", filepath.Join(jvm, "01-broken")); err != nil {
+		t.Fatal(err)
+	}
+	// The real JDK directory is outside /usr/lib/jvm, so it is found only
+	// through the symlink.
+	writeJavaRootFile(t, root, "opt/real-jdk/lib/security/cacerts", ks)
+	if err := os.Symlink("/opt/real-jdk", filepath.Join(jvm, "java-21")); err != nil {
+		t.Fatal(err)
 	}
 	js := openJavaRoot(t, root, "")
+	if want := filepath.Join(root, "opt", "real-jdk", "lib", "security", "cacerts"); js.root.abs(js.path) != want {
+		t.Fatalf("discovered %s, want %s", js.root.abs(js.path), want)
+	}
 	certs, err := js.List(nil)
 	if err != nil || len(certs) != 1 {
 		t.Fatalf("list: %d certs, err %v", len(certs), err)
+	}
+
+	// A JVM symlink that leaves the root is still refused.
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(outside, "lib", "security"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "lib", "security", "cacerts"), ks, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "..", "..", "..", filepath.Base(outside)), filepath.Join(jvm, "02-escape")); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := ForAppInRoot("java", root); err == nil {
+		_ = CloseOfflineRoot(st)
+		t.Fatal("JVM symlink leaving the root accepted")
+	} else if !errors.Is(err, ErrRootEscape) {
+		t.Fatalf("escaping JVM symlink: %v, want root escape", err)
 	}
 }
