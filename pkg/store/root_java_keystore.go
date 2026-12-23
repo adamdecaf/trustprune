@@ -436,12 +436,22 @@ func javaLowerCase(s string) string {
 	runes := []rune(s)
 	var b strings.Builder
 	b.Grow(len(s))
+	// The word boundaries are computed once, when the first capital sigma is
+	// seen, and reused for every sigma in the alias.
+	var boundaries map[int]bool
 	for i, r := range runes {
-		switch {
-		case r == 0x0130:
+		switch r {
+		case 0x0130:
 			b.WriteString("i\u0307")
-		case r == 0x03A3 && finalSigma(runes, i):
-			b.WriteRune(0x03C2)
+		case 0x03A3:
+			if boundaries == nil {
+				boundaries = javaWordBoundaries(runes)
+			}
+			if finalSigma(runes, i, boundaries) {
+				b.WriteRune(0x03C2)
+			} else {
+				b.WriteRune(0x03C3)
+			}
 		default:
 			b.WriteRune(unicode.ToLower(r))
 		}
@@ -454,8 +464,7 @@ func javaLowerCase(s string) string {
 // follows a cased character and is not followed by one within the same word,
 // where words are those of Java's BreakIterator.getWordInstance. For example
 // "A\u03a3-A" lowercases to "a\u03c3-a", because the hyphen joins the word.
-func finalSigma(runes []rune, i int) bool {
-	br := javaWordBoundaries(runes)
+func finalSigma(runes []rune, i int, br map[int]bool) bool {
 	before := false
 	for j := i; j > 0 && !br[j]; j-- {
 		if casedRune(runes[j-1]) {

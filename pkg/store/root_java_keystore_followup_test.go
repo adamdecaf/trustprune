@@ -18,6 +18,7 @@ package store
 import (
 	"bytes"
 	"crypto/x509"
+	"strings"
 	"testing"
 	"time"
 )
@@ -154,5 +155,35 @@ func TestKeystoreCodec_FinalSigmaDigitPunctuationGuard(t *testing.T) {
 	}
 	if _, err := build("a\u03c3\u0301.1b").encode("changeit"); err != nil {
 		t.Errorf("PKCS#12 rejected a\u03c3\u0301.1b beside A\u03a3\u0301.1B: %v", err)
+	}
+}
+
+func TestKeystoreCodec_LongSigmaAlias(t *testing.T) {
+	const n = 10000
+	in := strings.Repeat("\u03a3", n)
+	want := strings.Repeat("\u03c3", n-1) + "\u03c2"
+	start := time.Now()
+	got := javaLowerCase(in)
+	if got != want {
+		t.Errorf("javaLowerCase of %d sigmas gave unexpected result", n)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("javaLowerCase of %d sigmas took %v", n, d)
+	}
+	// Sigmas separated by hyphens stay in one word, so only the last is final.
+	in = strings.Repeat("\u03a3-", 2000) + "\u03a3"
+	want = strings.Repeat("\u03c3-", 2000) + "\u03c2"
+	if got := javaLowerCase(in); got != want {
+		t.Error("javaLowerCase of hyphen-separated sigmas gave unexpected result")
+	}
+	for in, want := range map[string]string{
+		"":              "",
+		"Root-Alias":    "root-alias",
+		"\u03c3\u03c2":  "\u03c3\u03c2",
+		"\u0130stanbul": "i\u0307stanbul",
+	} {
+		if got := javaLowerCase(in); got != want {
+			t.Errorf("javaLowerCase(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
