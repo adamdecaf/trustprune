@@ -392,8 +392,8 @@ func ListCertsForAppWithFile(app, storePath string, cfg *ui.Config) error {
 
 // ListCertsInRoot lists certificates from an offline root filesystem directory.
 // An empty app selects the offline Linux platform store.
-func ListCertsInRoot(app, root string, cfg *ui.Config) error {
-	st, err := store.ForAppInRoot(app, root)
+func ListCertsInRoot(app, root, keystore string, cfg *ui.Config) error {
+	st, err := store.ForAppInRootStore(app, root, keystore)
 	if err != nil {
 		return err
 	}

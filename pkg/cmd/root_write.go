@@ -24,8 +24,8 @@ import (
 
 // AllowlistInRoot applies the allowlist at path to app's store (or the Linux
 // platform store when app is empty) inside an offline root filesystem.
-func AllowlistInRoot(app, root, path string, opts allowlist.FetchOptions, stdout io.Writer) error {
-	s, err := store.ForAppInRoot(app, root)
+func AllowlistInRoot(app, root, keystore string, path string, opts allowlist.FetchOptions, stdout io.Writer) error {
+	s, err := store.ForAppInRootStore(app, root, keystore)
 	if err != nil {
 		return err
 	}
@@ -35,8 +35,8 @@ func AllowlistInRoot(app, root, path string, opts allowlist.FetchOptions, stdout
 
 // AddCertsInRoot adds the certificates in file to app's store (or the Linux
 // platform store when app is empty) inside an offline root filesystem.
-func AddCertsInRoot(app, root, file string) error {
-	s, err := store.ForAppInRoot(app, root)
+func AddCertsInRoot(app, root, keystore string, file string) error {
+	s, err := store.ForAppInRootStore(app, root, keystore)
 	if err != nil {
 		return err
 	}
@@ -47,8 +47,8 @@ func AddCertsInRoot(app, root, file string) error {
 // RestoreInRoot restores app's store (or the Linux platform store when app
 // is empty) inside an offline root filesystem from backup, or from the
 // newest offline backup of that root when backup is empty.
-func RestoreInRoot(app, root, backup string) error {
-	s, err := store.ForAppInRoot(app, root)
+func RestoreInRoot(app, root, keystore string, backup string) error {
+	s, err := store.ForAppInRootStore(app, root, keystore)
 	if err != nil {
 		return err
 	}
@@ -60,7 +60,13 @@ func RestoreInRoot(app, root, backup string) error {
 // empty) inside an offline root filesystem and writes the trusted
 // certificates that match the allowlist. The store is not modified.
 func CreateInRoot(app, root string, opts CreateOptions) error {
-	s, err := store.ForAppInRoot(app, root)
+	return CreateInRootStore(app, root, "", opts)
+}
+
+// CreateInRootStore is CreateInRoot with a keystore override for --app java,
+// as described for ForAppInRootStore.
+func CreateInRootStore(app, root, keystore string, opts CreateOptions) error {
+	s, err := store.ForAppInRootStore(app, root, keystore)
 	if err != nil {
 		return err
 	}
