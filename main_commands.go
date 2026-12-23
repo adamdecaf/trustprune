@@ -51,6 +51,15 @@ func addCommand(st *runState) *cli.Command {
   Add a certificate to an openssl PEM CA bundle. --store is not used for openssl.
     trustprune add --file <path> --app openssl --bundle /path/to/ca-bundle.pem
 
+OFFLINE ROOTS
+  --root <dir> changes the Linux platform store (or --app linux), or with --app openssl its
+  PEM bundle, inside an offline root filesystem directory instead of the
+  host. Platform writes need the Debian/Ubuntu/Alpine layout; a p11-kit
+  layout (Fedora/RHEL or Arch) is refused. OpenSSL writes need a PEM
+  bundle, not only a hashed cert directory. --app certifi is read-only
+  with --root. --root cannot be combined with --store or --bundle.
+    trustprune add --root /mnt/image --file new-root.crt
+
 APPS
   Supported apps: ` + store.FormatAppsHelpLine(),
 		Flags: []cli.Flag{
@@ -209,6 +218,16 @@ func allowlistCommand(st *runState) *cli.Command {
 
   Remove untrusted certificates in an explicit OpenSSL PEM CA bundle
     trustprune allowlist --app openssl --file allowlist.json --bundle /path/to/ca-bundle.pem
+
+OFFLINE ROOTS
+  --root <dir> changes the Linux platform store (or --app linux), or with --app openssl its
+  PEM bundle, inside an offline root filesystem directory instead of the
+  host. Platform writes need the Debian/Ubuntu/Alpine layout; a p11-kit
+  layout (Fedora/RHEL or Arch) is refused. OpenSSL writes need a PEM
+  bundle, not only a hashed cert directory. --app certifi is read-only
+  with --root. --root cannot be combined with --store or --bundle,
+  --verify-hosts, or --verify-file.
+    trustprune allowlist --root /mnt/image --file allowlist.yaml
 
 APPS
   Supported apps: ` + store.FormatAppsHelpLine(),
@@ -432,6 +451,13 @@ func backupCommand(st *runState) *cli.Command {
   Poppler: --store <dir> is pdfsig -nssdir and backs up that NSS db.
   OpenSSL: --bundle <ca-bundle.pem> backs up that PEM file instead of discovery.
     trustprune backup --app openssl --bundle /path/to/ca-bundle.pem
+
+OFFLINE ROOTS
+  --root <dir> reads the Linux platform store (or --app linux), or with --app openssl or
+  --app certifi that app's store, inside an offline root filesystem
+  directory instead of the host. --root cannot be combined with --store or
+  --bundle.
+    trustprune backup --root /mnt/image
 
 APPS
   Supported apps: ` + store.FormatAppsHelpLine(),
@@ -781,6 +807,13 @@ func createCommand(st *runState) *cli.Command {
 
   An allowlist that matches no trusted certificate fails before any output file is created.
   --out equal to the store path, or a path inside a directory store, is refused.
+
+OFFLINE ROOTS
+  --root <dir> reads the Linux platform store (or --app linux), or with --app openssl or
+  --app certifi that app's store, inside an offline root filesystem
+  directory instead of the host. --root cannot be combined with --store or
+  --bundle.
+    trustprune create --root /mnt/image --file allowlist.yaml --out roots.pem
 
 APPS
   Supported apps: ` + store.FormatAppsHelpLine(),
@@ -1196,6 +1229,13 @@ FORMATTING
     trustprune list --format json --out certs.json
     trustprune list --format observatory --out report.yaml
 
+OFFLINE ROOTS
+  --root <dir> reads the Linux platform store (or --app linux), or with --app openssl or
+  --app certifi that app's store, inside an offline root filesystem
+  directory instead of the host. --root cannot be combined with --file,
+  --url, --store, or --bundle.
+    trustprune list --root /mnt/image --count
+
 APPS
   Supported apps: ` + store.FormatAppsHelpLine(),
 		Flags: []cli.Flag{
@@ -1334,6 +1374,15 @@ func restoreCommand(st *runState) *cli.Command {
   is refused before any write unless --force.
     trustprune restore --app firefox
     trustprune restore --app firefox --backup <backup-dir> --force
+
+OFFLINE ROOTS
+  --root <dir> changes the Linux platform store (or --app linux), or with --app openssl its
+  PEM bundle, inside an offline root filesystem directory instead of the
+  host. Platform writes need the Debian/Ubuntu/Alpine layout; a p11-kit
+  layout (Fedora/RHEL or Arch) is refused. OpenSSL writes need a PEM
+  bundle, not only a hashed cert directory. --app certifi is read-only
+  with --root. --root cannot be combined with --store or --bundle.
+    trustprune restore --root /mnt/image
 
 APPS
   Supported apps: ` + store.FormatAppsHelpLine(),

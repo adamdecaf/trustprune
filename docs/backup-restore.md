@@ -55,9 +55,13 @@ Parent directory (created as needed):
 
 ### Offline roots (`--root`)
 
-`list --root <dir>` and `backup --root <dir>` read the Linux platform store, or with `--app openssl` or `--app certifi` that app's store, inside an offline root filesystem directory such as an extracted image or chroot. Paths and symlinks are resolved relative to that directory, and reads never fall back to the host. Other commands and apps are refused with `--root` for now, and `add`, `allowlist`, and `restore` are not supported with `--root`.
+`--root <dir>` operates on the Linux platform store (no `--app`, or `--app linux`), or with `--app openssl` or `--app certifi` that app's store, inside an offline root filesystem directory such as an extracted image or chroot, instead of the host. Trust-store paths and their symlinks are resolved relative to that directory, and store access never falls back to the host. `--root` scopes only the trust store: file arguments on the command line are still host paths. These are `add --file`, a local `allowlist --file` or `create --file` (and their local `--signature` and `--pubkey` paths), `restore --backup`, and `create --out`. For example, `create --root /mnt/image --file allowlist.yaml --out /tmp/roots.pem` writes `/tmp/roots.pem` on the host, not inside `/mnt/image`. Any other `--app` is refused, and so are commands other than `list`, `backup`, `create`, `add`, `allowlist`, and `restore` (exit 2).
 
-Offline backups are kept apart from host backups, under `roots/<id>/<store>/trustprune-backup-<time>/` in the same parent directory, where `<id>` identifies the root directory by its path. Host restore and host retention never select them, and `--if-changed` and `--keep` for one root only consider that root's backups.
+- `list`, `backup`, and `create` read the platform (`--app linux`), openssl, or certifi store in the root. `create` never changes the store. It writes to `--out` or stdout and refuses an `--out` that would overwrite the store or its CA sources.
+- `add`, `allowlist`, and `restore` change the platform or openssl store in the root. For the platform store they need the Debian/Ubuntu/Alpine layout; a p11-kit layout (Fedora/RHEL or Arch) is refused, although `list`, `backup`, and `create` can read it. For `--app openssl` they need a PEM bundle; a root with only the hashed cert directory `/etc/ssl/certs` is refused. `--app certifi` is read-only with `--root`, so `add`, `allowlist`, and `restore` refuse it.
+- `--store` and `--bundle` cannot be combined with `--root`. `list --root` also refuses `--file` and `--url`, and `allowlist --root` also refuses `--verify-hosts` and `--verify-file`.
+
+Offline backups are kept apart from host backups, under `roots/<id>/<store>/trustprune-backup-<time>/` in the same parent directory, where `<id>` identifies the root directory by its path. Host restore and host retention never select them, and `--if-changed` and `--keep` for one root only consider that root's backups. `restore --root` restores from the newest offline backup of that root, or from `--backup <path>`.
 
 ### Manifest and content hash
 
