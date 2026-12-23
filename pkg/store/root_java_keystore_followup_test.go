@@ -109,3 +109,50 @@ func TestKeystoreCodec_RejectReplacedCertificate(t *testing.T) {
 		}
 	}
 }
+
+func TestKeystoreCodec_FinalSigmaJavaWordRules(t *testing.T) {
+	// Expected values are from OpenJDK 21 String.toLowerCase(Locale.ENGLISH),
+	// which uses the same word rules as Locale.ROOT for these strings.
+	cases := map[string]string{
+		"A\u03a3\u0301.1B":       "a\u03c2\u0301.1b",
+		"A\u03a3\u0301\u0302.1B": "a\u03c2\u0301\u0302.1b",
+		"A\u03a3.1B":             "a\u03c2.1b",
+		"A\u03a31.B":             "a\u03c21.b",
+		"A\u03a3\u0301-1B":       "a\u03c2\u0301-1b",
+		"A\u03a3\u0301:1B":       "a\u03c2\u0301:1b",
+		"A\u03a3\u0301'1B":       "a\u03c2\u0301'1b",
+		"A\u03a3\u0301.B":        "a\u03c3\u0301.b",
+		"A\u03a3.B":              "a\u03c3.b",
+		"A\u03a3-\u0301B":        "a\u03c2-\u0301b",
+		"A\u03a3\u0301A":         "a\u03c3\u0301a",
+		"A\u03a3\u0301-A":        "a\u03c3\u0301-a",
+		"A\u03a3\u0301\u0300-B":  "a\u03c3\u0301\u0300-b",
+		"A\u03a3\u0301\u0300.B":  "a\u03c3\u0301\u0300.b",
+		"A\u03a3-A":              "a\u03c3-a",
+		"A\u03a3\u0301\u0300B":   "a\u03c3\u0301\u0300b",
+		"A\u03a3\u00ad\u00adB":   "a\u03c2\u00ad\u00adb",
+		"A\u03a3\u00adB":         "a\u03c3\u00adb",
+	}
+	for in, want := range cases {
+		if got := javaLowerCase(in); got != want {
+			t.Errorf("javaLowerCase(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestKeystoreCodec_FinalSigmaDigitPunctuationGuard(t *testing.T) {
+	cert := codecCert(t, "localcert.pem")
+	other := codecCert(t, "example.crt")
+	build := func(alias string) *parsedKeystore {
+		return &parsedKeystore{format: keystorePKCS12, entries: []keystoreEntry{
+			{alias: "A\u03a3\u0301.1B", cert: cert, when: time.Now()},
+			{alias: alias, cert: other, when: time.Now()},
+		}}
+	}
+	if _, err := build("a\u03c2\u0301.1b").encode("changeit"); err == nil {
+		t.Error("PKCS#12 accepted a\u03c2\u0301.1b beside A\u03a3\u0301.1B")
+	}
+	if _, err := build("a\u03c3\u0301.1b").encode("changeit"); err != nil {
+		t.Errorf("PKCS#12 rejected a\u03c3\u0301.1b beside A\u03a3\u0301.1B: %v", err)
+	}
+}
