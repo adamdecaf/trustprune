@@ -46,11 +46,8 @@ Docs-only pull requests skip those Go jobs through a paths-filter. Workflow and 
 
 ## Secret scanning
 
-[`.github/workflows/betterleaks.yml`](.github/workflows/betterleaks.yml) runs on every pull request and on pushes to `master`. It is a separate workflow, so docs-only pull requests are still scanned.
+Secret scanning uses Betterleaks CLI v1.10.0 and the [`.betterleaks.toml`](.betterleaks.toml) config. Run it locally before opening a pull request. `make leaks` scans the working tree, and `make leaks-git` scans the git history of this repository. Both fail when leaks are found. Do not pin `latest` or a Betterleaks v2 release candidate.
 
-The job uses Betterleaks CLI v1.10.0 via `dortort/betterleaks-action` v0.1.0 (SHA-pinned). Auto mode scans git history on push and the working tree on pull requests. The job fails when leaks are found. Do not pin `latest` or a Betterleaks v2 release candidate.
-
-Locally:
 
 ```bash
 make leaks      # working tree
