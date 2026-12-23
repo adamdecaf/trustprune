@@ -38,7 +38,8 @@ func TestSuffixUnderRoot(t *testing.T) {
 		{root, root + "2" + sep + "cacerts", "", false},
 		{root, sep + "tmp" + sep + "other" + sep + "cacerts", "", false},
 		{root, sep + "tmp" + sep + ".." + sep + "image" + sep + "cacerts", "", false},
-		{sep + "/", sep + "link" + sep + ".." + sep + "cacerts", "link" + sep + ".." + sep + "cacerts", true},
+		// The filesystem root, which already ends in a separator.
+		{filepath.VolumeName(root) + sep, filepath.VolumeName(root) + sep + "link" + sep + ".." + sep + "cacerts", "link" + sep + ".." + sep + "cacerts", true},
 	} {
 		got, ok := suffixUnderRoot(tc.root, tc.override)
 		if ok != tc.ok || got != tc.want {
