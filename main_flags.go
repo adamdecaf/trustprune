@@ -168,6 +168,15 @@ func flagListAllowlist() *cli.StringFlag {
 	}
 }
 
+// flagListCountry is the list --country filter.
+func flagListCountry() *cli.StringFlag {
+	return &cli.StringFlag{
+		Name:  "country",
+		Usage: "show only certificates from this ISO 3166-1 alpha-2 country (certificate Subject C or CCADB Geographic Focus, any case)",
+		Local: true,
+	}
+}
+
 // flagAllowlistSHA256 is the optional SHA-256 of the allowlist file bytes.
 // It is checked before the allowlist is parsed. allowlist and create pin
 // --file. list pins --allowlist.

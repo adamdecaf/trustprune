@@ -599,6 +599,7 @@ func listConfig(c *cli.Command) *ui.Config {
 		AllowlistSHA256:    flagString(c, "sha256"),
 		AllowlistSignature: flagString(c, "signature"),
 		AllowlistPubKey:    flagString(c, "pubkey"),
+		Country:            strings.ToUpper(flagString(c, "country")),
 	}
 }
 

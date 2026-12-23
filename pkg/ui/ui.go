@@ -107,6 +107,12 @@ type Config struct {
 	// AllowlistPubKey is the minisign public key for AllowlistSignature
 	// (list --pubkey): a local file or the key itself, not a URL.
 	AllowlistPubKey string
+
+	// Country, when set, keeps only certificates that MatchesCountry
+	// accepts for this ISO 3166-1 alpha-2 code (list --country): the code
+	// is the certificate Subject C or one of the countries named in its
+	// CCADB Geographic Focus. --count counts the certificates kept.
+	Country string
 }
 
 // WriteOutput writes to stdout, or stages the write to cfg.Outfile the
@@ -151,6 +157,12 @@ func ListCertificatesWithMeta(meta Meta, certs []*x509.Certificate, cfg *Config)
 		cfg = &c
 	}
 
+	filtered := false
+	if cfg.Country != "" {
+		certs = FilterByCountry(certs, cfg.Country)
+		filtered = true
+	}
+
 	// -count ignores cfg.UI and the empty-store error. Text formats print "N\n".
 	// --format json (case-insensitive) prints a pretty-printed {"count": N}
 	// object. Either is written to cfg.Outfile when set so stdout stays empty,
@@ -161,7 +173,9 @@ func ListCertificatesWithMeta(meta Meta, certs []*x509.Certificate, cfg *Config)
 
 	// Show something meaningful if there's nothing otherwise. When the
 	// store or source path is known, name it, as list --file does.
-	if len(certs) == 0 {
+	// A country filter that keeps nothing is not an error: print an empty
+	// listing (an empty table or "[]" for JSON).
+	if len(certs) == 0 && !filtered {
 		if cfg.SourcePath != "" {
 			return fmt.Errorf("no certificates in %s", cfg.SourcePath)
 		}
