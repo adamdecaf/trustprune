@@ -19,9 +19,11 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -35,8 +37,7 @@ func opensslTempFiles(t *testing.T, dir string) []string {
 }
 
 // TestOpenSSLPrinterNoTempFileLeak checks that --format openssl leaves no
-// temporary file behind for empty and non-empty certificate lists, including
-// when printing fails.
+// temporary file behind for empty and non-empty certificate lists.
 func TestOpenSSLPrinterNoTempFileLeak(t *testing.T) {
 	if _, err := exec.LookPath("openssl"); err != nil {
 		t.Skip("openssl not on PATH")
@@ -63,7 +64,13 @@ func TestOpenSSLPrinterNoTempFileLeak(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			t.Setenv("TMPDIR", dir)
+			// os.CreateTemp uses TMPDIR on Unix and TMP or TEMP on Windows.
+			for _, env := range []string{"TMPDIR", "TMP", "TEMP"} {
+				t.Setenv(env, dir)
+			}
+			if got := filepath.Clean(os.TempDir()); got != filepath.Clean(dir) {
+				t.Fatalf("os.TempDir() = %q, want %q", got, dir)
+			}
 			var buf bytes.Buffer
 			if err := ListCertificatesWithMeta(Meta{}, tc.certs, &Config{Format: "openssl", UI: "cli", Country: "ZZ"}); err != nil && len(tc.certs) == 0 {
 				t.Fatal(err)
@@ -83,3 +90,43 @@ func TestOpenSSLPrinterNoTempFileLeak(t *testing.T) {
 	}
 
 }
+
+// TestOpenSSLPrinterWriteError checks that a failure to write the openssl
+// output is returned, and that the temporary file is still removed.
+func TestOpenSSLPrinterWriteError(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl not on PATH")
+	}
+	body, err := os.ReadFile(filepath.Join("..", "store", "chrome_root_store.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(body)
+	if block == nil {
+		t.Fatal("no certificate in chrome_root_store.pem")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, env := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(env, dir)
+	}
+	if got := filepath.Clean(os.TempDir()); got != filepath.Clean(dir) {
+		t.Fatalf("os.TempDir() = %q, want %q", got, dir)
+	}
+	err = opensslPrinter{}.write(failingWriter{}, []*x509.Certificate{cert})
+	if err == nil || !strings.Contains(err.Error(), "write openssl output") || !errors.Is(err, errWriteFailed) {
+		t.Errorf("write error = %v, want wrapped write openssl output error", err)
+	}
+	if left := opensslTempFiles(t, dir); len(left) != 0 {
+		t.Errorf("temporary files left behind: %v", left)
+	}
+}
+
+var errWriteFailed = errors.New("write failed")
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errWriteFailed }

@@ -434,7 +434,9 @@ func (opensslPrinter) printCertificate(w io.Writer, tmpName string, cert []*x509
 		return err
 	}
 
-	fmt.Fprintln(w, string(out))
+	if _, err := fmt.Fprintln(w, string(out)); err != nil {
+		return fmt.Errorf("write openssl output: %w", err)
+	}
 	return nil
 }
 
