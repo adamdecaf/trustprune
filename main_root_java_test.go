@@ -80,6 +80,7 @@ func TestCLI_RootFlag_Java(t *testing.T) {
 
 func testCLIRootFlagJava(t *testing.T, fixture string) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TRUSTPRUNE_JAVA_STOREPASS", "")
 	marker := blockHostRefresh(t)
 	root, keystore := javaCLIRoot(t, fixture)
 	before, _ := os.ReadFile(keystore) //nolint:gosec // test keystore path
@@ -141,6 +142,7 @@ func testCLIRootFlagJava(t *testing.T, fixture string) {
 
 func TestCLI_RootFlag_JavaStoreOverride(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TRUSTPRUNE_JAVA_STOREPASS", "")
 	marker := blockHostRefresh(t)
 	root, discovered := javaCLIRoot(t, "local-jks.cacerts")
 	discoveredBefore := readJavaTestFile(t, discovered)

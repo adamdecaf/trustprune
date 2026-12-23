@@ -1,0 +1,91 @@
+// Copyright 2026 Adam Shannon
+//
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
+// You may obtain a copy of the License at
+//
+//     https://www.gnu.org/licenses/gpl-3.0.html
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package cmd
+
+import (
+	"crypto/x509"
+	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCreateInRoot_RefusesSymlinkedJavaKeystoreEntry(t *testing.T) {
+	skipGuardSymlinks(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TRUSTPRUNE_JAVA_STOREPASS", "")
+	ks, err := os.ReadFile(filepath.Join("..", "..", "testdata", "java-root", "local-jks.cacerts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	alPath := filepath.Join(t.TempDir(), "allow.yaml")
+	fp := certutil.GetHexSHA256Fingerprint(*javaGuardCert(t))
+	if err := os.WriteFile(alPath, []byte("fingerprints:\n  - \""+fp+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	setup := func(t *testing.T) (root, entry, target string) {
+		root = t.TempDir()
+		entry = filepath.Join(root, "etc", "ssl", "certs", "java", "cacerts")
+		target = filepath.Join(root, "opt", "java", "cacerts")
+		for _, d := range []string{filepath.Dir(entry), filepath.Dir(target)} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(target, ks, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/opt/java/cacerts", entry); err != nil {
+			t.Fatal(err)
+		}
+		return root, entry, target
+	}
+	check := func(t *testing.T, entry string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "certificate store") {
+			t.Errorf("create --out on the Java keystore: err = %v, want refusal", err)
+		}
+		if fi, lerr := os.Lstat(entry); lerr != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("keystore symlink was replaced: %v", lerr)
+		}
+	}
+
+	root, entry, target := setup(t)
+	check(t, entry, CreateInRoot("java", root, CreateOptions{AllowlistPath: alPath, Out: entry}))
+	check(t, entry, CreateInRoot("java", root, CreateOptions{AllowlistPath: alPath, Out: target}))
+
+	// An explicit --store entry that is a symlink is protected too.
+	root, _, target = setup(t)
+	link := filepath.Join(root, "srv", "cacerts")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/opt/java/cacerts", link); err != nil {
+		t.Fatal(err)
+	}
+	check(t, link, CreateInRootStore("java", root, "/srv/cacerts", CreateOptions{AllowlistPath: alPath, Out: link}))
+	check(t, link, CreateInRootStore("java", root, "/srv/cacerts", CreateOptions{AllowlistPath: alPath, Out: target}))
+}
+
+func javaGuardCert(t *testing.T) *x509.Certificate {
+	t.Helper()
+	certs, err := certutil.FromFile(filepath.Join("..", "..", "testdata", "localcert.pem"))
+	if err != nil || len(certs) == 0 {
+		t.Fatalf("read localcert.pem: %v", err)
+	}
+	return certs[0]
+}

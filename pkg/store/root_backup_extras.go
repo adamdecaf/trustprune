@@ -234,6 +234,25 @@ func OfflineStoreEntries(s any) []string {
 	case offlineFileStore:
 		o, resolved = st.root, st.path
 		guests = offlineCertifiPaths
+	case offlineJavaStore:
+		o, resolved = st.root, st.path
+		for _, g := range st.guests {
+			guests = append(guests, "/"+g)
+		}
+		// Any discovered location that resolves to this keystore is an
+		// entry image consumers may open, even when --store named it.
+		guests = append(guests, offlineJavaDebianCacerts)
+		if dir, err := o.resolve("/" + offlineJavaJVMDir); o != nil && err == nil {
+			if entries, err := o.readDir(dir); err == nil {
+				for _, e := range entries {
+					if e.isDir() || e.isSymlink() {
+						guests = append(guests,
+							"/"+offlineJavaJVMDir+"/"+e.name+"/lib/security/cacerts",
+							"/"+offlineJavaJVMDir+"/"+e.name+"/jre/lib/security/cacerts")
+					}
+				}
+			}
+		}
 	default:
 		return nil
 	}

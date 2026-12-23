@@ -16,9 +16,12 @@
 package store
 
 import (
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -26,6 +29,7 @@ import (
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
+	"github.com/adamdecaf/trustprune/pkg/file"
 )
 
 // offlineJavaStore is a Java cacerts keystore (JKS or PKCS#12) inside an
@@ -36,6 +40,10 @@ type offlineJavaStore struct {
 	root    *offlineRoot
 	path    string // resolved keystore path relative to root
 	backups string
+	// guests are the guest paths, relative to the root, through which this
+	// keystore was named or can be discovered. When such an entry is a
+	// symlink, replacing the entry changes the keystore image consumers see.
+	guests []string
 }
 
 var (
@@ -53,6 +61,9 @@ const (
 	offlineJavaDebianCacerts = "/etc/ssl/certs/java/cacerts"
 	offlineJavaJVMDir        = "usr/lib/jvm"
 	javaBackupFilename       = "cacerts"
+	// javaBackupSourceName is the file inside an offline Java backup that
+	// records the root-relative path of the keystore it was taken from.
+	javaBackupSourceName = "source"
 )
 
 // ForAppInRootStore is ForAppInRoot with a keystore override. override is the
@@ -81,6 +92,7 @@ func ForAppInRootStore(app, root, override string) (Store, error) {
 
 func javaInOpenRoot(o *offlineRoot, override string) (Store, error) {
 	var resolved string
+	var guests []string
 	if strings.TrimSpace(override) != "" {
 		guest := override
 		if filepath.IsAbs(override) {
@@ -93,13 +105,19 @@ func javaInOpenRoot(o *offlineRoot, override string) (Store, error) {
 			return nil, fmt.Errorf("store/java: keystore %s in root %s: %w", override, o.path, err)
 		}
 		resolved = r
+		guests = append(guests, strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(filepath.ToSlash(guest), "/")), "/"))
 	} else {
 		candidates := []string{offlineJavaDebianCacerts}
 		if dir, err := o.resolve("/" + offlineJavaJVMDir); err == nil {
 			if entries, err := o.readDir(dir); err == nil {
 				names := make([]string, 0, len(entries))
 				for _, e := range entries {
-					names = append(names, e.name)
+					// Regular files such as a README cannot hold a JVM.
+					// Symlinks are kept: they may name a JVM directory
+					// elsewhere in the root, and resolution checks them.
+					if e.isDir() || e.isSymlink() {
+						names = append(names, e.name)
+					}
 				}
 				sort.Strings(names)
 				for _, n := range names {
@@ -118,8 +136,12 @@ func javaInOpenRoot(o *offlineRoot, override string) (Store, error) {
 				continue
 			}
 			if st, err := o.root.Stat(r); err == nil && st.Mode().IsRegular() {
-				resolved = r
-				break
+				if resolved == "" {
+					resolved = r
+				}
+				if r == resolved {
+					guests = append(guests, strings.TrimPrefix(gp, "/"))
+				}
 			}
 		}
 		if resolved == "" {
@@ -133,7 +155,12 @@ func javaInOpenRoot(o *offlineRoot, override string) (Store, error) {
 	if !st.Mode().IsRegular() {
 		return nil, fmt.Errorf("store/java: keystore path %s is not a regular file", o.abs(resolved))
 	}
-	return offlineJavaStore{root: o, path: resolved, backups: offlineBackupNamespace(o.path, javaBackupDir)}, nil
+	// Each keystore in the root gets its own backup folder, named by its
+	// resolved root-relative path, so a backup of one keystore never counts
+	// as a backup of another and --keep prunes only that keystore's backups.
+	sum := sha256.Sum256([]byte(filepath.ToSlash(resolved)))
+	ns := filepath.Join(offlineBackupNamespace(o.path, javaBackupDir), hex.EncodeToString(sum[:8]))
+	return offlineJavaStore{root: o, path: resolved, backups: ns, guests: guests}, nil
 }
 
 func (s offlineJavaStore) closeRoot() error { return s.root.Close() }
@@ -170,7 +197,21 @@ func (s offlineJavaStore) save(k *parsedKeystore) error {
 	return s.root.writeFileAtomic(s.path, data, 0o644)
 }
 
+// lockWrites takes the root write lock shared by offline writes, so
+// overlapping runs cannot load the same keystore and then overwrite each
+// other's changes.
+func (s offlineJavaStore) lockWrites() (func(), error) {
+	return lockOfflineRootWrites(s.root)
+}
+
 func (s offlineJavaStore) Add(certs []*x509.Certificate) error {
+	if !DryRun() {
+		unlock, err := s.lockWrites()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
 	k, err := s.load()
 	if err != nil {
 		return err
@@ -184,25 +225,33 @@ func (s offlineJavaStore) Add(certs []*x509.Certificate) error {
 	if len(add) == 0 {
 		return nil
 	}
-	aliases := map[string]bool{}
-	for _, e := range k.entries {
-		aliases[strings.ToLower(e.alias)] = true
+	aliases, err := occupiedKeystoreAliases(k)
+	if err != nil {
+		return err
 	}
 	for _, c := range add {
-		// keytool compares aliases case-insensitively. Host java add uses
-		// the subject name with spaces replaced by underscores.
+		// keytool compares aliases case-insensitively, the way Java
+		// lower-cases them. Host java add uses the subject name with
+		// spaces replaced by underscores.
 		alias := strings.ReplaceAll(certutil.StringifyPKIXName(c.Subject), " ", "_")
 		base := alias
-		for n := 2; aliases[strings.ToLower(alias)]; n++ {
+		for n := 2; aliases[javaLowerCase(alias)]; n++ {
 			alias = fmt.Sprintf("%s-%d", base, n)
 		}
-		aliases[strings.ToLower(alias)] = true
+		aliases[javaLowerCase(alias)] = true
 		k.entries = append(k.entries, keystoreEntry{alias: alias, cert: c, when: time.Now()})
 	}
 	return s.save(k)
 }
 
 func (s offlineJavaStore) Remove(al allowlist.Allowlist) error {
+	if !DryRun() {
+		unlock, err := s.lockWrites()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
 	k, err := s.load()
 	if err != nil {
 		return err
@@ -236,12 +285,93 @@ func (s offlineJavaStore) Backup() error {
 		return nil
 	}
 	return publishOfflineBackup(s.backups, func(dir string) error {
-		return s.root.copyFile(s.path, filepath.Join(dir, javaBackupFilename))
+		if err := s.root.copyFile(s.path, filepath.Join(dir, javaBackupFilename)); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dir, javaBackupSourceName), []byte(filepath.ToSlash(s.path)+"\n"), 0o600)
 	})
 }
 
+// GetLatestBackup returns the newest offline backup of this keystore in this
+// root, or "" when there is none. Backups of other keystores in the same
+// root are in other folders, and a backup whose recorded source is another
+// keystore is skipped.
 func (s offlineJavaStore) GetLatestBackup() (string, error) {
-	return latestOfflineBackup(s.backups)
+	home := file.HomeDir()
+	if home == "" {
+		return "", fmt.Errorf("home directory is unavailable")
+	}
+	dir := filepath.Join(primaryBackupParent(home), s.backups)
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("getLatestBackup: error getting offline backup directory %s, err=%w", s.backups, err)
+	}
+	type cand struct {
+		name string
+		key  int64
+	}
+	var cands []cand
+	for _, e := range ents {
+		key, ok := backupNameKey(e.Name())
+		if !ok || !e.IsDir() {
+			continue
+		}
+		cands = append(cands, cand{e.Name(), key})
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].key != cands[j].key {
+			return cands[i].key > cands[j].key
+		}
+		return cands[i].name > cands[j].name
+	})
+	for _, c := range cands {
+		p := filepath.Join(dir, c.name)
+		recorded, err := readOfflineJavaBackupSource(p)
+		if err != nil {
+			return "", err
+		}
+		if recorded == "" || recorded == filepath.ToSlash(s.path) {
+			return p, nil
+		}
+	}
+	return "", nil
+}
+
+// readJavaBackupSource returns the root-relative keystore path recorded in an
+// offline Java backup directory, or "" when the backup records none.
+func readOfflineJavaBackupSource(backup string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(backup, javaBackupSourceName)) //nolint:gosec // a sidecar inside a trustprune backup
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+// checkJavaBackupSource refuses an offline Java backup recorded for another
+// keystore in the root, unless --force is set. A backup directory without a
+// recorded source, or a keystore file named directly, is accepted.
+func (s offlineJavaStore) checkJavaBackupSource(src string) error {
+	dir := src
+	if st, err := os.Stat(src); err != nil || !st.IsDir() {
+		if filepath.Base(src) != javaBackupFilename {
+			return nil
+		}
+		dir = filepath.Dir(src)
+	}
+	recorded, err := readOfflineJavaBackupSource(dir)
+	if err != nil {
+		return fmt.Errorf("reading source of java backup %s: %w", src, err)
+	}
+	if recorded == "" || recorded == filepath.ToSlash(s.path) || ForceRestore() {
+		return nil
+	}
+	return fmt.Errorf("refusing restore: java backup %s was taken from %s in the root, not %s; pass --force to restore it into a different keystore", src, recorded, filepath.ToSlash(s.path))
 }
 
 func (s offlineJavaStore) backupContentEntries(backup string) ([]backupTrustEntry, error) {
@@ -286,9 +416,50 @@ func (s offlineJavaStore) Restore(where string) error {
 	if _, err := parseKeystore(data, keystorePassword()); err != nil {
 		return fmt.Errorf("restore source %s is not a valid Java keystore: %w", p, err)
 	}
+	if err := s.checkJavaBackupSource(src); err != nil {
+		return err
+	}
 	if DryRun() {
 		reportDryRun("restore", "java", s.root.abs(s.path))
 		return nil
 	}
+	unlock, err := s.lockWrites()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return s.root.writeFileAtomic(s.path, data, 0o644)
+}
+
+// occupiedKeystoreAliases returns the aliases Java would find in k, keyed by
+// javaLowerCase: trusted-certificate entries, preserved JKS private-key and
+// secret-key entries, and PKCS#12 bags that are not trusted certificates.
+func occupiedKeystoreAliases(k *parsedKeystore) (map[string]bool, error) {
+	aliases := map[string]bool{}
+	for _, e := range k.entries {
+		if e.cert != nil {
+			aliases[javaLowerCase(e.alias)] = true
+		}
+	}
+	if k.format == keystoreJKS {
+		for _, raw := range k.others {
+			alias, err := jksOtherAlias(raw)
+			if err != nil {
+				return nil, fmt.Errorf("reading alias of preserved keystore entry: %w", err)
+			}
+			aliases[javaLowerCase(alias)] = true
+		}
+	}
+	if k.format == keystorePKCS12 && k.p12 != nil {
+		slots, err := pkcs12Slots(k, k.p12)
+		if err != nil {
+			return nil, err
+		}
+		for _, slot := range slots {
+			if slot.entry < 0 {
+				aliases[javaLowerCase(slot.alias)] = true
+			}
+		}
+	}
+	return aliases, nil
 }
