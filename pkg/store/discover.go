@@ -71,7 +71,7 @@ const discoverMaxFileSize = 64 << 20
 // DiscoverStores walks a directory tree read-only and returns every CA
 // bundle and truststore it recognizes, sorted by path. Each file is
 // reported once: symlinked or hard-linked aliases of the same file are
-// folded into one path, preferring a path that is not a symlink, and the other
+// folded into one path, preferring a direct path that is not reached
 // paths are listed in Aliases.
 // Directory symlinks are followed only when they stay inside the walked
 // tree, and each directory is visited once, so loops end. Unreadable
@@ -94,6 +94,7 @@ type discoverCandidate struct {
 	rel     string // resolved path of the file, slash-separated, relative to the root
 	display string // path as reached, slash-separated, relative to the root
 	symlink bool
+	unnamed bool // hard link under a name that is not a store name
 	info    fs.FileInfo
 	kind    string
 	count   *int
@@ -105,9 +106,59 @@ type discoverWalker struct {
 	base      string // host display base: cleaned absolute walked directory
 	startRel  string
 	startDisp string
-	visited   []fs.FileInfo
+	visited   *discoverDirSet
 	found     []discoverCandidate
+	others    []discoverOther
+	replaced  []discoverOther // paths rewritten by remapPrefix, kept as aliases
 	results   []DiscoveredStore
+}
+
+// discoverOther is a regular file whose name is not a recognized store
+// name. A hard link with such a name can still be an alias of a found store.
+type discoverOther struct {
+	display string
+	info    fs.FileInfo
+}
+
+// discoverDirVisit is one directory identity already walked, with the
+// display path it was reached by and whether that path goes through a
+// directory symlink or a hard-linked directory alias.
+type discoverDirVisit struct {
+	info     fs.FileInfo
+	disp     string
+	indirect bool
+}
+
+// discoverDirSet remembers walked directories by identity. Where the
+// platform exposes device and inode numbers it is a map; otherwise it
+// falls back to comparing with os.SameFile.
+type discoverDirSet struct {
+	byKey map[discoverFileKey]*discoverDirVisit
+	list  []*discoverDirVisit
+}
+
+func newDiscoverDirSet() *discoverDirSet {
+	return &discoverDirSet{byKey: map[discoverFileKey]*discoverDirVisit{}}
+}
+
+func (s *discoverDirSet) lookup(info fs.FileInfo) *discoverDirVisit {
+	if key, ok := discoverKeyOf(info); ok {
+		return s.byKey[key]
+	}
+	for _, v := range s.list {
+		if os.SameFile(v.info, info) {
+			return v
+		}
+	}
+	return nil
+}
+
+func (s *discoverDirSet) add(v *discoverDirVisit) {
+	if key, ok := discoverKeyOf(v.info); ok {
+		s.byKey[key] = v
+		return
+	}
+	s.list = append(s.list, v)
 }
 
 func newDiscoverWalker(opts DiscoverOptions) (*discoverWalker, error) {
@@ -127,7 +178,10 @@ func newDiscoverWalker(opts DiscoverOptions) (*discoverWalker, error) {
 			return nil, fmt.Errorf("discover %s in root %s: %w", guest, o.path, err)
 		}
 		w.startRel = rel
-		w.startDisp = discoverGuestClean(guest)
+		// Report the resolved path, so a start path that steps through a
+		// symlink and then ".." names the directory or file inspected.
+		w.startDisp = rel
+		w.visited = newDiscoverDirSet()
 		return w, nil
 	}
 	p := strings.TrimSpace(opts.Path)
@@ -152,14 +206,22 @@ func newDiscoverWalker(opts DiscoverOptions) (*discoverWalker, error) {
 	}
 	w.root, w.base = o, filepath.Clean(dir)
 	w.startRel, w.startDisp = name, name
+	w.visited = newDiscoverDirSet()
+	if name != "." {
+		// A starting-file symlink is resolved on the host first, so an
+		// absolute target inside the same directory is accepted, and the
+		// target must stay inside that directory.
+		lst, lerr := o.root.Lstat(name)
+		if lerr == nil && lst.Mode()&fs.ModeSymlink != 0 {
+			resolved, rerr := w.resolveLink(".", name)
+			if rerr != nil {
+				_ = o.root.Close()
+				return nil, fmt.Errorf("discover %s: %w", p, rerr)
+			}
+			w.startRel = resolved
+		}
+	}
 	return w, nil
-}
-
-// discoverGuestClean normalizes a guest start path to an absolute guest
-// path. The result is only used to name the start in the output.
-func discoverGuestClean(guest string) string {
-	g := path.Clean("/" + strings.ReplaceAll(guest, `\`, "/"))
-	return g
 }
 
 func (w *discoverWalker) start() error {
@@ -168,38 +230,46 @@ func (w *discoverWalker) start() error {
 		return fmt.Errorf("discover: %w", err)
 	}
 	if st.IsDir() {
-		w.walkDir(w.startRel, w.startDisp)
-		return nil
+		return w.walkDir(w.startRel, w.startDisp, false, true)
 	}
 	if !st.Mode().IsRegular() {
 		return nil
 	}
-	lst, lerr := w.root.root.Lstat(w.startRel)
-	w.consider(w.startRel, w.startDisp, lerr == nil && lst.Mode()&fs.ModeSymlink != 0, st)
+	lst, lerr := w.root.root.Lstat(w.startDisp)
+	symlink := lerr == nil && lst.Mode()&fs.ModeSymlink != 0
+	if err := w.consider(w.startRel, w.startDisp, symlink, !symlink, st); err != nil {
+		return fmt.Errorf("discover: %w", err)
+	}
 	return nil
 }
 
-func (w *discoverWalker) seen(info fs.FileInfo) bool {
-	for _, v := range w.visited {
-		if os.SameFile(v, info) {
-			return true
-		}
-	}
-	return false
-}
-
-func (w *discoverWalker) walkDir(rel, disp string) {
+func (w *discoverWalker) walkDir(rel, disp string, indirect, start bool) error {
 	info, err := w.root.root.Stat(rel)
-	if err != nil || !info.IsDir() || w.seen(info) {
-		return
+	if err != nil || !info.IsDir() {
+		if start && err != nil {
+			return fmt.Errorf("discover: %w", err)
+		}
+		return nil
 	}
-	w.visited = append(w.visited, info)
+	if v := w.visited.lookup(info); v != nil {
+		// Reached again. A direct path replaces an earlier path through a
+		// directory symlink, so the direct descendant paths are reported.
+		if v.indirect && !indirect {
+			w.remapPrefix(v.disp, disp)
+			v.disp, v.indirect = disp, false
+		}
+		return nil
+	}
+	w.visited.add(&discoverDirVisit{info: info, disp: disp, indirect: indirect})
 	if w.skipVirtual(rel) {
-		return
+		return nil
 	}
-	entries, err := w.root.readDir(rel)
+	entries, err := w.readDir(rel)
 	if err != nil {
-		return
+		if start {
+			return fmt.Errorf("discover: %w", err)
+		}
+		return nil
 	}
 	sortRootEntries(entries)
 	for _, e := range entries {
@@ -222,11 +292,82 @@ func (w *discoverWalker) walkDir(rel, disp string) {
 			if e.isSymlink() && !w.withinStart(target) {
 				continue
 			}
-			w.walkDir(target, childDisp)
+			_ = w.walkDir(target, childDisp, indirect || e.isSymlink(), false)
 		case st.Mode().IsRegular():
-			w.consider(target, childDisp, e.isSymlink(), st)
+			if e.isSymlink() && !w.withinStart(target) {
+				continue
+			}
+			_ = w.consider(target, childDisp, e.isSymlink(), !indirect && !e.isSymlink(), st)
 		}
 	}
+	return nil
+}
+
+// remapPrefix rewrites display paths under the directory display path old
+// to lie under new instead.
+func (w *discoverWalker) remapPrefix(old, repl string) {
+	swapped := func(p string) (string, bool) {
+		if old == "." {
+			if p == "." {
+				return repl, true
+			}
+			return path.Join(repl, p), true
+		}
+		if p == old {
+			return repl, true
+		}
+		if strings.HasPrefix(p, old+"/") {
+			return path.Join(repl, strings.TrimPrefix(p, old+"/")), true
+		}
+		return p, false
+	}
+	for i := range w.replaced {
+		if n, ok := swapped(w.replaced[i].display); ok {
+			w.replaced[i].display = n
+		}
+	}
+	for i := range w.found {
+		c := &w.found[i]
+		if n, ok := swapped(c.display); ok {
+			w.replaced = append(w.replaced, discoverOther{display: c.display, info: c.info})
+			c.display, c.symlink = n, false
+		}
+	}
+	for i := range w.others {
+		o := &w.others[i]
+		if n, ok := swapped(o.display); ok {
+			w.replaced = append(w.replaced, discoverOther{display: o.display, info: o.info})
+			o.display = n
+		}
+	}
+}
+
+// readDir lists the directory rel without following entries. Unlike
+// offlineRoot.readDir, a symlink whose target cannot be read drops only
+// that entry, not the whole listing.
+func (w *discoverWalker) readDir(rel string) ([]rootEntry, error) {
+	f, err := w.root.open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	infos, err := f.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]rootEntry, 0, len(infos))
+	for _, info := range infos {
+		e := rootEntry{name: info.Name(), mode: info.Type()}
+		if e.isSymlink() {
+			target, lerr := w.root.root.Readlink(path.Join(rel, info.Name()))
+			if lerr != nil {
+				continue
+			}
+			e.target = target
+		}
+		out = append(out, e)
+	}
+	return out, nil
 }
 
 // skipVirtual reports whether rel is a kernel filesystem at the top of a
@@ -271,25 +412,40 @@ func (w *discoverWalker) resolveLink(dir, name string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
-func (w *discoverWalker) consider(rel, disp string, symlink bool, info fs.FileInfo) {
+// consider inspects one regular file. direct is false when the file was
+// reached through a symlink or a directory symlink. Errors are returned
+// only for a file the caller asked for explicitly.
+func (w *discoverWalker) consider(rel, disp string, symlink, direct bool, info fs.FileInfo) error {
 	kind, ok := discoverCandidateKind(path.Base(rel), path.Base(disp))
-	if !ok || info.Size() > discoverMaxFileSize {
-		return
+	if !ok {
+		w.others = append(w.others, discoverOther{display: disp, info: info})
+		return nil
+	}
+	if info.Size() > discoverMaxFileSize {
+		return nil
 	}
 	data, err := w.readRegular(rel, info)
 	if err != nil {
-		return
+		return err
 	}
 	kind, count, ok := classifyDiscoverStore(kind, data, strings.EqualFold(path.Base(rel), "cacerts") || strings.EqualFold(path.Base(disp), "cacerts"))
 	if !ok {
-		return
+		return nil
 	}
-	w.found = append(w.found, discoverCandidate{rel: rel, display: disp, symlink: symlink, info: info, kind: kind, count: count})
+	w.found = append(w.found, discoverCandidate{rel: rel, display: disp, symlink: !direct, info: info, kind: kind, count: count})
+	return nil
 }
 
 // readRegular reads the resolved file rel, refusing anything that is not
 // the regular file that was inspected.
 func (w *discoverWalker) readRegular(rel string, info fs.FileInfo) ([]byte, error) {
+	// Check the type again right before opening, so a file replaced by a
+	// FIFO or device since the walk inspected it is not opened.
+	if pre, err := w.root.root.Stat(rel); err != nil {
+		return nil, err
+	} else if !pre.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
 	f, err := w.root.open(rel)
 	if err != nil {
 		return nil, err
@@ -345,10 +501,32 @@ func (w *discoverWalker) finish() {
 			g.items = append(g.items, c)
 		}
 	}
+	// Hard links under names that are not recognized store names are
+	// aliases of a found store all the same.
+	for _, o := range append(append([]discoverOther(nil), w.others...), w.replaced...) {
+		for _, g := range groups {
+			if !os.SameFile(g.info, o.info) {
+				continue
+			}
+			dup := false
+			for _, it := range g.items {
+				if it.display == o.display {
+					dup = true
+				}
+			}
+			if !dup {
+				g.items = append(g.items, discoverCandidate{display: o.display, unnamed: true})
+			}
+			break
+		}
+	}
 	w.results = make([]DiscoveredStore, 0, len(groups))
 	for _, g := range groups {
 		items := g.items
 		sort.Slice(items, func(i, j int) bool {
+			if items[i].unnamed != items[j].unnamed {
+				return !items[i].unnamed
+			}
 			if items[i].symlink != items[j].symlink {
 				return !items[i].symlink
 			}
@@ -443,7 +621,8 @@ func classifyDiscoverStore(kind string, data []byte, cacerts bool) (string, *int
 	return "", nil, false
 }
 
-// countDiscoverPEM counts CERTIFICATE blocks that parse. ok is false when
+// countDiscoverPEM counts CERTIFICATE blocks, and TRUSTED CERTIFICATE
+// blocks as in OpenSSL trust bundles, that parse. ok is false when
 // the file has no PEM certificate at all, or when it is a private key or
 // certificate request bundle.
 func countDiscoverPEM(data []byte) (int, bool) {
@@ -456,7 +635,7 @@ func countDiscoverPEM(data []byte) (int, bool) {
 			break
 		}
 		switch {
-		case block.Type == "CERTIFICATE":
+		case block.Type == "CERTIFICATE", block.Type == "TRUSTED CERTIFICATE":
 			blocks++
 			if _, err := certutil.ParseCertificate(block.Bytes); err == nil {
 				n++
@@ -475,7 +654,7 @@ func classifyDiscoverKeystore(data []byte, cacerts bool) (string, *int, bool) {
 	switch detectKeystoreFormat(data) {
 	case keystoreJKS:
 		trusted, total, err := countJKSEntries(data)
-		if err != nil || total == 0 || (trusted == 0 && !cacerts) {
+		if err != nil || (!cacerts && (total == 0 || trusted == 0)) {
 			return "", nil, false
 		}
 		return DiscoverKindJKS, &trusted, true
@@ -591,7 +770,7 @@ func classifyDiscoverPKCS12(data []byte, cacerts bool) (string, *int, bool) {
 			}
 			return "", nil, false
 		}
-		if len(k.entries) == 0 {
+		if len(k.entries) == 0 && !cacerts {
 			return "", nil, false
 		}
 		n := len(k.entries)
@@ -620,10 +799,17 @@ var nssCertificateClass = []byte{0x00, 0x00, 0x00, 0x01}
 
 // countNSSCert9 counts certificate objects in an NSS cert9.db, read from
 // memory so the database is never opened for writing.
-func countNSSCert9(data []byte) (int, bool) {
+func countNSSCert9(data []byte) (n int, ok bool) {
 	if !bytes.HasPrefix(data, []byte("SQLite format 3\x00")) {
 		return 0, false
 	}
+	// The SQLite reader can panic on a corrupt database. Treat that as a
+	// file that is not an NSS database.
+	defer func() {
+		if recover() != nil {
+			n, ok = 0, false
+		}
+	}()
 	db, err := sqlite3.OpenFrom(bytes.NewReader(data))
 	if err != nil {
 		return 0, false
@@ -637,7 +823,7 @@ func countNSSCert9(data []byte) (int, bool) {
 	if !found {
 		return 0, false
 	}
-	n := 0
+	n = 0
 	err = db.VisitTableRecords("nssPublic", func(_ *int64, rec sqlite3.Record) error {
 		if len(rec.Values) > 1 {
 			if b, ok := rec.Values[1].([]byte); ok && bytes.Equal(b, nssCertificateClass) {

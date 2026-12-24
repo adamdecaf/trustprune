@@ -208,6 +208,9 @@ func TestDiscoverHostDoesNotFollowOutsideLinks(t *testing.T) {
 func TestDiscoverHardLinkDedup(t *testing.T) {
 	dir := t.TempDir()
 	src := discoverWrite(t, dir, "a/cacert.pem", discoverRead(t, "lots.crt"))
+	if err := os.Mkdir(filepath.Join(dir, "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Link(src, filepath.Join(dir, "b", "cacert.pem")); err != nil {
 		t.Skipf("hard links unavailable: %v", err)
 	}

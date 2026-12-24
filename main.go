@@ -287,8 +287,12 @@ func withTrace(st *runState, fn cli.ActionFunc) cli.ActionFunc {
 		if stderr == nil {
 			stderr = c.Root().ErrWriter
 		}
-		if err := setupBlocklistData(c, stderr); err != nil {
-			return err
+		// discover never uses blocklist data and promises no network
+		// access, so it does not load (or fetch) --blocklist-url.
+		if c.Name != "discover" {
+			if err := setupBlocklistData(c, stderr); err != nil {
+				return err
+			}
 		}
 		return fn(ctx, c)
 	}

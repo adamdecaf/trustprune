@@ -444,8 +444,8 @@ func discoverCommand(st *runState) *cli.Command {
 
   The walk starts at path, or at the current directory when path is omitted.
   Discovery is read-only, makes no network calls, and runs no external
-  programs. A file reached through several symlinks or hard links is listed
-  once. Directory symlinks are followed only inside the walked tree.
+  programs. It does not load --blocklist-url. A file reached through several
+  symlinks or hard links is listed once. Directory symlinks are followed only inside the walked tree.
   Unreadable files and directories are skipped.
 
   With --root <dir>, the tree is an offline root filesystem and path is a

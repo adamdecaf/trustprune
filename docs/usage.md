@@ -49,7 +49,7 @@ Every command uses the same statuses: `0` for success, `1` for a runtime error, 
 | `connect` | 0 | 2 | 1 | 1 | Exits 1 when verification fails, including an unknown authority |
 | `create` | 0 | 2 | 1 | 1 | With `--check` it exits 3 when the output file is missing or differs |
 | `diff` | 0 | 2 | 1 | - | Exits 1 when the certificates differ; that is not an `ERROR:` line |
-| `discover` | 0 | 2 | 1 | - | An unknown `--format`, more than one path, or an empty `--root` is a usage error (2). A missing or unreadable path or root, or a path that escapes `--root`, is a runtime error (1). Finding no stores is success (0) |
+| `discover` | 0 | 2 | 1 | - | An unknown `--format`, more than one path, or an empty `--root` is a usage error (2). A missing or unreadable path or root, a starting directory that cannot be listed, a requested file that cannot be read, or a path that escapes `--root`, is a runtime error (1). Unreadable files and directories found during the walk are skipped. Finding no stores is success (0) |
 | `gen-allowlist` | 0 | 2 | 1 | - | A host that cannot be read is skipped and does not fail a scan that collects at least one CA. If no CA is collected at all, for example `--no-presets --hosts 127.0.0.1:1`, that is a runtime error and it exits 1. With `--out` but no source, it prints help and exits 0 |
 | `list` | 0 | 2 | 1 | 1 | |
 | `restore` | 0 | 2 | 1 | 1 | |
@@ -93,7 +93,7 @@ STATUS is `found`, `not-found`, `guide only`, or `list only`. `list only` means 
 
 ## discover
 
-Walk a directory tree and report every CA bundle and truststore found. Discovery is read-only, makes no network calls, and runs no external programs.
+Walk a directory tree and report the CA bundles and truststores found under recognized file names. Discovery is read-only, makes no network calls, and runs no external programs. It does not load `--blocklist-url`.
 
 ```bash
 trustprune discover [path]
@@ -103,9 +103,9 @@ trustprune --root /mnt/image discover
 
 Without a path, the walk starts at the current directory. It recognizes vendored PEM bundles (`cacert.pem`, for example from certifi, pip, botocore, the AWS CLI, and gcloud, plus `ca-bundle.crt`, `ca-bundle.pem`, `ca-certificates.crt`, and `cert.pem`), Java `cacerts` and other `.jks` or `.p12` truststores, and NSS databases (`cert9.db`, `cert8.db`). A PEM file counts only when it holds at least one certificate that parses. A `.jks` or `.p12` file other than `cacerts` counts only when it holds at least one trusted certificate entry. The certificate count of a JKS keystore does not need its password. A PKCS#12 keystore is opened with `TRUSTPRUNE_JAVA_STOREPASS`, `changeit`, or an empty password; a `cacerts` file that opens with none of them is listed with an unknown count. `cert9.db` is counted from the database contents. A legacy `cert8.db` is listed with an unknown count.
 
-Each store is listed once. When symlinks or hard links reach the same file by other paths, those paths are listed as aliases. Directory symlinks are followed only when they stay inside the walked tree, so symlink loops end. Links that leave the tree are not followed. Unreadable files and directories are skipped. When the walk starts at the host `/`, `/proc`, `/sys`, and `/dev` are skipped.
+Each store is listed once. When symlinks or hard links reach the same file by other paths, including hard links under other file names, those paths are listed in `aliases` in JSON output; the default table does not show them. When a directory is reached both directly and through a directory symlink, the direct paths are reported. Symlinks, both to files and to directories, are followed only when their target stays inside the walked tree, so symlink loops end and a subtree walk does not report stores outside the subtree. Unreadable files and directories found during the walk are skipped, but a requested path that cannot be listed or read is a runtime error (exit 1). A requested file is reported only when it is a recognized store. When the walk starts at the host `/`, `/proc`, `/sys`, and `/dev` are skipped.
 
-With `--root <dir>`, the tree is an offline root filesystem, the optional path is a path inside it (default `/`), and reported paths are paths inside the root. Absolute symlinks resolve inside the root, never on the host.
+With `--root <dir>`, the tree is an offline root filesystem, the optional path is a path inside it (default `/`), and reported paths are resolved paths inside the root. Absolute symlinks resolve inside the root, never on the host.
 
 | Flag | Meaning |
 |------|---------|
@@ -121,7 +121,16 @@ PATH                                                                    OWNER   
 /usr/lib/jvm/java-21/lib/security/cacerts                               java      jks        90
 ```
 
-The JSON paths can feed a per-path loop, for example `trustprune list --app certifi --store <path>` or `trustprune list --app java --store <path>` for each discovered store.
+On the host, the JSON paths can feed a per-path loop, for example `trustprune list --app certifi --store <path>` or `trustprune list --app java --store <path>` for each discovered store.
+
+For stores discovered with `--root <dir>`, the reported paths are paths inside that root, not host paths. Pass the same `--root` again. A Java keystore in the root can be listed by its discovered path:
+
+```bash
+trustprune --root /mnt/image discover --format json
+trustprune --root /mnt/image list --app java --store /usr/lib/jvm/java-21/lib/security/cacerts
+```
+
+`--root` cannot be combined with `--store` except with `--app java`, and cannot be combined with `--bundle`. So a discovered certifi or openssl bundle inside a root cannot be selected by path with `--root`: `list --root` with `--app certifi` is read-only and reads the bundle it finds in the root, and `list --root` without `--app` reads the Linux platform store of the root. To read another bundle inside the image by path, run `list --app certifi --store <dir>/<path>` on the host path under the root directory.
 
 ## Acrobat
 
