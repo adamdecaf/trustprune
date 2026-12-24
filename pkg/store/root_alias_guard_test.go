@@ -41,32 +41,42 @@ func realRoot(t *testing.T, root string) string {
 	return real
 }
 
-func TestOfflineSourceDirs_HostRootAliasIsResolved(t *testing.T) {
+func TestOfflineRootPaths_ReportsGivenAndResolvedRoot(t *testing.T) {
 	skipOnWindowsSymlinks(t)
 	offlineHome(t)
 	root, _, _ := debianTestRoot(t)
 	real := realRoot(t, root)
 	alias := aliasRoot(t, root)
-	got := sourceDirsOf(t, alias)
-	for _, want := range []string{"usr/share/ca-certificates", "etc/ca-certificates.conf"} {
-		if !slices.Contains(got, rootPath(real, want)) {
-			t.Errorf("OfflineSourceDirs = %v, missing %s", got, rootPath(real, want))
-		}
+	for _, tc := range []struct{ open, given string }{{alias, alias}, {real, real}} {
+		withLinuxRoot(t, tc.open, func(s Store) {
+			given, resolved, ok := OfflineRootPaths(any(s))
+			if !ok || given != tc.given || resolved != real {
+				t.Errorf("OfflineRootPaths(%s) = %q, %q, %v; want %q, %q, true", tc.open, given, resolved, ok, tc.given, real)
+			}
+		})
 	}
-	for _, p := range got {
-		if rel, err := filepath.Rel(alias, p); err == nil && rel != ".." && !filepath.IsAbs(rel) && (rel == "." || rel[0] != '.') {
-			t.Errorf("OfflineSourceDirs keeps the host root alias: %s", p)
-		}
+	if _, _, ok := OfflineRootPaths("not a store"); ok {
+		t.Error("OfflineRootPaths for a non-store: ok = true, want false")
 	}
-	// The root opened through the alias keeps its given path for backups.
-	withLinuxRoot(t, alias, func(s Store) {
-		if ls, ok := s.(offlineLinuxStore); !ok || ls.root.path != alias {
-			t.Errorf("root path changed from the given alias %s", alias)
-		}
-	})
 }
 
-func TestOfflineStoreEntries_HostRootAliasIsResolved(t *testing.T) {
+// The protected paths keep the root spelling as given, so alias-spelled
+// outputs still match and OS aliases such as macOS /var or Windows short
+// names are not rewritten.
+func TestOfflineSourceDirs_HostRootAliasKeepsGivenSpelling(t *testing.T) {
+	skipOnWindowsSymlinks(t)
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	alias := aliasRoot(t, root)
+	got := sourceDirsOf(t, alias)
+	for _, want := range []string{"usr/share/ca-certificates", "etc/ca-certificates.conf"} {
+		if !slices.Contains(got, rootPath(alias, want)) {
+			t.Errorf("OfflineSourceDirs = %v, missing %s", got, rootPath(alias, want))
+		}
+	}
+}
+
+func TestOfflineStoreEntries_HostRootAliasKeepsGivenSpelling(t *testing.T) {
 	skipOnWindowsSymlinks(t)
 	offlineHome(t)
 	root, a, b := debianTestRoot(t)
@@ -78,7 +88,6 @@ func TestOfflineStoreEntries_HostRootAliasIsResolved(t *testing.T) {
 	if err := os.Symlink("/opt/bundle.crt", rootPath(root, "etc/ssl/certs/ca-certificates.crt")); err != nil {
 		t.Fatal(err)
 	}
-	real := realRoot(t, root)
 	alias := aliasRoot(t, root)
 	for _, app := range []string{"linux", "openssl"} {
 		s, err := ForAppInRoot(app, alias)
@@ -87,16 +96,13 @@ func TestOfflineStoreEntries_HostRootAliasIsResolved(t *testing.T) {
 		}
 		got := OfflineStoreEntries(any(s))
 		_ = CloseOfflineRoot(s)
-		if !slices.Contains(got, rootPath(real, "etc/ssl/certs/ca-certificates.crt")) {
-			t.Errorf("%s: OfflineStoreEntries = %v, missing the resolved guest bundle entry", app, got)
-		}
-		if slices.Contains(got, rootPath(alias, "etc/ssl/certs/ca-certificates.crt")) {
-			t.Errorf("%s: OfflineStoreEntries keeps the host root alias: %v", app, got)
+		if !slices.Contains(got, rootPath(alias, "etc/ssl/certs/ca-certificates.crt")) {
+			t.Errorf("%s: OfflineStoreEntries = %v, missing the guest bundle entry under the given root", app, got)
 		}
 	}
 }
 
-func TestOfflineStoreEntries_JavaHostRootAliasIsResolved(t *testing.T) {
+func TestOfflineStoreEntries_JavaHostRootAliasKeepsGivenSpelling(t *testing.T) {
 	skipOnWindowsSymlinks(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(javaStorePassEnv, "")
@@ -112,7 +118,6 @@ func TestOfflineStoreEntries_JavaHostRootAliasIsResolved(t *testing.T) {
 	if err := os.Symlink("/opt/java/cacerts", rootPath(root, "etc/ssl/certs/java/cacerts")); err != nil {
 		t.Fatal(err)
 	}
-	real := realRoot(t, root)
 	alias := aliasRoot(t, root)
 	s, err := ForAppInRoot("java", alias)
 	if err != nil {
@@ -120,10 +125,7 @@ func TestOfflineStoreEntries_JavaHostRootAliasIsResolved(t *testing.T) {
 	}
 	got := OfflineStoreEntries(any(s))
 	_ = CloseOfflineRoot(s)
-	if !slices.Contains(got, rootPath(real, "etc/ssl/certs/java/cacerts")) {
-		t.Errorf("OfflineStoreEntries = %v, missing the resolved guest keystore entry", got)
-	}
-	if slices.Contains(got, rootPath(alias, "etc/ssl/certs/java/cacerts")) {
-		t.Errorf("OfflineStoreEntries keeps the host root alias: %v", got)
+	if !slices.Contains(got, rootPath(alias, "etc/ssl/certs/java/cacerts")) {
+		t.Errorf("OfflineStoreEntries = %v, missing the guest keystore entry under the given root", got)
 	}
 }

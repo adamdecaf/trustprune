@@ -242,9 +242,10 @@ func CreateFromStore(st createSource, opts CreateOptions) error {
 			if err != nil {
 				return err
 			}
+			alias := newCreateRootAlias(any(st))
 			if !overlaps {
 				for _, guest := range store.OfflineStoreEntries(any(st)) {
-					overlaps, err = createOutputOverlapsGuestPath(guest, out)
+					overlaps, err = alias.overlaps(guest, out)
 					if err != nil {
 						return err
 					}
@@ -263,7 +264,7 @@ func CreateFromStore(st createSource, opts CreateOptions) error {
 				}
 				// Guest source paths are compared as the entries inside
 				// the root, without resolving them on the host.
-				overlaps, err := createOutputOverlapsGuestPath(src, out)
+				overlaps, err := alias.overlaps(src, out)
 				if err != nil {
 					return err
 				}
@@ -513,6 +514,73 @@ func createOutputOverlapsStore(storePath, out string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// createRootAlias matches host paths across the spellings of an offline
+// root: the path as given, which may name the root through a symlink alias,
+// and the root with host symlinks resolved. Only the root portion of a path
+// is rewritten; components inside the root keep their guest spelling, so
+// guest symlinks are not followed on the host.
+type createRootAlias struct {
+	resolved string
+	info     os.FileInfo
+}
+
+func newCreateRootAlias(st any) *createRootAlias {
+	given, resolved, ok := store.OfflineRootPaths(st)
+	if !ok {
+		return nil
+	}
+	info, err := os.Stat(given)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	return &createRootAlias{resolved: resolved, info: info}
+}
+
+// overlaps reports whether out overlaps the guest path p, comparing the
+// paths as given and, for an offline root reached through a host alias,
+// again with the root portion of each path spelled as the resolved root.
+func (a *createRootAlias) overlaps(p, out string) (bool, error) {
+	overlaps, err := createOutputOverlapsGuestPath(p, out)
+	if err != nil || overlaps || a == nil {
+		return overlaps, err
+	}
+	return createOutputOverlapsGuestPath(a.respell(p), a.respell(out))
+}
+
+// respell returns p with the root portion replaced by the resolved root.
+// The root portion is the highest ancestor of p that is the root directory,
+// found by directory identity, so a symlink alias of the root is rewritten
+// while symlinks inside the root are left as they are. A path outside the
+// root is returned unchanged.
+func (a *createRootAlias) respell(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	abs = filepath.Clean(abs)
+	var suffix []string // components below the current ancestor, leaf first
+	rootDepth := -1
+	for cur := abs; ; {
+		if fi, err := os.Stat(cur); err == nil && fi.IsDir() && os.SameFile(fi, a.info) {
+			rootDepth = len(suffix)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+	}
+	if rootDepth < 0 {
+		return abs
+	}
+	parts := []string{a.resolved}
+	for i := rootDepth - 1; i >= 0; i-- {
+		parts = append(parts, suffix[i])
+	}
+	return filepath.Join(parts...)
 }
 
 // createOutputOverlapsGuestPath reports whether out names the guest path

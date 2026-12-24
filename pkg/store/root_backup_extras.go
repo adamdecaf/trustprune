@@ -181,29 +181,6 @@ func (s offlineLinuxStore) writeBackupExtras(dir string) error {
 	}
 }
 
-// hostComparisonRoot returns the host path of the opened root with host
-// symlinks resolved, for paths that are compared with other host paths such
-// as create --out. o.path itself stays the path as given, because offline
-// backup namespaces are keyed by it. Only the root is resolved here; paths
-// inside it keep their guest spelling, so guest symlinks are not followed on
-// the host.
-func (o *offlineRoot) hostComparisonRoot() string {
-	if resolved, err := filepath.EvalSymlinks(o.path); err == nil && resolved != "" {
-		return filepath.Clean(resolved)
-	}
-	return o.path
-}
-
-// comparisonAbs returns the host comparison path of the slash-separated
-// relative path rel inside the root, under the resolved host root.
-func (o *offlineRoot) comparisonAbs(rel string) string {
-	root := o.hostComparisonRoot()
-	if rel == "." || rel == "" {
-		return root
-	}
-	return filepath.Join(root, filepath.FromSlash(rel))
-}
-
 // OfflineSourceDirs returns the host paths of the CA source directories an
 // offline Linux store reads trust from: /usr/share/ca-certificates and
 // /usr/local/share/ca-certificates, plus the configuration file. Other
@@ -215,9 +192,9 @@ func OfflineSourceDirs(s any) []string {
 	}
 	var paths []string
 	if ls.dir != "" {
-		paths = append(paths, ls.root.comparisonAbs(ls.dir))
+		paths = append(paths, ls.root.abs(ls.dir))
 		// A write to the guest entry replaces it, even when it resolves elsewhere.
-		if entry := filepath.Join(ls.root.hostComparisonRoot(), filepath.FromSlash(debianCertsDir)); entry != ls.root.comparisonAbs(ls.dir) {
+		if entry := filepath.Join(ls.root.path, filepath.FromSlash(debianCertsDir)); entry != ls.root.abs(ls.dir) {
 			paths = append(paths, entry)
 		}
 	}
@@ -226,9 +203,9 @@ func OfflineSourceDirs(s any) []string {
 	// write to it replaces the entry. Guest entries are compared as they
 	// are, without resolving symlinked parents on the host.
 	for _, guest := range []string{debianLocalDir, debianCertsConf} {
-		entry := filepath.Join(ls.root.hostComparisonRoot(), filepath.FromSlash(guest))
+		entry := filepath.Join(ls.root.path, filepath.FromSlash(guest))
 		if rel, err := ls.root.resolve("/" + guest); err == nil {
-			if resolved := ls.root.comparisonAbs(rel); resolved != entry {
+			if resolved := ls.root.abs(rel); resolved != entry {
 				paths = append(paths, resolved)
 			}
 		}
@@ -285,8 +262,8 @@ func OfflineStoreEntries(s any) []string {
 	var paths []string
 	seen := map[string]bool{}
 	add := func(guest string) {
-		entry := filepath.Join(o.hostComparisonRoot(), filepath.FromSlash(strings.TrimPrefix(guest, "/")))
-		if entry != o.comparisonAbs(resolved) && !seen[entry] {
+		entry := filepath.Join(o.path, filepath.FromSlash(strings.TrimPrefix(guest, "/")))
+		if entry != o.abs(resolved) && !seen[entry] {
 			seen[entry] = true
 			paths = append(paths, entry)
 		}
