@@ -98,119 +98,222 @@ func (s offlineLinuxStore) debianConfSelectsInRoot(conf []byte) (bool, error) {
 	return false, nil
 }
 
-// restoredTree maps a guest path to the host path that holds its content
-// after a restore of backup. A restore replaces the share directory, and
-// the local directory when the backup records it.
+// restoredTree maps a guest path to the content it has after a restore of
+// backup. A restore replaces the share directory, and the local directory
+// when the backup records it.
 type restoredTree struct {
-	backup    string
-	local     string // host directory of the local sidecar, or ""
-	localGone bool   // the backup records that the local directory was absent
+	backup string
+	share  []string // guest directories the restored share tree is reached by
+	local  string   // host directory of the local sidecar, or ""
+	locals []string // guest directories the restored local tree is reached by
+	gone   []string // guest directories the restore removes
 }
 
-func newRestoredTree(backup string) restoredTree {
-	t := restoredTree{backup: backup}
+func newRestoredTree(s offlineLinuxStore, backup string) restoredTree {
+	t := restoredTree{backup: backup, share: []string{debianCertsDir}}
+	// A restore replaces the resolved share directory, so a symlink at
+	// /usr/share/ca-certificates leads to the restored tree too.
+	if s.dir != "" && s.dir != "." && s.dir != debianCertsDir {
+		t.share = append(t.share, s.dir)
+	}
 	if st, err := os.Lstat(filepath.Join(backup, debianBackupLocalName)); err == nil && st.IsDir() {
 		t.local = filepath.Join(backup, debianBackupLocalName)
+		t.locals = []string{debianLocalDir}
+		if rel, err := s.root.resolve("/" + debianLocalDir); err == nil && rel != "." && rel != debianLocalDir {
+			t.locals = append(t.locals, rel)
+		}
 	} else if _, err := os.Lstat(filepath.Join(backup, debianBackupLocalAbsent)); err == nil {
-		t.localGone = true
+		// The restore removes the local directory entry as it is,
+		// without following a final symlink.
+		t.gone = []string{debianLocalDir}
 	}
 	return t
 }
 
-// hostPath maps guest to its host path in the restored tree. replaced is
-// false when the current root decides guest, and absent is true when the
-// backup records that the local directory did not exist.
-func (t restoredTree) hostPath(guest string) (host string, replaced, absent bool) {
-	guest = path.Clean("/" + strings.TrimPrefix(guest, "/"))
-	under := func(dir string) (string, bool) {
-		if guest == dir {
-			return ".", true
-		}
-		if strings.HasPrefix(guest, dir+"/") {
-			return strings.TrimPrefix(guest, dir+"/"), true
-		}
-		return "", false
+// under returns the slash-separated path of rel below dir, or of dir
+// itself as ".", and whether rel is dir or below it.
+func under(rel, dir string) (string, bool) {
+	if rel == dir {
+		return ".", true
 	}
-	if rel, ok := under("/" + debianCertsDir); ok {
-		return filepath.Join(t.backup, filepath.FromSlash(rel)), true, false
+	if strings.HasPrefix(rel, dir+"/") {
+		return strings.TrimPrefix(rel, dir+"/"), true
 	}
-	if rel, ok := under("/" + debianLocalDir); ok {
-		if t.localGone {
-			return "", true, true
-		}
-		if t.local != "" {
-			return filepath.Join(t.local, filepath.FromSlash(rel)), true, false
-		}
-	}
-	return "", false, false
+	return "", false
 }
 
-// joinGuestLink returns the guest path of a symlink target, resolved
-// relative to the link at guest when the target is relative. It returns ""
-// for a target that cannot be a guest path.
-func joinGuestLink(guest, target string) string {
-	if filepath.VolumeName(target) != "" {
-		return ""
+// restoredLookup describes the entry at the slash-separated relative path
+// rel in the root after the restore, without following a final symlink.
+type restoredLookup struct {
+	missing bool
+	link    bool
+	target  string
+	dir     bool
+	regular bool
+}
+
+// restoredNode is restoredLookup for the host entry at p.
+func restoredNode(p string) (restoredLookup, error) {
+	st, err := os.Lstat(p)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return restoredLookup{missing: true}, nil
+		}
+		return restoredLookup{}, err
 	}
-	t := strings.ReplaceAll(target, "\\", "/")
-	if strings.HasPrefix(t, "/") {
-		return path.Clean(t)
+	n := restoredLookup{dir: st.IsDir(), regular: st.Mode().IsRegular()}
+	if st.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(p)
+		if err != nil {
+			return restoredLookup{}, err
+		}
+		n.link, n.target = true, target
 	}
-	return path.Join(path.Dir(guest), t)
+	return n, nil
+}
+
+// restoredEntry looks up the slash-separated relative path rel in the root
+// after the restore. Replaced trees are read from the backup, without
+// following parent symlinks on the host, and everything else from the
+// current root. Sidecar names are reserved only at the top level of a
+// replaced tree.
+func (s offlineLinuxStore) restoredEntry(t restoredTree, rel string) (restoredLookup, error) {
+	for _, dir := range t.gone {
+		if _, ok := under(rel, dir); ok {
+			return restoredLookup{missing: true}, nil
+		}
+	}
+	type replaced struct {
+		dirs []string
+		host string
+	}
+	for _, r := range []replaced{{t.share, t.backup}, {t.locals, t.local}} {
+		if r.host == "" {
+			continue
+		}
+		for _, dir := range r.dirs {
+			sub, ok := under(rel, dir)
+			if !ok {
+				continue
+			}
+			if sub == "." {
+				// The directory entry itself: a symlink there stays in
+				// the root and leads to the replaced directory.
+				if n, err := s.liveEntry(rel); err != nil || n.link {
+					return n, err
+				}
+			}
+			if first, _, _ := strings.Cut(sub, "/"); sub != "." && isDebianBackupSidecar(first) {
+				return restoredLookup{missing: true}, nil
+			}
+			return restoredNode(filepath.Join(r.host, filepath.FromSlash(sub)))
+		}
+	}
+	return s.liveEntry(rel)
+}
+
+// liveEntry looks up the slash-separated relative path rel in the current
+// root without following a final symlink.
+func (s offlineLinuxStore) liveEntry(rel string) (restoredLookup, error) {
+	st, err := s.root.root.Lstat(rel)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return restoredLookup{missing: true}, nil
+		}
+		return restoredLookup{}, err
+	}
+	n := restoredLookup{dir: st.IsDir(), regular: st.Mode().IsRegular()}
+	if st.Mode()&os.ModeSymlink != 0 {
+		target, err := s.root.root.Readlink(rel)
+		if err != nil {
+			return restoredLookup{}, err
+		}
+		n.link, n.target = true, target
+	}
+	return n, nil
+}
+
+// restoredResolve resolves guestPath the way offlineRoot.resolve does, one
+// component at a time and expanding each symlink where it is met, but looks
+// every component up in the root as it is after the restore.
+func (s offlineLinuxStore) restoredResolve(t restoredTree, guestPath string) (string, error) {
+	if guestPath == "" {
+		return "", errors.New("empty path in root")
+	}
+	if filepath.VolumeName(guestPath) != "" {
+		return "", fmt.Errorf("path %s: %w", guestPath, ErrRootEscape)
+	}
+	remaining := splitGuestPath(guestPath)
+	var stack []string
+	hops := 0
+	rel := func() string {
+		if len(stack) == 0 {
+			return "."
+		}
+		return path.Join(stack...)
+	}
+	for len(remaining) > 0 {
+		seg := remaining[0]
+		remaining = remaining[1:]
+		if seg == ".." {
+			if len(stack) == 0 {
+				return "", fmt.Errorf("path %s: %w", guestPath, ErrRootEscape)
+			}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		cand := path.Join(rel(), seg)
+		n, err := s.restoredEntry(t, cand)
+		if err != nil {
+			return "", err
+		}
+		if n.missing {
+			return "", fmt.Errorf("resolve %s in root: %w", guestPath, os.ErrNotExist)
+		}
+		if n.link {
+			hops++
+			if hops > maxRootSymlinkHops {
+				return "", fmt.Errorf("resolve %s in root: too many symlink hops", guestPath)
+			}
+			if filepath.VolumeName(n.target) != "" {
+				return "", fmt.Errorf("symlink %s -> %s: %w", cand, n.target, ErrRootEscape)
+			}
+			tSlash := strings.ReplaceAll(n.target, "\\", "/")
+			if strings.HasPrefix(tSlash, "/") {
+				stack = nil
+			}
+			remaining = append(splitGuestPath(tSlash), remaining...)
+			continue
+		}
+		if len(remaining) > 0 && !n.dir {
+			return "", fmt.Errorf("resolve %s in root: %s is not a directory: %w", guestPath, cand, os.ErrNotExist)
+		}
+		stack = append(stack, seg)
+	}
+	return rel(), nil
 }
 
 // restoredIsRegularFile reports whether guest names a regular file in the
 // root after restoring backup, following symlinks the way the rebuild does.
 func (s offlineLinuxStore) restoredIsRegularFile(t restoredTree, guest string) (bool, error) {
-	for hop := 0; hop <= maxRootSymlinkHops; hop++ {
-		host, replaced, absent := t.hostPath(guest)
-		if absent {
+	rel, err := s.restoredResolve(t, guest)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrRootEscape) || strings.Contains(err.Error(), "too many symlink hops") {
 			return false, nil
 		}
-		if replaced {
-			st, err := os.Lstat(host)
-			if err != nil {
-				if errors.Is(err, os.ErrNotExist) {
-					return false, nil
-				}
-				return false, err
-			}
-			if st.Mode()&os.ModeSymlink == 0 {
-				return st.Mode().IsRegular(), nil
-			}
-			target, err := os.Readlink(host)
-			if err != nil {
-				return false, err
-			}
-			guest = joinGuestLink(guest, target)
-			if guest == "" {
-				return false, nil
-			}
-			continue
-		}
-		rel, err := s.root.resolve(guest)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrRootEscape) {
-				return false, nil
-			}
-			return false, err
-		}
-		st, err := s.root.root.Stat(rel)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return false, nil
-			}
-			return false, err
-		}
-		return st.Mode().IsRegular(), nil
+		return false, err
 	}
-	return false, nil
+	n, err := s.restoredEntry(t, rel)
+	if err != nil {
+		return false, err
+	}
+	return !n.missing && n.regular, nil
 }
 
 // debianConfSelectsRestored reports whether an entry of conf names a
 // regular file in the root after restoring backup.
 func (s offlineLinuxStore) debianConfSelectsRestored(backup string, conf []byte) (bool, error) {
-	t := newRestoredTree(backup)
+	t := newRestoredTree(s, backup)
 	for _, line := range debianConfEntries(conf) {
 		ok, err := s.restoredIsRegularFile(t, path.Join("/"+debianCertsDir, line))
 		if err != nil {
@@ -380,18 +483,18 @@ func (s offlineLinuxStore) restoredDebianConf(backup string) ([]byte, bool, erro
 // file, or a symlink that resolves to a regular file in the root after the
 // restore. A dangling symlink holds nothing.
 func (s offlineLinuxStore) backupHoldsShareCerts(backup string) (bool, error) {
-	t := newRestoredTree(backup)
+	t := newRestoredTree(s, backup)
 	found := false
 	err := filepath.WalkDir(backup, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && p != backup && isDebianBackupSidecar(d.Name()) {
+		if d.IsDir() && filepath.Dir(p) == backup && isDebianBackupSidecar(d.Name()) {
 			// The local directory sidecar is not under
 			// /usr/share/ca-certificates.
 			return filepath.SkipDir
 		}
-		if found || d.IsDir() || isDebianBackupSidecar(d.Name()) || p == backup {
+		if found || d.IsDir() || p == backup || (filepath.Dir(p) == backup && isDebianBackupSidecar(d.Name())) {
 			return nil
 		}
 		if d.Type()&fs.ModeSymlink != 0 {

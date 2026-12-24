@@ -398,3 +398,165 @@ func TestOfflineRootWrite_RestoreIgnoresReplacedShareTree(t *testing.T) {
 		t.Errorf("bundle after restore has %d certs, want the %d local certificates", got, len(want))
 	}
 }
+
+// symlinkRoot creates a symlink at guest inside root.
+func symlinkRoot(t *testing.T, root, target, guest string) {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(guest))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func removeShareCerts(t *testing.T, root string) {
+	t.Helper()
+	for _, name := range []string{"Local.crt", "Example.crt"} {
+		if err := os.Remove(filepath.Join(root, "usr/share/ca-certificates/mozilla", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func restoreErr(t *testing.T, root, backup string) error {
+	t.Helper()
+	return withLinuxRootErr(t, root, func(s Store) error { return s.Restore(backup) })
+}
+
+func refusedForConf(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "/etc/ca-certificates.conf")
+}
+
+// A link target with ".." after a directory symlink is resolved after the
+// directory symlink is expanded, as the rebuild does: /opt/sources/../CA.crt
+// with /opt/sources -> /opt/vendor/subdir names /opt/vendor/CA.crt.
+func TestOfflineRootWrite_RestoreLinkDotDotAfterDirSymlink(t *testing.T) {
+	requireSymlinks(t)
+	for _, tc := range []struct {
+		name   string
+		target string
+	}{
+		{"absolute", "/opt/sources/../CA.crt"},
+		{"relative", "../../../../opt/sources/../CA.crt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The real target exists and the lexical one does not: the
+			// listed link selects a certificate, so restore proceeds.
+			t.Run("real target exists", func(t *testing.T) {
+				offlineHome(t)
+				root, a, b := debianTestRoot(t)
+				removeShareCerts(t, root)
+				writeRootFile(t, root, "opt/vendor/CA.crt", a)
+				writeRootFile(t, root, "usr/share/ca-certificates/mozilla/Example.crt", b)
+				if err := os.MkdirAll(filepath.Join(root, "opt/vendor/subdir"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				symlinkRoot(t, root, "/opt/vendor/subdir", "opt/sources")
+				symlinkRoot(t, root, tc.target, "usr/share/ca-certificates/mozilla/Link.crt")
+				setMissingConf(t, root, []byte("mozilla/Link.crt\n"))
+				backup := latestLinuxRootBackup(t, root)
+				if err := restoreErr(t, root, backup); err != nil {
+					t.Fatalf("restore of a backup whose listed link reaches a certificate: %v", err)
+				}
+				want, _ := certutil.ParsePEM(a)
+				if got := bundleCount(t, root); got != len(want) {
+					t.Errorf("bundle after restore has %d certs, want %d", got, len(want))
+				}
+			})
+			// The lexical target exists and the real one does not: the
+			// listed link selects nothing, so restore refuses rather than
+			// rebuild without the unlisted share certificate.
+			t.Run("only lexical target exists", func(t *testing.T) {
+				offlineHome(t)
+				root, a, b := debianTestRoot(t)
+				removeShareCerts(t, root)
+				writeRootFile(t, root, "opt/CA.crt", a)
+				writeRootFile(t, root, "usr/share/ca-certificates/mozilla/Example.crt", b)
+				if err := os.MkdirAll(filepath.Join(root, "opt/vendor/subdir"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				symlinkRoot(t, root, "/opt/vendor/subdir", "opt/sources")
+				symlinkRoot(t, root, tc.target, "usr/share/ca-certificates/mozilla/Link.crt")
+				setMissingConf(t, root, []byte("mozilla/Link.crt\n"))
+				backup := latestLinuxRootBackup(t, root)
+				before := snapshotRootTree(t, root)
+				if err := restoreErr(t, root, backup); !refusedForConf(err) {
+					t.Fatalf("restore: err=%v, want refusal naming /etc/ca-certificates.conf", err)
+				}
+				for p, v := range before {
+					if snapshotRootTree(t, root)[p] != v {
+						t.Errorf("%s changed after refused restore", p)
+					}
+				}
+			})
+		})
+	}
+}
+
+// A backed-up directory symlink with an absolute target is followed inside
+// the guest root, not on the host.
+func TestOfflineRootWrite_RestoreListedDirSymlinkInRoot(t *testing.T) {
+	requireSymlinks(t)
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	if err := os.RemoveAll(filepath.Join(root, "usr/share/ca-certificates/mozilla")); err != nil {
+		t.Fatal(err)
+	}
+	writeRootFile(t, root, "opt/cas/CA.crt", a)
+	writeRootFile(t, root, "usr/share/ca-certificates/other/Example.crt", b)
+	symlinkRoot(t, root, "/opt/cas", "usr/share/ca-certificates/mozilla")
+	setMissingConf(t, root, []byte("mozilla/CA.crt\n"))
+	backup := latestLinuxRootBackup(t, root)
+	if target, err := os.Readlink(filepath.Join(backup, "mozilla")); err != nil || target != "/opt/cas" {
+		t.Fatalf("backup mozilla link = %q, %v; want /opt/cas", target, err)
+	}
+	if err := restoreErr(t, root, backup); err != nil {
+		t.Fatalf("restore of a backup whose listed path goes through a directory symlink: %v", err)
+	}
+	want, _ := certutil.ParsePEM(a)
+	if got := bundleCount(t, root); got != len(want) {
+		t.Errorf("bundle after restore has %d certs, want %d", got, len(want))
+	}
+}
+
+// A link chain that leaves the share tree and returns to it through a live
+// alias is resolved against the restored share tree.
+func TestOfflineRootWrite_RestoreLinkChainReentersShareTree(t *testing.T) {
+	requireSymlinks(t)
+	offlineHome(t)
+	root, a, _ := debianTestRoot(t)
+	removeShareCerts(t, root)
+	writeRootFile(t, root, "usr/share/ca-certificates/CA.crt", a)
+	symlinkRoot(t, root, "/usr/share/ca-certificates/CA.crt", "opt/alias.crt")
+	symlinkRoot(t, root, "/opt/alias.crt", "usr/share/ca-certificates/Link.crt")
+	setMissingConf(t, root, []byte("Link.crt\n"))
+	backup := latestLinuxRootBackup(t, root)
+	// Remove CA.crt from the live share tree, so only the backup supplies it.
+	if err := os.Remove(filepath.Join(root, "usr/share/ca-certificates/CA.crt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreErr(t, root, backup); err != nil {
+		t.Fatalf("restore of a backup whose listed link reaches a backed-up certificate through a live alias: %v", err)
+	}
+	want, _ := certutil.ParsePEM(a)
+	if got := bundleCount(t, root); got != len(want) {
+		t.Errorf("bundle after restore has %d certs, want %d", got, len(want))
+	}
+}
+
+// Sidecar names are reserved only at the top level of a backup, so share
+// certificates under a nested directory with a sidecar name are restored
+// and count as certificates the backup holds.
+func TestOfflineRootWrite_RestoreNestedSidecarNameHoldsCerts(t *testing.T) {
+	offlineHome(t)
+	root, a, _ := debianTestRoot(t)
+	removeShareCerts(t, root)
+	writeRootFile(t, root, "usr/share/ca-certificates/mozilla/"+debianBackupLocalName+"/Local.crt", a)
+	setMissingConf(t, root, nil)
+	backup := latestLinuxRootBackup(t, root)
+	if err := restoreErr(t, root, backup); !refusedForConf(err) {
+		t.Fatalf("restore: err=%v, want refusal naming /etc/ca-certificates.conf", err)
+	}
+}
