@@ -90,6 +90,11 @@ func DiscoverStores(opts DiscoverOptions) ([]DiscoveredStore, error) {
 	return w.results, nil
 }
 
+type discoverGroup struct {
+	info  fs.FileInfo
+	items []discoverCandidate
+}
+
 type discoverCandidate struct {
 	rel     string // resolved path of the file, slash-separated, relative to the root
 	display string // path as reached, slash-separated, relative to the root
@@ -110,6 +115,7 @@ type discoverWalker struct {
 	found     []discoverCandidate
 	others    []discoverOther
 	replaced  []discoverOther // paths rewritten by remapPrefix, kept as aliases
+	dirAlias  []discoverDirAlias
 	results   []DiscoveredStore
 }
 
@@ -127,6 +133,15 @@ type discoverDirVisit struct {
 	info     fs.FileInfo
 	disp     string
 	indirect bool
+}
+
+// discoverDirAlias records that the directory reached by display path to
+// is the directory already walked as from, so files under from are also
+// reachable under to.
+type discoverDirAlias struct {
+	from string
+	to   string
+	info fs.FileInfo
 }
 
 // discoverDirSet remembers walked directories by identity. Where the
@@ -235,6 +250,11 @@ func (w *discoverWalker) start() error {
 	if !st.Mode().IsRegular() {
 		return nil
 	}
+	// An explicitly requested file must be readable, whatever its name or
+	// size, even when discovery would not inspect its content.
+	if err := w.checkReadable(w.startRel, st); err != nil {
+		return fmt.Errorf("discover: %w", err)
+	}
 	lst, lerr := w.root.root.Lstat(w.startDisp)
 	symlink := lerr == nil && lst.Mode()&fs.ModeSymlink != 0
 	if err := w.consider(w.startRel, w.startDisp, symlink, !symlink, st); err != nil {
@@ -257,6 +277,11 @@ func (w *discoverWalker) walkDir(rel, disp string, indirect, start bool) error {
 		if v.indirect && !indirect {
 			w.remapPrefix(v.disp, disp)
 			v.disp, v.indirect = disp, false
+		} else if disp != v.disp && !loopsInto(disp, v.disp) {
+			// Reached again by another path, such as a directory symlink
+			// visited after the directory itself. Keep that path as an
+			// alias prefix of the recorded one.
+			w.dirAlias = append(w.dirAlias, discoverDirAlias{from: v.disp, to: disp, info: info})
 		}
 		return nil
 	}
@@ -324,6 +349,15 @@ func (w *discoverWalker) remapPrefix(old, repl string) {
 	for i := range w.replaced {
 		if n, ok := swapped(w.replaced[i].display); ok {
 			w.replaced[i].display = n
+		}
+	}
+	for i := range w.dirAlias {
+		a := &w.dirAlias[i]
+		if n, ok := swapped(a.from); ok {
+			a.from = n
+		}
+		if n, ok := swapped(a.to); ok {
+			a.to = n
 		}
 	}
 	for i := range w.found {
@@ -436,17 +470,36 @@ func (w *discoverWalker) consider(rel, disp string, symlink, direct bool, info f
 	return nil
 }
 
+// checkReadable opens the resolved regular file rel and checks that it is
+// the inspected file, without reading its content.
+func (w *discoverWalker) checkReadable(rel string, info fs.FileInfo) error {
+	f, err := w.openRegular(rel)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !st.Mode().IsRegular() || !os.SameFile(st, info) {
+		return errors.New("not the inspected regular file")
+	}
+	return nil
+}
+
 // readRegular reads the resolved file rel, refusing anything that is not
 // the regular file that was inspected.
 func (w *discoverWalker) readRegular(rel string, info fs.FileInfo) ([]byte, error) {
 	// Check the type again right before opening, so a file replaced by a
-	// FIFO or device since the walk inspected it is not opened.
+	// FIFO or device since the walk inspected it is not opened. On Unix
+	// the open itself does not block on a FIFO.
 	if pre, err := w.root.root.Stat(rel); err != nil {
 		return nil, err
 	} else if !pre.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
 	}
-	f, err := w.root.open(rel)
+	f, err := w.openRegular(rel)
 	if err != nil {
 		return nil, err
 	}
@@ -459,6 +512,70 @@ func (w *discoverWalker) readRegular(rel string, info fs.FileInfo) ([]byte, erro
 		return nil, errors.New("not the inspected regular file")
 	}
 	return io.ReadAll(io.LimitReader(f, discoverMaxFileSize+1))
+}
+
+// loopsInto reports whether the directory path disp lies inside the
+// directory path base or is base itself, so a link at disp leads back into
+// a directory that already contains it and every path through it repeats.
+func loopsInto(disp, base string) bool {
+	_, ok := underPrefix(disp, base)
+	return ok
+}
+
+// underPrefix returns p relative to the directory display path prefix, and
+// whether p is prefix itself or lies under it.
+func underPrefix(p, prefix string) (string, bool) {
+	if prefix == "." {
+		if p == "." {
+			return "", true
+		}
+		return p, true
+	}
+	if p == prefix {
+		return "", true
+	}
+	if strings.HasPrefix(p, prefix+"/") {
+		return strings.TrimPrefix(p, prefix+"/"), true
+	}
+	return "", false
+}
+
+// addDirAliasPaths adds, for every directory reached by more than one
+// path, the paths of found stores and their aliases as reached through the
+// other directory paths.
+func (w *discoverWalker) addDirAliasPaths(groups []*discoverGroup) {
+	aliases := w.dirAlias
+	for range aliases {
+		added := false
+		for _, a := range aliases {
+			for _, g := range groups {
+				items := append([]discoverCandidate(nil), g.items...)
+				for _, it := range items {
+					rest, ok := underPrefix(it.display, a.from)
+					if !ok {
+						continue
+					}
+					mapped := a.to
+					if rest != "" {
+						mapped = path.Join(a.to, rest)
+					}
+					dup := false
+					for _, x := range g.items {
+						if x.display == mapped {
+							dup = true
+						}
+					}
+					if !dup {
+						g.items = append(g.items, discoverCandidate{display: mapped, symlink: true})
+						added = true
+					}
+				}
+			}
+		}
+		if !added {
+			break
+		}
+	}
 }
 
 // displayPath formats a slash-separated path relative to the root for
@@ -474,13 +591,9 @@ func (w *discoverWalker) displayPath(disp string) string {
 }
 
 func (w *discoverWalker) finish() {
-	type group struct {
-		info  fs.FileInfo
-		items []discoverCandidate
-	}
-	var groups []*group
+	var groups []*discoverGroup
 	for _, c := range w.found {
-		var g *group
+		var g *discoverGroup
 		for _, cand := range groups {
 			if os.SameFile(cand.info, c.info) {
 				g = cand
@@ -488,7 +601,7 @@ func (w *discoverWalker) finish() {
 			}
 		}
 		if g == nil {
-			g = &group{info: c.info}
+			g = &discoverGroup{info: c.info}
 			groups = append(groups, g)
 		}
 		dup := false
@@ -520,6 +633,7 @@ func (w *discoverWalker) finish() {
 			break
 		}
 	}
+	w.addDirAliasPaths(groups)
 	w.results = make([]DiscoveredStore, 0, len(groups))
 	for _, g := range groups {
 		items := g.items

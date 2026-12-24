@@ -159,9 +159,9 @@ func TestDiscoverEmptyCacerts(t *testing.T) {
 }
 
 func TestDiscoverCorruptNSSDoesNotPanic(t *testing.T) {
-	good, err := os.ReadFile("/workspace/ux078/discover-scratch/nss/cert9.db")
+	good, err := os.ReadFile(filepath.Join("testdata", "discover", "cert9.db"))
 	if err != nil {
-		t.Skip("no NSS fixture")
+		t.Fatal(err)
 	}
 	for cut := 100; cut < len(good); cut += 97 {
 		bad := append([]byte(nil), good[:cut]...)
