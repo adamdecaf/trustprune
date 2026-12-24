@@ -57,7 +57,9 @@ OFFLINE ROOTS
   host. Platform writes need the Debian/Ubuntu/Alpine layout; a p11-kit
   layout (Fedora/RHEL or Arch) is refused. OpenSSL writes need a PEM
   bundle, not only a hashed cert directory. --app certifi is read-only
-  with --root. --root cannot be combined with --store or --bundle.
+  with --root. --app java reads and writes the cacerts keystore in the
+  root. --root cannot be combined with --bundle, or with --store unless
+  --app java.
     trustprune add --root /mnt/image --file new-root.crt
 
 APPS
@@ -80,8 +82,8 @@ func addBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
 		if rootPath(c) == "" {
 			return ctx, usageExit(c, "--root requires a non-empty directory path")
 		}
-		if storePath(c) != "" || flagString(c, "bundle") != "" {
-			return ctx, usageExit(c, "add: --root cannot be combined with --store or --bundle")
+		if flagString(c, "bundle") != "" || (storePath(c) != "" && !strings.EqualFold(flagString(c, "app"), "java")) {
+			return ctx, usageExit(c, "add: --root cannot be combined with --bundle, or with --store unless --app java")
 		}
 	}
 	if err := checkBundleFlag(c); err != nil {
@@ -100,7 +102,7 @@ func addAction(_ context.Context, c *cli.Command) error {
 	bundle := flagString(c, "bundle")
 	path := storePath(c)
 	if root := rootPath(c); root != "" {
-		return cmd.AddCertsInRoot(app, root, file)
+		return cmd.AddCertsInRoot(app, root, path, file)
 	}
 	if app == "" {
 		return cmd.AddCertsFromFile(file)
@@ -225,8 +227,9 @@ OFFLINE ROOTS
   host. Platform writes need the Debian/Ubuntu/Alpine layout; a p11-kit
   layout (Fedora/RHEL or Arch) is refused. OpenSSL writes need a PEM
   bundle, not only a hashed cert directory. --app certifi is read-only
-  with --root. --root cannot be combined with --store or --bundle,
-  --verify-hosts, or --verify-file.
+  with --root. --app java reads and writes the cacerts keystore in the
+  root. --root cannot be combined with --bundle, --verify-hosts, or
+  --verify-file, or with --store unless --app java.
     trustprune allowlist --root /mnt/image --file allowlist.yaml
 
 APPS
@@ -261,8 +264,8 @@ func allowlistBefore(ctx context.Context, c *cli.Command) (context.Context, erro
 		if rootPath(c) == "" {
 			return ctx, usageExit(c, "--root requires a non-empty directory path")
 		}
-		if storePath(c) != "" || flagString(c, "bundle") != "" {
-			return ctx, usageExit(c, "allowlist: --root cannot be combined with --store or --bundle")
+		if flagString(c, "bundle") != "" || (storePath(c) != "" && !strings.EqualFold(flagString(c, "app"), "java")) {
+			return ctx, usageExit(c, "allowlist: --root cannot be combined with --bundle, or with --store unless --app java")
 		}
 		if flagString(c, "verify-hosts") != "" || flagString(c, "verify-file") != "" {
 			return ctx, usageExit(c, "allowlist: --root cannot be combined with --verify-hosts or --verify-file yet")
@@ -320,7 +323,7 @@ func allowlistAction(_ context.Context, c *cli.Command) error {
 	out := c.Root().Writer
 	switch {
 	case rootPath(c) != "":
-		err = cmd.AllowlistInRoot(app, rootPath(c), file, opts, out)
+		err = cmd.AllowlistInRoot(app, rootPath(c), storePath(c), file, opts, out)
 	case app == "":
 		err = cmd.AllowlistForPlatform(file, opts, out)
 	case bundle != "":
@@ -453,10 +456,10 @@ func backupCommand(st *runState) *cli.Command {
     trustprune backup --app openssl --bundle /path/to/ca-bundle.pem
 
 OFFLINE ROOTS
-  --root <dir> reads the Linux platform store (or --app linux), or with --app openssl or
-  --app certifi that app's store, inside an offline root filesystem
-  directory instead of the host. --root cannot be combined with --store or
-  --bundle.
+  --root <dir> reads the Linux platform store (or --app linux), or with --app openssl,
+  --app certifi, or --app java that app's store, inside an offline root
+  filesystem directory instead of the host. --root cannot be combined
+  with --bundle, or with --store unless --app java.
     trustprune backup --root /mnt/image
 
 APPS
@@ -480,8 +483,8 @@ func backupBefore(ctx context.Context, c *cli.Command) (context.Context, error) 
 		if rootPath(c) == "" {
 			return ctx, usageExit(c, "--root requires a non-empty directory path")
 		}
-		if storePath(c) != "" || flagString(c, "bundle") != "" {
-			return ctx, usageExit(c, "backup: --root cannot be combined with --store or --bundle")
+		if flagString(c, "bundle") != "" || (storePath(c) != "" && !strings.EqualFold(flagString(c, "app"), "java")) {
+			return ctx, usageExit(c, "backup: --root cannot be combined with --bundle, or with --store unless --app java")
 		}
 	}
 	if c.IsSet("keep") && c.Int("keep") < 1 {
@@ -504,7 +507,7 @@ func backupAction(_ context.Context, c *cli.Command) error {
 	store.ToolVersion = Version
 	opts := cmd.BackupOptions{IfChanged: c.Bool("if-changed"), Keep: c.Int("keep")}
 	if root := rootPath(c); root != "" {
-		return cmd.BackupInRootOpts(app, root, opts)
+		return cmd.BackupInRootOpts(app, root, storePath(c), opts)
 	}
 	if app == "" {
 		return cmd.BackupForPlatformOpts(opts)
@@ -809,10 +812,10 @@ func createCommand(st *runState) *cli.Command {
   --out equal to the store path, or a path inside a directory store, is refused.
 
 OFFLINE ROOTS
-  --root <dir> reads the Linux platform store (or --app linux), or with --app openssl or
-  --app certifi that app's store, inside an offline root filesystem
-  directory instead of the host. --root cannot be combined with --store or
-  --bundle.
+  --root <dir> reads the Linux platform store (or --app linux), or with --app openssl,
+  --app certifi, or --app java that app's store, inside an offline root
+  filesystem directory instead of the host. --root cannot be combined
+  with --bundle, or with --store unless --app java.
     trustprune create --root /mnt/image --file allowlist.yaml --out roots.pem
 
 APPS
@@ -840,8 +843,8 @@ func createBefore(ctx context.Context, c *cli.Command) (context.Context, error) 
 		if rootPath(c) == "" {
 			return ctx, usageExit(c, "--root requires a non-empty directory path")
 		}
-		if storePath(c) != "" || flagString(c, "bundle") != "" {
-			return ctx, usageExit(c, "create: --root cannot be combined with --store or --bundle")
+		if flagString(c, "bundle") != "" || (storePath(c) != "" && !strings.EqualFold(flagString(c, "app"), "java")) {
+			return ctx, usageExit(c, "create: --root cannot be combined with --bundle, or with --store unless --app java")
 		}
 	}
 	if err := checkAllowlistSource(c, "file"); err != nil {
@@ -886,7 +889,7 @@ func createAction(_ context.Context, c *cli.Command) error {
 	var err error
 	switch {
 	case rootPath(c) != "":
-		err = cmd.CreateInRoot(app, rootPath(c), opts)
+		err = cmd.CreateInRootStore(app, rootPath(c), storePath(c), opts)
 	case app == "":
 		err = cmd.CreateForPlatform(opts)
 	case bundle != "":
@@ -1241,10 +1244,10 @@ FORMATTING
     trustprune list --format observatory --out report.yaml
 
 OFFLINE ROOTS
-  --root <dir> reads the Linux platform store (or --app linux), or with --app openssl or
-  --app certifi that app's store, inside an offline root filesystem
-  directory instead of the host. --root cannot be combined with --file,
-  --url, --store, or --bundle.
+  --root <dir> reads the Linux platform store (or --app linux), or with --app openssl,
+  --app certifi, or --app java that app's store, inside an offline root
+  filesystem directory instead of the host. --root cannot be combined
+  with --file, --url, or --bundle, or with --store unless --app java.
     trustprune list --root /mnt/image --count
 
 APPS
@@ -1276,8 +1279,8 @@ func listBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
 		if rootPath(c) == "" {
 			return ctx, usageExit(c, "--root requires a non-empty directory path")
 		}
-		if flagString(c, "file") != "" || flagString(c, "url") != "" || storePath(c) != "" || flagString(c, "bundle") != "" {
-			return ctx, usageExit(c, "list: --root cannot be combined with --file, --url, --store, or --bundle")
+		if flagString(c, "file") != "" || flagString(c, "url") != "" || flagString(c, "bundle") != "" || (storePath(c) != "" && !strings.EqualFold(flagString(c, "app"), "java")) {
+			return ctx, usageExit(c, "list: --root cannot be combined with --file, --url, or --bundle, or with --store unless --app java")
 		}
 	}
 	format := c.String("format")
@@ -1338,7 +1341,7 @@ func listAction(_ context.Context, c *cli.Command) error {
 	path := storePath(c)
 	cfg := listConfig(c)
 	if root := rootPath(c); root != "" {
-		return cmd.ListCertsInRoot(app, root, cfg)
+		return cmd.ListCertsInRoot(app, root, storePath(c), cfg)
 	}
 	if isAndroidListApp(app) {
 		return cmd.ListAndroidGuide(file, cfg)
@@ -1402,7 +1405,9 @@ OFFLINE ROOTS
   host. Platform writes need the Debian/Ubuntu/Alpine layout; a p11-kit
   layout (Fedora/RHEL or Arch) is refused. OpenSSL writes need a PEM
   bundle, not only a hashed cert directory. --app certifi is read-only
-  with --root. --root cannot be combined with --store or --bundle.
+  with --root. --app java reads and writes the cacerts keystore in the
+  root. --root cannot be combined with --bundle, or with --store unless
+  --app java.
     trustprune restore --root /mnt/image
 
 APPS
@@ -1426,8 +1431,8 @@ func restoreBefore(ctx context.Context, c *cli.Command) (context.Context, error)
 		if rootPath(c) == "" {
 			return ctx, usageExit(c, "--root requires a non-empty directory path")
 		}
-		if storePath(c) != "" || flagString(c, "bundle") != "" {
-			return ctx, usageExit(c, "restore: --root cannot be combined with --store or --bundle")
+		if flagString(c, "bundle") != "" || (storePath(c) != "" && !strings.EqualFold(flagString(c, "app"), "java")) {
+			return ctx, usageExit(c, "restore: --root cannot be combined with --bundle, or with --store unless --app java")
 		}
 	}
 	if err := checkBundleFlag(c); err != nil {
@@ -1447,7 +1452,7 @@ func restoreAction(_ context.Context, c *cli.Command) error {
 	path := storePath(c)
 	backup := flagString(c, "backup")
 	if root := rootPath(c); root != "" {
-		return cmd.RestoreInRoot(app, root, backup)
+		return cmd.RestoreInRoot(app, root, storePath(c), backup)
 	}
 	if app == "" {
 		// Pass path through. Before already rejects a non-empty --store with

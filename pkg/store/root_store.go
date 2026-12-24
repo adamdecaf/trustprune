@@ -174,11 +174,22 @@ func ForAppInRoot(app, root string) (Store, error) {
 	key := strings.ToLower(strings.TrimSpace(app))
 	switch key {
 	case "", "linux", "openssl", "certifi":
+	case "java":
+		o, err := openOfflineRoot(root)
+		if err != nil {
+			return nil, err
+		}
+		js, err := javaInOpenRoot(o, "")
+		if err != nil {
+			_ = o.Close()
+			return nil, err
+		}
+		return js, nil
 	default:
 		if !knownAppName(app) {
 			return nil, unknownAppError(app)
 		}
-		return nil, fmt.Errorf("--root is not supported with --app %s (currently supported: platform/linux, openssl, certifi)", app)
+		return nil, fmt.Errorf("--root is not supported with --app %s (currently supported: platform/linux, openssl, certifi, java)", app)
 	}
 	o, err := openOfflineRoot(root)
 	if err != nil {
