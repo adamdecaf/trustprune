@@ -242,9 +242,10 @@ func CreateFromStore(st createSource, opts CreateOptions) error {
 			if err != nil {
 				return err
 			}
+			alias := newCreateRootAlias(any(st))
 			if !overlaps {
 				for _, guest := range store.OfflineStoreEntries(any(st)) {
-					overlaps, err = createOutputOverlapsGuestPath(guest, out)
+					overlaps, err = alias.overlaps(guest, out)
 					if err != nil {
 						return err
 					}
@@ -263,7 +264,7 @@ func CreateFromStore(st createSource, opts CreateOptions) error {
 				}
 				// Guest source paths are compared as the entries inside
 				// the root, without resolving them on the host.
-				overlaps, err := createOutputOverlapsGuestPath(src, out)
+				overlaps, err := alias.overlaps(src, out)
 				if err != nil {
 					return err
 				}
@@ -485,7 +486,7 @@ func createOutputOverlapsStore(storePath, out string) (bool, error) {
 	storePaths := []string{storeCanon, storeEntry}
 	for _, sp := range storePaths {
 		for _, op := range []string{outCanon, outEntry} {
-			if sp == op {
+			if sameCreateEntryPath(sp, op) {
 				return true, nil
 			}
 		}
@@ -502,17 +503,83 @@ func createOutputOverlapsStore(storePath, out string) (bool, error) {
 			continue
 		}
 		for _, op := range []string{outCanon, outEntry} {
-			rel, err := filepath.Rel(sp, op)
+			under, err := createPathUnderDir(sp, op)
 			if err != nil {
 				return false, err
 			}
-			if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				continue
+			if under {
+				return true, nil
 			}
-			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// createRootAlias matches host paths across the spellings of an offline
+// root: the path as given, which may name the root through a symlink alias,
+// and the root with host symlinks resolved. Only the root portion of a path
+// is rewritten; components inside the root keep their guest spelling, so
+// guest symlinks are not followed on the host.
+type createRootAlias struct {
+	resolved string
+	info     os.FileInfo
+}
+
+func newCreateRootAlias(st any) *createRootAlias {
+	given, resolved, ok := store.OfflineRootPaths(st)
+	if !ok {
+		return nil
+	}
+	info, err := os.Stat(given)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	return &createRootAlias{resolved: resolved, info: info}
+}
+
+// overlaps reports whether out overlaps the guest path p, comparing the
+// paths as given and, for an offline root reached through a host alias,
+// again with the root portion of each path spelled as the resolved root.
+func (a *createRootAlias) overlaps(p, out string) (bool, error) {
+	overlaps, err := createOutputOverlapsGuestPath(p, out)
+	if err != nil || overlaps || a == nil {
+		return overlaps, err
+	}
+	return createOutputOverlapsGuestPath(a.respell(p), a.respell(out))
+}
+
+// respell returns p with the root portion replaced by the resolved root.
+// The root portion is the highest ancestor of p that is the root directory,
+// found by directory identity, so a symlink alias of the root is rewritten
+// while symlinks inside the root are left as they are. A path outside the
+// root is returned unchanged.
+func (a *createRootAlias) respell(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	abs = filepath.Clean(abs)
+	var suffix []string // components below the current ancestor, leaf first
+	rootDepth := -1
+	for cur := abs; ; {
+		if fi, err := os.Stat(cur); err == nil && fi.IsDir() && os.SameFile(fi, a.info) {
+			rootDepth = len(suffix)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+	}
+	if rootDepth < 0 {
+		return abs
+	}
+	parts := []string{a.resolved}
+	for i := rootDepth - 1; i >= 0; i-- {
+		parts = append(parts, suffix[i])
+	}
+	return filepath.Join(parts...)
 }
 
 // createOutputOverlapsGuestPath reports whether out names the guest path
@@ -543,7 +610,7 @@ func createOutputOverlapsGuestPath(p, out string) (bool, error) {
 	}
 	outs := []string{outAbs, outEntry}
 	for _, op := range outs {
-		if op == guest {
+		if sameCreateEntryPath(op, guest) {
 			return true, nil
 		}
 	}
@@ -558,16 +625,116 @@ func createOutputOverlapsGuestPath(p, out string) (bool, error) {
 		return false, nil
 	}
 	for _, op := range outs {
-		rel, err := filepath.Rel(guest, op)
+		under, err := createPathUnderDir(guest, op)
 		if err != nil {
 			return false, err
 		}
-		if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			continue
+		if under {
+			return true, nil
 		}
-		return true, nil
 	}
 	return false, nil
+}
+
+// normalizeExtendedWindowsPath rewrites extended-length Windows paths to
+// their ordinary spelling: `\\?\C:\dir` becomes `C:\dir`, and
+// `\\?\UNC\server\share\dir` becomes `\\server\share\dir` (the `UNC`
+// component is matched case-insensitively, with `\` or `/` separators).
+// Other paths, including device paths (`\\.\...`) and volume GUID paths
+// (`\\?\Volume{...}\...`), are returned unchanged.
+func normalizeExtendedWindowsPath(p string) string {
+	if len(p) < 4 || !isWindowsSep(p[0]) || !isWindowsSep(p[1]) || p[2] != '?' || !isWindowsSep(p[3]) {
+		return p
+	}
+	rest := p[4:]
+	if len(rest) >= 3 && rest[1] == ':' && isASCIILetter(rest[0]) && (len(rest) == 3 || isWindowsSep(rest[2])) {
+		return rest
+	}
+	if len(rest) >= 4 && strings.EqualFold(rest[:3], "UNC") && isWindowsSep(rest[3]) {
+		return string(p[0]) + string(p[1]) + rest[4:]
+	}
+	return p
+}
+
+func isWindowsSep(c byte) bool { return c == '\\' || c == '/' }
+
+func isASCIILetter(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// Windows volume kinds recognized by createWindowsVolume.
+const (
+	createVolumeNone = iota
+	createVolumeDrive
+	createVolumeUNC
+)
+
+// createWindowsVolume returns the Windows volume of p and its kind: a drive
+// letter such as `C:`, or a UNC share such as `\\server\share`.
+// Extended-length spellings are normalized first. Other paths, including
+// device paths and volume GUID paths, have kind createVolumeNone. Unlike
+// filepath.VolumeName it also recognizes these volumes when the code runs
+// on Unix, so cross-volume comparisons can be tested there.
+func createWindowsVolume(p string) (string, int) {
+	p = normalizeExtendedWindowsPath(p)
+	if len(p) >= 2 && p[1] == ':' && isASCIILetter(p[0]) {
+		return p[:2], createVolumeDrive
+	}
+	if len(p) >= 2 && isWindowsSep(p[0]) && p[1] == p[0] {
+		i := 2
+		for i < len(p) && !isWindowsSep(p[i]) { // server
+			i++
+		}
+		if i == 2 || i >= len(p) {
+			return "", createVolumeNone
+		}
+		server := p[2:i]
+		if server == "?" || server == "." {
+			// Device or volume GUID path that was not normalized.
+			return "", createVolumeNone
+		}
+		j := i + 1
+		for j < len(p) && !isWindowsSep(p[j]) { // share
+			j++
+		}
+		if j == i+1 {
+			return "", createVolumeNone
+		}
+		return p[:j], createVolumeUNC
+	}
+	return "", createVolumeNone
+}
+
+// createPathUnderDir reports whether p is strictly inside the directory
+// dir. Two different drive letters, or two different UNC shares, cannot
+// contain each other, and filepath.Rel reports them as an error, so they
+// are not under dir. Any other pair of different volume spellings, such as
+// a drive letter and a UNC share, is not treated as separate, because a
+// share can expose a local directory; those fall through to filepath.Rel,
+// whose error keeps the guard fail-closed.
+func createPathUnderDir(dir, p string) (bool, error) {
+	dir = normalizeExtendedWindowsPath(dir)
+	p = normalizeExtendedWindowsPath(p)
+	dv, dk := createWindowsVolume(dir)
+	pv, pk := createWindowsVolume(p)
+	if dk != createVolumeNone && dk == pk && !strings.EqualFold(dv, pv) {
+		return false, nil
+	}
+	rel, err := filepath.Rel(dir, p)
+	if err != nil {
+		return false, err
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false, nil
+	}
+	return true, nil
+}
+
+// sameCreateEntryPath reports whether two host paths name the same entry,
+// comparing them as they are and with extended-length Windows prefixes
+// normalized.
+func sameCreateEntryPath(a, b string) bool {
+	return a == b || normalizeExtendedWindowsPath(a) == normalizeExtendedWindowsPath(b)
 }
 
 // createEntryPath returns the absolute path of the entry itself: its
