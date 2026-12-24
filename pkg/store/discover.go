@@ -98,8 +98,9 @@ type discoverGroup struct {
 type discoverCandidate struct {
 	rel     string // resolved path of the file, slash-separated, relative to the root
 	display string // path as reached, slash-separated, relative to the root
-	symlink bool
-	unnamed bool // hard link under a name that is not a store name
+	symlink bool   // the path itself is a file symlink
+	viaDir  bool   // the path goes through a directory symlink
+	unnamed bool   // hard link under a name that is not a store name
 	info    fs.FileInfo
 	kind    string
 	count   *int
@@ -123,6 +124,7 @@ type discoverWalker struct {
 // name. A hard link with such a name can still be an alias of a found store.
 type discoverOther struct {
 	display string
+	symlink bool
 	info    fs.FileInfo
 }
 
@@ -257,7 +259,7 @@ func (w *discoverWalker) start() error {
 	}
 	lst, lerr := w.root.root.Lstat(w.startDisp)
 	symlink := lerr == nil && lst.Mode()&fs.ModeSymlink != 0
-	if err := w.consider(w.startRel, w.startDisp, symlink, !symlink, st); err != nil {
+	if err := w.consider(w.startRel, w.startDisp, symlink, false, st); err != nil {
 		return fmt.Errorf("discover: %w", err)
 	}
 	return nil
@@ -322,7 +324,7 @@ func (w *discoverWalker) walkDir(rel, disp string, indirect, start bool) error {
 			if e.isSymlink() && !w.withinStart(target) {
 				continue
 			}
-			_ = w.consider(target, childDisp, e.isSymlink(), !indirect && !e.isSymlink(), st)
+			_ = w.consider(target, childDisp, e.isSymlink(), indirect, st)
 		}
 	}
 	return nil
@@ -346,11 +348,14 @@ func (w *discoverWalker) remapPrefix(old, repl string) {
 		}
 		return p, false
 	}
+	var kept []discoverOther
 	for i := range w.replaced {
-		if n, ok := swapped(w.replaced[i].display); ok {
+		if n, ok := swapped(w.replaced[i].display); ok && n != w.replaced[i].display {
+			kept = append(kept, w.replaced[i])
 			w.replaced[i].display = n
 		}
 	}
+	w.replaced = append(w.replaced, kept...)
 	for i := range w.dirAlias {
 		a := &w.dirAlias[i]
 		if n, ok := swapped(a.from); ok {
@@ -363,14 +368,16 @@ func (w *discoverWalker) remapPrefix(old, repl string) {
 	for i := range w.found {
 		c := &w.found[i]
 		if n, ok := swapped(c.display); ok {
-			w.replaced = append(w.replaced, discoverOther{display: c.display, info: c.info})
-			c.display, c.symlink = n, false
+			w.replaced = append(w.replaced, discoverOther{display: c.display, symlink: c.symlink, info: c.info})
+			// Only the directory traversal changes; the file's own
+			// symlink status stays.
+			c.display, c.viaDir = n, false
 		}
 	}
 	for i := range w.others {
 		o := &w.others[i]
 		if n, ok := swapped(o.display); ok {
-			w.replaced = append(w.replaced, discoverOther{display: o.display, info: o.info})
+			w.replaced = append(w.replaced, discoverOther{display: o.display, symlink: o.symlink, info: o.info})
 			o.display = n
 		}
 	}
@@ -449,10 +456,10 @@ func (w *discoverWalker) resolveLink(dir, name string) (string, error) {
 // consider inspects one regular file. direct is false when the file was
 // reached through a symlink or a directory symlink. Errors are returned
 // only for a file the caller asked for explicitly.
-func (w *discoverWalker) consider(rel, disp string, symlink, direct bool, info fs.FileInfo) error {
+func (w *discoverWalker) consider(rel, disp string, symlink, viaDir bool, info fs.FileInfo) error {
 	kind, ok := discoverCandidateKind(path.Base(rel), path.Base(disp))
 	if !ok {
-		w.others = append(w.others, discoverOther{display: disp, info: info})
+		w.others = append(w.others, discoverOther{display: disp, symlink: symlink, info: info})
 		return nil
 	}
 	if info.Size() > discoverMaxFileSize {
@@ -466,7 +473,7 @@ func (w *discoverWalker) consider(rel, disp string, symlink, direct bool, info f
 	if !ok {
 		return nil
 	}
-	w.found = append(w.found, discoverCandidate{rel: rel, display: disp, symlink: !direct, info: info, kind: kind, count: count})
+	w.found = append(w.found, discoverCandidate{rel: rel, display: disp, symlink: symlink, viaDir: viaDir, info: info, kind: kind, count: count})
 	return nil
 }
 
@@ -566,7 +573,9 @@ func (w *discoverWalker) addDirAliasPaths(groups []*discoverGroup) {
 						}
 					}
 					if !dup {
-						g.items = append(g.items, discoverCandidate{display: mapped, symlink: true})
+						m := it
+						m.display, m.viaDir = mapped, true
+						g.items = append(g.items, m)
 						added = true
 					}
 				}
@@ -628,7 +637,7 @@ func (w *discoverWalker) finish() {
 				}
 			}
 			if !dup {
-				g.items = append(g.items, discoverCandidate{display: o.display, unnamed: true})
+				g.items = append(g.items, discoverCandidate{display: o.display, symlink: o.symlink, unnamed: true})
 			}
 			break
 		}
@@ -643,6 +652,9 @@ func (w *discoverWalker) finish() {
 			}
 			if items[i].symlink != items[j].symlink {
 				return !items[i].symlink
+			}
+			if items[i].viaDir != items[j].viaDir {
+				return !items[i].viaDir
 			}
 			return items[i].display < items[j].display
 		})
@@ -749,10 +761,20 @@ func countDiscoverPEM(data []byte) (int, bool) {
 			break
 		}
 		switch {
-		case block.Type == "CERTIFICATE", block.Type == "TRUSTED CERTIFICATE":
+		case block.Type == "CERTIFICATE":
 			blocks++
 			if _, err := certutil.ParseCertificate(block.Bytes); err == nil {
 				n++
+			}
+		case block.Type == "TRUSTED CERTIFICATE":
+			blocks++
+			// OpenSSL trusted certificates append CERT_AUX data after
+			// the certificate DER. Parse only the leading certificate.
+			var raw asn1.RawValue
+			if _, err := asn1.Unmarshal(block.Bytes, &raw); err == nil {
+				if _, err := certutil.ParseCertificate(raw.FullBytes); err == nil {
+					n++
+				}
 			}
 		case strings.Contains(block.Type, "PRIVATE KEY"), block.Type == "CERTIFICATE REQUEST":
 			return 0, false

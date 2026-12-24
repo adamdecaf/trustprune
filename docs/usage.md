@@ -121,7 +121,11 @@ PATH                                                                    OWNER   
 /usr/lib/jvm/java-21/lib/security/cacerts                               java      jks        90
 ```
 
-On the host, the JSON paths can feed a per-path loop, for example `trustprune list --app certifi --store <path>` or `trustprune list --app java --store <path>` for each discovered store.
+On the host, the JSON paths can feed a per-path loop, using the command that matches each row's `kind`:
+
+- `pem`: `trustprune list --app certifi --store <path>` for a certifi-style bundle, or `trustprune list --app openssl --bundle <path>` for an openssl bundle.
+- `jks` or `pkcs12`: `trustprune list --app java --store <path>`.
+- `nss-cert9` or `nss-cert8`: NSS stores are selected by their directory, not the database file. Use `trustprune list --app poppler --store <directory>` with the directory that contains the discovered `cert9.db` or `cert8.db`. `list --store` is accepted for `poppler`, but not for `firefox` or `chrome`, and NSS stores are not available with `--root`.
 
 For stores discovered with `--root <dir>`, the reported paths are paths inside that root, not host paths. Pass the same `--root` again. A Java keystore in the root can be listed by its discovered path:
 
@@ -130,7 +134,7 @@ trustprune --root /mnt/image discover --format json
 trustprune --root /mnt/image list --app java --store /usr/lib/jvm/java-21/lib/security/cacerts
 ```
 
-`--root` cannot be combined with `--store` except with `--app java`, and cannot be combined with `--bundle`. So a discovered certifi or openssl bundle inside a root cannot be selected by path with `--root`: `list --root` with `--app certifi` is read-only and reads the bundle it finds in the root, and `list --root` without `--app` reads the Linux platform store of the root. To read another bundle inside the image by path, run `list --app certifi --store <dir>/<path>` on the host path under the root directory.
+`--root` cannot be combined with `--store` except with `--app java`, and cannot be combined with `--bundle`. So a discovered certifi or openssl bundle inside a root cannot be selected by path with `--root`: `list --root` with `--app certifi` is read-only and reads the bundle it finds in the root, and `list --root` without `--app` reads the Linux platform store of the root. To read a PEM bundle inside the image by path, use the host path `<dir>/<path>`, for example `list --app certifi --store <dir>/<path>`. Use a path that is not a symlink, or resolve the symlinks inside the image first: an absolute symlink target inside the image is relative to the image root, so following the host path `<dir>/<symlink>` resolves an absolute target on the host instead and can read a different file or fail. Prefer the direct file path, which `discover` lists as the row's `path` when one exists, and check symlinks with `readlink` inside the image.
 
 ## Acrobat
 

@@ -78,11 +78,24 @@ func discoverCountText(n *int) string {
 	return strconv.Itoa(*n)
 }
 
+// discoverTableCell replaces ASCII control characters, such as newlines,
+// carriage returns, and escape, and DEL in a table cell, so a file name
+// from the scanned tree cannot change the terminal output. JSON output is
+// escaped by encoding/json.
+func discoverTableCell(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return '?'
+		}
+		return r
+	}, s)
+}
+
 func printDiscoveredTable(w io.Writer, found []store.DiscoveredStore) error {
 	header := []string{"PATH", "OWNER", "KIND", "CERTIFICATES"}
 	rows := make([][]string, 0, len(found))
 	for _, s := range found {
-		rows = append(rows, []string{s.Path, s.Owner, s.Kind, discoverCountText(s.Certificates)})
+		rows = append(rows, []string{discoverTableCell(s.Path), discoverTableCell(s.Owner), s.Kind, discoverCountText(s.Certificates)})
 	}
 	widths := make([]int, len(header))
 	for i, h := range header {
