@@ -96,14 +96,15 @@ type discoverGroup struct {
 }
 
 type discoverCandidate struct {
-	rel     string // resolved path of the file, slash-separated, relative to the root
-	display string // path as reached, slash-separated, relative to the root
-	symlink bool   // the path itself is a file symlink
-	viaDir  bool   // the path goes through a directory symlink
-	unnamed bool   // hard link under a name that is not a store name
-	info    fs.FileInfo
-	kind    string
-	count   *int
+	rel      string // resolved path of the file, slash-separated, relative to the root
+	display  string // path as reached, slash-separated, relative to the root
+	symlink  bool   // the path itself is a file symlink
+	viaDir   bool   // the path goes through a directory symlink
+	dirLinks int    // directory symlinks along the display path not yet reached directly
+	unnamed  bool   // hard link under a name that is not a store name
+	info     fs.FileInfo
+	kind     string
+	count    *int
 }
 
 type discoverWalker struct {
@@ -132,9 +133,9 @@ type discoverOther struct {
 // display path it was reached by and whether that path goes through a
 // directory symlink or a hard-linked directory alias.
 type discoverDirVisit struct {
-	info     fs.FileInfo
-	disp     string
-	indirect bool
+	info  fs.FileInfo
+	disp  string
+	depth int // directory symlinks along disp not yet reached directly
 }
 
 // discoverDirAlias records that the directory reached by display path to
@@ -170,6 +171,15 @@ func (s *discoverDirSet) lookup(info fs.FileInfo) *discoverDirVisit {
 	return nil
 }
 
+// all returns every recorded directory visit.
+func (s *discoverDirSet) all() []*discoverDirVisit {
+	out := make([]*discoverDirVisit, 0, len(s.byKey)+len(s.list))
+	for _, v := range s.byKey {
+		out = append(out, v)
+	}
+	return append(out, s.list...)
+}
+
 func (s *discoverDirSet) add(v *discoverDirVisit) {
 	if key, ok := discoverKeyOf(v.info); ok {
 		s.byKey[key] = v
@@ -186,7 +196,8 @@ func newDiscoverWalker(opts DiscoverOptions) (*discoverWalker, error) {
 			return nil, err
 		}
 		w.root, w.guest = o, true
-		guest := strings.TrimSpace(opts.Path)
+		// Keep the supplied path bytes; only an omitted path means /.
+		guest := opts.Path
 		if guest == "" {
 			guest = "/"
 		}
@@ -201,7 +212,8 @@ func newDiscoverWalker(opts DiscoverOptions) (*discoverWalker, error) {
 		w.visited = newDiscoverDirSet()
 		return w, nil
 	}
-	p := strings.TrimSpace(opts.Path)
+	// Keep the supplied path bytes; only an omitted path means .
+	p := opts.Path
 	if p == "" {
 		p = "."
 	}
@@ -247,7 +259,7 @@ func (w *discoverWalker) start() error {
 		return fmt.Errorf("discover: %w", err)
 	}
 	if st.IsDir() {
-		return w.walkDir(w.startRel, w.startDisp, false, true)
+		return w.walkDir(w.startRel, w.startDisp, 0, true)
 	}
 	if !st.Mode().IsRegular() {
 		return nil
@@ -259,13 +271,13 @@ func (w *discoverWalker) start() error {
 	}
 	lst, lerr := w.root.root.Lstat(w.startDisp)
 	symlink := lerr == nil && lst.Mode()&fs.ModeSymlink != 0
-	if err := w.consider(w.startRel, w.startDisp, symlink, false, st); err != nil {
+	if err := w.consider(w.startRel, w.startDisp, symlink, false, 0, st); err != nil {
 		return fmt.Errorf("discover: %w", err)
 	}
 	return nil
 }
 
-func (w *discoverWalker) walkDir(rel, disp string, indirect, start bool) error {
+func (w *discoverWalker) walkDir(rel, disp string, depth int, start bool) error {
 	info, err := w.root.root.Stat(rel)
 	if err != nil || !info.IsDir() {
 		if start && err != nil {
@@ -276,9 +288,9 @@ func (w *discoverWalker) walkDir(rel, disp string, indirect, start bool) error {
 	if v := w.visited.lookup(info); v != nil {
 		// Reached again. A direct path replaces an earlier path through a
 		// directory symlink, so the direct descendant paths are reported.
-		if v.indirect && !indirect {
-			w.remapPrefix(v.disp, disp)
-			v.disp, v.indirect = disp, false
+		if v.depth > 0 && depth == 0 {
+			w.remapPrefix(v.disp, disp, v.depth)
+			v.disp, v.depth = disp, 0
 		} else if disp != v.disp && !loopsInto(disp, v.disp) {
 			// Reached again by another path, such as a directory symlink
 			// visited after the directory itself. Keep that path as an
@@ -287,7 +299,7 @@ func (w *discoverWalker) walkDir(rel, disp string, indirect, start bool) error {
 		}
 		return nil
 	}
-	w.visited.add(&discoverDirVisit{info: info, disp: disp, indirect: indirect})
+	w.visited.add(&discoverDirVisit{info: info, disp: disp, depth: depth})
 	if w.skipVirtual(rel) {
 		return nil
 	}
@@ -319,20 +331,27 @@ func (w *discoverWalker) walkDir(rel, disp string, indirect, start bool) error {
 			if e.isSymlink() && !w.withinStart(target) {
 				continue
 			}
-			_ = w.walkDir(target, childDisp, indirect || e.isSymlink(), false)
+			childDepth := depth
+			if e.isSymlink() {
+				childDepth++
+			}
+			_ = w.walkDir(target, childDisp, childDepth, false)
 		case st.Mode().IsRegular():
 			if e.isSymlink() && !w.withinStart(target) {
 				continue
 			}
-			_ = w.consider(target, childDisp, e.isSymlink(), indirect, st)
+			_ = w.consider(target, childDisp, e.isSymlink(), depth > 0, depth, st)
 		}
 	}
 	return nil
 }
 
 // remapPrefix rewrites display paths under the directory display path old
-// to lie under new instead.
-func (w *discoverWalker) remapPrefix(old, repl string) {
+// to lie under new instead, because that directory is now reached by the
+// direct path new. removed is the number of directory symlinks along old,
+// which no longer apply to the rewritten paths; directory symlinks nested
+// below old still count until their own directory is reached directly.
+func (w *discoverWalker) remapPrefix(old, repl string, removed int) {
 	swapped := func(p string) (string, bool) {
 		if old == "." {
 			if p == "." {
@@ -370,8 +389,11 @@ func (w *discoverWalker) remapPrefix(old, repl string) {
 		if n, ok := swapped(c.display); ok {
 			w.replaced = append(w.replaced, discoverOther{display: c.display, symlink: c.symlink, info: c.info})
 			// Only the directory traversal changes; the file's own
-			// symlink status stays.
-			c.display, c.viaDir = n, false
+			// symlink status stays, and nested directory symlinks still
+			// count until their directory is reached directly.
+			c.display = n
+			c.dirLinks = max(c.dirLinks-removed, 0)
+			c.viaDir = c.dirLinks > 0
 		}
 	}
 	for i := range w.others {
@@ -379,6 +401,14 @@ func (w *discoverWalker) remapPrefix(old, repl string) {
 		if n, ok := swapped(o.display); ok {
 			w.replaced = append(w.replaced, discoverOther{display: o.display, symlink: o.symlink, info: o.info})
 			o.display = n
+		}
+	}
+	// Descendant directories recorded under the old path move with it, so
+	// a later direct visit of a descendant matches the rewritten paths.
+	for _, v := range w.visited.all() {
+		if n, ok := swapped(v.disp); ok && v.disp != old {
+			v.disp = n
+			v.depth = max(v.depth-removed, 0)
 		}
 	}
 }
@@ -456,7 +486,7 @@ func (w *discoverWalker) resolveLink(dir, name string) (string, error) {
 // consider inspects one regular file. direct is false when the file was
 // reached through a symlink or a directory symlink. Errors are returned
 // only for a file the caller asked for explicitly.
-func (w *discoverWalker) consider(rel, disp string, symlink, viaDir bool, info fs.FileInfo) error {
+func (w *discoverWalker) consider(rel, disp string, symlink, viaDir bool, dirLinks int, info fs.FileInfo) error {
 	kind, ok := discoverCandidateKind(path.Base(rel), path.Base(disp))
 	if !ok {
 		w.others = append(w.others, discoverOther{display: disp, symlink: symlink, info: info})
@@ -471,9 +501,11 @@ func (w *discoverWalker) consider(rel, disp string, symlink, viaDir bool, info f
 	}
 	kind, count, ok := classifyDiscoverStore(kind, data, strings.EqualFold(path.Base(rel), "cacerts") || strings.EqualFold(path.Base(disp), "cacerts"))
 	if !ok {
+		// Not a store itself, but a hard link to one is still an alias.
+		w.others = append(w.others, discoverOther{display: disp, symlink: symlink, info: info})
 		return nil
 	}
-	w.found = append(w.found, discoverCandidate{rel: rel, display: disp, symlink: symlink, viaDir: viaDir, info: info, kind: kind, count: count})
+	w.found = append(w.found, discoverCandidate{rel: rel, display: disp, symlink: symlink, viaDir: viaDir, info: info, kind: kind, count: count, dirLinks: dirLinks})
 	return nil
 }
 
