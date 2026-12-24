@@ -17,7 +17,7 @@ redirect_from:
 {:toc}
 </details>
 
-Flags are per-command except `-v`/`--verbose`, `--non-interactive`, `--no-escalate`, `--root <dir>`, and the [blocklist data flags](#updatable-blocklist-data), which are accepted on every command and before the subcommand (`trustprune -v list …`). Root `-V` is an alias of `--version` (as is `-version`); `-v` is not a version alias. Only other flags a command actually uses are accepted (`trustprune apps --store x` is an unknown-flag usage error). `--root <dir>` works on `list`, `backup`, `create`, `add`, `allowlist`, and `restore` against an offline root filesystem directory; other commands refuse it with exit 2. See [Offline roots](backup-restore.md#offline-roots---root). Add `--dry-run` to `add`, `backup`, `restore`, or `allowlist` to print the planned changes without writing to any store. `add`, `backup`, and `restore` list files and certificates. `allowlist --dry-run` lists kept certificates in a sorted SUBJECT/SHA256 table and ends with kept, removed, unmatched, and allowlisted-but-blocked counts; `-v` adds per-certificate remove and keep details and lists unmatched fingerprints. `--format json` writes a pretty-printed plan (or `{"count": N}` with `--count`). A real allowlist ends with `N removed, M kept`, plus `, K unmatched` when fingerprints in the file matched nothing, and `, P allowlisted but blocked (<source>=<n>, ...)` when the allowlist named certificates that a built-in denylist or blocklist still removed, or that `--drop-p256-ca` (alias `--strict`) dropped because they are CA certificates with an ECDSA P-256 key, or that `--drop-rsa2048-ca` (alias `--strict-keys`) dropped because they are CA certificates with an RSA-2048 key. `--count` prints only how many certificates were removed or untrusted. `create` reads a store, applies an allowlist, and writes a PEM bundle, a Java truststore, or an unsigned Apple configuration profile. It leaves the store unchanged and has no `--dry-run` flag. `chain` prints a certificate chain from a local file or a URL (`--file`, `--url`, or one positional argument). `--url` implies a TLS lookup; a positional URL still needs `--remote`. It is read-only and has no `--dry-run` flag. `-v` on `chain` prints the full SHA-256 in the text table.
+Flags are per-command except `-v`/`--verbose`, `--non-interactive`, `--no-escalate`, `--root <dir>`, and the [blocklist data flags](#updatable-blocklist-data), which are accepted on every command and before the subcommand (`trustprune -v list …`). Root `-V` is an alias of `--version` (as is `-version`); `-v` is not a version alias. Only other flags a command actually uses are accepted (`trustprune apps --store x` is an unknown-flag usage error). `--root <dir>` works on `list`, `backup`, `create`, `add`, `allowlist`, `restore`, and `discover` against an offline root filesystem directory; other commands refuse it with exit 2. See [Offline roots](backup-restore.md#offline-roots---root). Add `--dry-run` to `add`, `backup`, `restore`, or `allowlist` to print the planned changes without writing to any store. `add`, `backup`, and `restore` list files and certificates. `allowlist --dry-run` lists kept certificates in a sorted SUBJECT/SHA256 table and ends with kept, removed, unmatched, and allowlisted-but-blocked counts; `-v` adds per-certificate remove and keep details and lists unmatched fingerprints. `--format json` writes a pretty-printed plan (or `{"count": N}` with `--count`). A real allowlist ends with `N removed, M kept`, plus `, K unmatched` when fingerprints in the file matched nothing, and `, P allowlisted but blocked (<source>=<n>, ...)` when the allowlist named certificates that a built-in denylist or blocklist still removed, or that `--drop-p256-ca` (alias `--strict`) dropped because they are CA certificates with an ECDSA P-256 key, or that `--drop-rsa2048-ca` (alias `--strict-keys`) dropped because they are CA certificates with an RSA-2048 key. `--count` prints only how many certificates were removed or untrusted. `create` reads a store, applies an allowlist, and writes a PEM bundle, a Java truststore, or an unsigned Apple configuration profile. It leaves the store unchanged and has no `--dry-run` flag. `chain` prints a certificate chain from a local file or a URL (`--file`, `--url`, or one positional argument). `--url` implies a TLS lookup; a positional URL still needs `--remote`. It is read-only and has no `--dry-run` flag. `-v` on `chain` prints the full SHA-256 in the text table.
 
 Both `-flag` and `--flag` work. These docs use `--flag`.
 
@@ -49,6 +49,7 @@ Every command uses the same statuses: `0` for success, `1` for a runtime error, 
 | `connect` | 0 | 2 | 1 | 1 | Exits 1 when verification fails, including an unknown authority |
 | `create` | 0 | 2 | 1 | 1 | With `--check` it exits 3 when the output file is missing or differs |
 | `diff` | 0 | 2 | 1 | - | Exits 1 when the certificates differ; that is not an `ERROR:` line |
+| `discover` | 0 | 2 | 1 | - | An unknown `--format`, more than one path, or an empty `--root` is a usage error (2). A missing or unreadable path or root, a starting directory that cannot be listed, a requested file that cannot be read, or a path that escapes `--root`, is a runtime error (1). Unreadable files and directories found during the walk are skipped. Finding no stores is success (0) |
 | `gen-allowlist` | 0 | 2 | 1 | - | A host that cannot be read is skipped and does not fail a scan that collects at least one CA. If no CA is collected at all, for example `--no-presets --hosts 127.0.0.1:1`, that is a runtime error and it exits 1. With `--out` but no source, it prints help and exits 0 |
 | `list` | 0 | 2 | 1 | 1 | |
 | `restore` | 0 | 2 | 1 | 1 | |
@@ -89,6 +90,52 @@ ssl       not-found  -
 ```
 
 STATUS is `found`, `not-found`, `guide only`, or `list only`. `list only` means trustprune lists the store and cannot change it: on macOS and Windows `chrome` is the built-in Chrome Root Store and its PATH reads `built-in Chrome Root Store v45`. `guide only` means the app is installed and trustprune will not read or write its trust data. For Foxit, PATH is the install (the `.exe` or the `.app` bundle), not a certificate file. For Acrobat, PATH is `addressbook.acrodata` when that file is found. Acrobat backup and restore copy the file. `list` prints a read-only trust settings report. `add`, `allowlist`, and `connect` print a pruning guide.
+
+## discover
+
+Walk a directory tree and report the CA bundles and truststores found under recognized file names. Discovery is read-only, makes no network calls, and runs no external programs. It does not load `--blocklist-url`.
+
+```bash
+trustprune discover [path]
+trustprune discover /app --format json
+trustprune --root /mnt/image discover
+```
+
+Without a path, the walk starts at the current directory. It recognizes vendored PEM bundles (`cacert.pem`, for example from certifi, pip, botocore, the AWS CLI, and gcloud, plus `ca-bundle.crt`, `ca-bundle.pem`, `ca-certificates.crt`, and `cert.pem`), Java `cacerts` and other `.jks` or `.p12` truststores, and NSS databases (`cert9.db`, `cert8.db`). A PEM file counts only when it holds at least one certificate that parses. A `.jks` or `.p12` file other than `cacerts` counts only when it holds at least one trusted certificate entry. The certificate count of a JKS keystore does not need its password. A PKCS#12 keystore is opened with `TRUSTPRUNE_JAVA_STOREPASS`, `changeit`, or an empty password; a `cacerts` file that opens with none of them is listed with an unknown count. `cert9.db` is counted from the database contents. A legacy `cert8.db` is listed with an unknown count.
+
+Each store is listed once. When symlinks or hard links reach the same file by other paths, including hard links under other file names, those paths are listed in `aliases` in JSON output; the default table does not show them. When a directory is reached both directly and through a directory symlink, the direct paths are reported. Symlinks, both to files and to directories, are followed only when their target stays inside the walked tree, so symlink loops end and a subtree walk does not report stores outside the subtree. Unreadable files and directories found during the walk are skipped, but a requested path that cannot be listed or read is a runtime error (exit 1). A requested file is reported only when it is a recognized store. When the walk starts at the host `/`, `/proc`, `/sys`, and `/dev` are skipped.
+
+With `--root <dir>`, the tree is an offline root filesystem, the optional path is a path inside it (default `/`), and reported paths are resolved paths inside the root. Absolute symlinks resolve inside the root, never on the host.
+
+| Flag | Meaning |
+|------|---------|
+| `--format json` | Emit a JSON array of `{path, owner, kind, certificates, aliases}` objects (default is a header row then one aligned line per store). `certificates` is `null` when the count is unknown |
+
+Default table output looks like:
+
+```text
+PATH                                                                    OWNER     KIND       CERTIFICATES
+/app/.venv/lib/python3.12/site-packages/certifi/cacert.pem              certifi   pem        121
+/app/.venv/lib/python3.12/site-packages/pip/_vendor/certifi/cacert.pem  pip       pem        121
+/etc/ssl/certs/ca-certificates.crt                                      system    pem        121
+/usr/lib/jvm/java-21/lib/security/cacerts                               java      jks        90
+```
+
+On the host, the JSON paths can feed a per-path loop, using the command that matches each row's `kind`:
+
+- `pem`: `trustprune list --app certifi --store <path>` for a certifi-style bundle, or `trustprune list --app openssl --bundle <path>` for an openssl bundle. `discover` also counts PEM blocks with the `TRUSTED CERTIFICATE` label, but `list` reads only `CERTIFICATE` blocks, so `list` can show fewer certificates than `discover` reports, or none when a bundle has only `TRUSTED CERTIFICATE` blocks.
+- `jks` or `pkcs12`: `trustprune list --app java --store <path>`.
+- `nss-cert9`: NSS stores are selected by their directory, not the database file. Use `trustprune list --app poppler --store <directory>` with the directory that contains the discovered `cert9.db`. If the reported path is a file symlink, resolve it first, for example with `readlink -f`, and use the directory that contains the resolved `cert9.db`.
+- `nss-cert8`: the current per-path interface cannot list a legacy directory that contains only `cert8.db`, because `list --app poppler --store <directory>` requires a `cert9.db` in that directory. `list --store` is accepted for `poppler`, but not for `firefox` or `chrome`, and NSS stores are not available with `--root`.
+
+For stores discovered with `--root <dir>`, the reported paths are paths inside that root, not host paths. Pass the same `--root` again. A Java keystore in the root can be listed by its discovered path:
+
+```bash
+trustprune --root /mnt/image discover --format json
+trustprune --root /mnt/image list --app java --store /usr/lib/jvm/java-21/lib/security/cacerts
+```
+
+`--root` cannot be combined with `--store` except with `--app java`, and cannot be combined with `--bundle`. So a discovered certifi or openssl bundle inside a root cannot be selected by path with `--root`: `list --root` with `--app certifi` is read-only and reads the bundle it finds in the root, and `list --root` without `--app` reads the Linux platform store of the root. To read a PEM bundle inside the image by path, use the host path `<dir>/<path>`, for example `list --app certifi --store <dir>/<path>`. Use a path that is not a symlink, or resolve the symlinks inside the image first: an absolute symlink target inside the image is relative to the image root, so following the host path `<dir>/<symlink>` resolves an absolute target on the host instead and can read a different file or fail. Prefer the direct file path, and check symlinks with `readlink` inside the image.
 
 ## Acrobat
 

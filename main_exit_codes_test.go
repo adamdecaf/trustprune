@@ -51,6 +51,7 @@ var exitContract = map[string]exitRow{
 	"connect":       {"0", "2", "1", "1"},
 	"create":        {"0", "2", "1", "1"},
 	"diff":          {"0", "2", "1", "-"},
+	"discover":      {"0", "2", "1", "-"},
 	"gen-allowlist": {"0", "2", "1", "-"},
 	"list":          {"0", "2", "1", "1"},
 	"restore":       {"0", "2", "1", "1"},
@@ -219,6 +220,11 @@ func TestExitCodes(t *testing.T) {
 			[]string{"create", "--app", "certifi", "--store", store, "--file", allow, "--out", out("create.pem")},
 			[]string{"create", "--app", "certifi", "--store", store, "--file", gone, "--out", out("create.pem")},
 			[]string{"create", "--app", "certifi", "--store", missing, "--file", allow, "--out", out("create.pem")},
+		},
+		"discover": {
+			[]string{"discover", filepath.Dir(lots)},
+			[]string{"discover", gone},
+			nil,
 		},
 		"diff": {
 			[]string{"diff", example, example},

@@ -145,6 +145,15 @@ func flagAppsFormat() *cli.StringFlag {
 	}
 }
 
+func flagDiscoverFormat() *cli.StringFlag {
+	return &cli.StringFlag{
+		Name:        "format",
+		Usage:       "output format (default: table, options: json)",
+		HideDefault: true,
+		Local:       true,
+	}
+}
+
 func flagUI() *cli.StringFlag {
 	return &cli.StringFlag{
 		Name:        "ui",
@@ -258,7 +267,7 @@ func flagNoEscalate() *cli.BoolFlag {
 func flagRoot() *cli.StringFlag {
 	return &cli.StringFlag{
 		Name:      "root",
-		Usage:     "operate on an offline root filesystem directory instead of the host (currently supported for list, backup, allowlist, add, restore, and create)",
+		Usage:     "operate on an offline root filesystem directory instead of the host (currently supported for list, backup, allowlist, add, restore, create, and discover)",
 		TakesFile: true,
 	}
 }

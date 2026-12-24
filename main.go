@@ -228,6 +228,7 @@ func newApp(st *runState) *cli.Command {
 			connectCommand(st),
 			createCommand(st),
 			diffCommand(st),
+			discoverCommand(st),
 			genAllowlistCommand(st),
 			listCommand(st),
 			restoreCommand(st),
@@ -286,8 +287,12 @@ func withTrace(st *runState, fn cli.ActionFunc) cli.ActionFunc {
 		if stderr == nil {
 			stderr = c.Root().ErrWriter
 		}
-		if err := setupBlocklistData(c, stderr); err != nil {
-			return err
+		// discover never uses blocklist data and promises no network
+		// access, so it does not load (or fetch) --blocklist-url.
+		if c.Name != "discover" {
+			if err := setupBlocklistData(c, stderr); err != nil {
+				return err
+			}
 		}
 		return fn(ctx, c)
 	}
@@ -487,6 +492,14 @@ func rejectUnknownCommand(_ context.Context, c *cli.Command) error {
 		return nil
 	}
 	return usageExit(c, fmt.Sprintf("unknown command %q", args[0]))
+}
+
+func discoverArgValidator(_ context.Context, c *cli.Command) error {
+	args := c.Args().Slice()
+	if len(args) <= 1 {
+		return nil
+	}
+	return usageExit(c, fmt.Sprintf("unexpected argument(s): %s", strings.Join(args[1:], " ")))
 }
 
 func rejectPositionalArgs(_ context.Context, c *cli.Command) error {
@@ -788,10 +801,10 @@ func rejectUnsupportedRoot(c *cli.Command) error {
 		return nil
 	}
 	switch c.Name {
-	case "list", "backup", "allowlist", "add", "restore", "create":
+	case "list", "backup", "allowlist", "add", "restore", "create", "discover":
 		return nil
 	}
-	return usageExit(c, fmt.Sprintf("%s: --root is not yet supported for %s (currently supported for list, backup, allowlist, add, restore, and create)", c.Name, c.Name))
+	return usageExit(c, fmt.Sprintf("%s: --root is not yet supported for %s (currently supported for list, backup, allowlist, add, restore, create, and discover)", c.Name, c.Name))
 }
 
 // helpCommand is trustprune's own "help" command. urfave's built-in help
