@@ -101,7 +101,9 @@ func (o *offlineRoot) abs(rel string) string {
 // resolveInCanonicalRoot, but looks up every component through the open root
 // handle. It returns the slash-separated path relative to the root.
 func (o *offlineRoot) resolve(guestPath string) (string, error) {
-	if strings.TrimSpace(guestPath) == "" {
+	// Only an empty path is missing; a whitespace-only name is a valid
+	// file or directory name.
+	if guestPath == "" {
 		return "", errors.New("empty path in root")
 	}
 	if filepath.VolumeName(guestPath) != "" {

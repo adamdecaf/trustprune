@@ -375,15 +375,26 @@ func (w *discoverWalker) remapPrefix(old, repl string, removed int) {
 		}
 	}
 	w.replaced = append(w.replaced, kept...)
+	var routes []discoverDirAlias
 	for i := range w.dirAlias {
 		a := &w.dirAlias[i]
+		from, to := a.from, a.to
 		if n, ok := swapped(a.from); ok {
 			a.from = n
 		}
 		if n, ok := swapped(a.to); ok {
 			a.to = n
 		}
+		// Keep the route before the remap, reached from its rewritten
+		// end, so later expansion from the direct path still finds it.
+		if a.from != from {
+			routes = append(routes, discoverDirAlias{from: a.from, to: from, info: a.info})
+		}
+		if a.to != to {
+			routes = append(routes, discoverDirAlias{from: a.to, to: to, info: a.info})
+		}
 	}
+	w.dirAlias = append(w.dirAlias, routes...)
 	for i := range w.found {
 		c := &w.found[i]
 		if n, ok := swapped(c.display); ok {

@@ -123,9 +123,9 @@ PATH                                                                    OWNER   
 
 On the host, the JSON paths can feed a per-path loop, using the command that matches each row's `kind`:
 
-- `pem`: `trustprune list --app certifi --store <path>` for a certifi-style bundle, or `trustprune list --app openssl --bundle <path>` for an openssl bundle. `discover` also counts PEM bundles whose blocks use the `TRUSTED CERTIFICATE` label, but `list` reads only `CERTIFICATE` blocks, so such a bundle shows no certificates in `list`.
+- `pem`: `trustprune list --app certifi --store <path>` for a certifi-style bundle, or `trustprune list --app openssl --bundle <path>` for an openssl bundle. `discover` also counts PEM blocks with the `TRUSTED CERTIFICATE` label, but `list` reads only `CERTIFICATE` blocks, so `list` can show fewer certificates than `discover` reports, or none when a bundle has only `TRUSTED CERTIFICATE` blocks.
 - `jks` or `pkcs12`: `trustprune list --app java --store <path>`.
-- `nss-cert9`: NSS stores are selected by their directory, not the database file. Use `trustprune list --app poppler --store <directory>` with the directory that contains the discovered `cert9.db`.
+- `nss-cert9`: NSS stores are selected by their directory, not the database file. Use `trustprune list --app poppler --store <directory>` with the directory that contains the discovered `cert9.db`. If the reported path is a file symlink, resolve it first, for example with `readlink -f`, and use the directory that contains the resolved `cert9.db`.
 - `nss-cert8`: the current per-path interface cannot list a legacy directory that contains only `cert8.db`, because `list --app poppler --store <directory>` requires a `cert9.db` in that directory. `list --store` is accepted for `poppler`, but not for `firefox` or `chrome`, and NSS stores are not available with `--root`.
 
 For stores discovered with `--root <dir>`, the reported paths are paths inside that root, not host paths. Pass the same `--root` again. A Java keystore in the root can be listed by its discovered path:
