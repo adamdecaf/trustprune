@@ -503,14 +503,13 @@ func createOutputOverlapsStore(storePath, out string) (bool, error) {
 			continue
 		}
 		for _, op := range []string{outCanon, outEntry} {
-			rel, err := filepath.Rel(sp, op)
+			under, err := createPathUnderDir(sp, op)
 			if err != nil {
 				return false, err
 			}
-			if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				continue
+			if under {
+				return true, nil
 			}
-			return true, nil
 		}
 	}
 	return false, nil
@@ -626,16 +625,61 @@ func createOutputOverlapsGuestPath(p, out string) (bool, error) {
 		return false, nil
 	}
 	for _, op := range outs {
-		rel, err := filepath.Rel(guest, op)
+		under, err := createPathUnderDir(guest, op)
 		if err != nil {
 			return false, err
 		}
-		if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			continue
+		if under {
+			return true, nil
 		}
-		return true, nil
 	}
 	return false, nil
+}
+
+// createVolumeName returns the Windows volume of p: a drive letter such as
+// `C:`, or a UNC share such as `\\server\share`. It is empty for other
+// paths. Unlike filepath.VolumeName it also recognizes these volumes when
+// the code runs on Unix, so cross-volume comparisons can be tested there.
+func createVolumeName(p string) string {
+	if len(p) >= 2 && p[1] == ':' && (p[0] >= 'a' && p[0] <= 'z' || p[0] >= 'A' && p[0] <= 'Z') {
+		return p[:2]
+	}
+	if len(p) >= 2 && (p[0] == '\\' || p[0] == '/') && p[1] == p[0] {
+		sep := func(c byte) bool { return c == '\\' || c == '/' }
+		i := 2
+		for i < len(p) && !sep(p[i]) { // server
+			i++
+		}
+		if i == 2 || i >= len(p) {
+			return ""
+		}
+		j := i + 1
+		for j < len(p) && !sep(p[j]) { // share
+			j++
+		}
+		if j == i+1 {
+			return ""
+		}
+		return p[:j]
+	}
+	return ""
+}
+
+// createPathUnderDir reports whether p is strictly inside the directory
+// dir. Paths on different Windows volumes cannot contain each other, and
+// filepath.Rel reports them as an error, so they are not under dir.
+func createPathUnderDir(dir, p string) (bool, error) {
+	if !strings.EqualFold(createVolumeName(dir), createVolumeName(p)) {
+		return false, nil
+	}
+	rel, err := filepath.Rel(dir, p)
+	if err != nil {
+		return false, err
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false, nil
+	}
+	return true, nil
 }
 
 // createEntryPath returns the absolute path of the entry itself: its
