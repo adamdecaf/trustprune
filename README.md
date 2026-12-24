@@ -66,6 +66,7 @@ Go programs can apply that allowlist without changing a store. `certpool.New` re
 | [chain](docs/usage.md#chain) | Show the certificate chain for a file or URL (read-only) |
 | [gen-allowlist](docs/allowlists.md#generating-allowlists) | Build an allowlist from hostnames, platform presets, browser history, or URL lists |
 | [apps](docs/usage.md#apps) | List supported application stores with detection status and paths |
+| [discover](docs/usage.md#discover) | Find every CA bundle and truststore under a path or offline root (read-only) |
 | [version](docs/usage.md#version) | Print the version (`trustprune version`, `trustprune --version`, or `trustprune -V`) |
 
 Every command exits 0 on success, 1 on a runtime error, and 2 on a usage error; `allowlist --check` and `create --check` exit 3 when changes are pending; `allowlist --verify-hosts` and `--verify-file` check hosts against the updated store after the change and exit 4 when a failed verification was rolled back; see [Exit codes](docs/usage.md#exit-codes) for the table, including `diff` and `chain` and a missing store.

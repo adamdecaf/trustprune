@@ -428,6 +428,61 @@ func appsAction(_ context.Context, c *cli.Command) error {
 	return cmd.ListApps(c.String("format"))
 }
 
+func discoverCommand(st *runState) *cli.Command {
+	return &cli.Command{
+		Name:  "discover",
+		Usage: "Find every CA bundle and truststore under a path",
+		UsageText: `trustprune discover [path] [--format json]
+
+  Walk a directory tree and report every CA bundle and truststore found:
+  vendored PEM bundles (cacert.pem from certifi, pip, botocore, AWS CLI, and
+  gcloud, ca-bundle.crt, ca-certificates.crt, cert.pem), Java cacerts and
+  other JKS or PKCS#12 truststores, and NSS databases (cert9.db, cert8.db).
+  Each row shows the path, the app or runtime that owns it, the kind, and
+  the certificate count. ? means the count needs a password or a legacy
+  cert8.db reader.
+
+  The walk starts at path, or at the current directory when path is omitted.
+  Discovery is read-only, makes no network calls, and runs no external
+  programs. A file reached through several symlinks or hard links is listed
+  once. Directory symlinks are followed only inside the walked tree.
+  Unreadable files and directories are skipped.
+
+  With --root <dir>, the tree is an offline root filesystem and path is a
+  path inside it (default /). Reported paths are then paths inside the root.
+    trustprune --root /mnt/image discover
+
+  Default output is a header row then one aligned line per store:
+    PATH                                          OWNER    KIND       CERTIFICATES
+    /app/.venv/lib/python3.12/site-packages/certifi/cacert.pem  certifi  pem  121
+
+  JSON output (array of {path, owner, kind, certificates, aliases}):
+    trustprune discover /app --format json
+`,
+		Flags: []cli.Flag{
+			flagDiscoverFormat(),
+		},
+		ArgValidator: discoverArgValidator,
+		Before:       discoverBefore,
+		Action:       withTrace(st, discoverAction),
+	}
+}
+
+func discoverBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
+	if format := c.String("format"); !cmd.KnownDiscoverFormat(format) {
+		return ctx, usageExit(c, cmd.UnknownDiscoverFormatError(format).Error())
+	}
+	return ctx, nil
+}
+
+func discoverAction(_ context.Context, c *cli.Command) error {
+	root := ""
+	if rootFlagSet(c) {
+		root = rootPath(c)
+	}
+	return cmd.Discover(root, c.Args().First(), c.String("format"))
+}
+
 func backupCommand(st *runState) *cli.Command {
 	return &cli.Command{
 		Name:  "backup",
