@@ -486,7 +486,7 @@ func createOutputOverlapsStore(storePath, out string) (bool, error) {
 	storePaths := []string{storeCanon, storeEntry}
 	for _, sp := range storePaths {
 		for _, op := range []string{outCanon, outEntry} {
-			if sp == op {
+			if sameCreateEntryPath(sp, op) {
 				return true, nil
 			}
 		}
@@ -610,7 +610,7 @@ func createOutputOverlapsGuestPath(p, out string) (bool, error) {
 	}
 	outs := []string{outAbs, outEntry}
 	for _, op := range outs {
-		if op == guest {
+		if sameCreateEntryPath(op, guest) {
 			return true, nil
 		}
 	}
@@ -636,40 +636,88 @@ func createOutputOverlapsGuestPath(p, out string) (bool, error) {
 	return false, nil
 }
 
-// createVolumeName returns the Windows volume of p: a drive letter such as
-// `C:`, or a UNC share such as `\\server\share`. It is empty for other
-// paths. Unlike filepath.VolumeName it also recognizes these volumes when
-// the code runs on Unix, so cross-volume comparisons can be tested there.
-func createVolumeName(p string) string {
-	if len(p) >= 2 && p[1] == ':' && (p[0] >= 'a' && p[0] <= 'z' || p[0] >= 'A' && p[0] <= 'Z') {
-		return p[:2]
+// normalizeExtendedWindowsPath rewrites extended-length Windows paths to
+// their ordinary spelling: `\\?\C:\dir` becomes `C:\dir`, and
+// `\\?\UNC\server\share\dir` becomes `\\server\share\dir` (the `UNC`
+// component is matched case-insensitively, with `\` or `/` separators).
+// Other paths, including device paths (`\\.\...`) and volume GUID paths
+// (`\\?\Volume{...}\...`), are returned unchanged.
+func normalizeExtendedWindowsPath(p string) string {
+	if len(p) < 4 || !isWindowsSep(p[0]) || !isWindowsSep(p[1]) || p[2] != '?' || !isWindowsSep(p[3]) {
+		return p
 	}
-	if len(p) >= 2 && (p[0] == '\\' || p[0] == '/') && p[1] == p[0] {
-		sep := func(c byte) bool { return c == '\\' || c == '/' }
+	rest := p[4:]
+	if len(rest) >= 3 && rest[1] == ':' && isASCIILetter(rest[0]) && (len(rest) == 3 || isWindowsSep(rest[2])) {
+		return rest
+	}
+	if len(rest) >= 4 && strings.EqualFold(rest[:3], "UNC") && isWindowsSep(rest[3]) {
+		return string(p[0]) + string(p[1]) + rest[4:]
+	}
+	return p
+}
+
+func isWindowsSep(c byte) bool { return c == '\\' || c == '/' }
+
+func isASCIILetter(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// Windows volume kinds recognized by createWindowsVolume.
+const (
+	createVolumeNone = iota
+	createVolumeDrive
+	createVolumeUNC
+)
+
+// createWindowsVolume returns the Windows volume of p and its kind: a drive
+// letter such as `C:`, or a UNC share such as `\\server\share`.
+// Extended-length spellings are normalized first. Other paths, including
+// device paths and volume GUID paths, have kind createVolumeNone. Unlike
+// filepath.VolumeName it also recognizes these volumes when the code runs
+// on Unix, so cross-volume comparisons can be tested there.
+func createWindowsVolume(p string) (string, int) {
+	p = normalizeExtendedWindowsPath(p)
+	if len(p) >= 2 && p[1] == ':' && isASCIILetter(p[0]) {
+		return p[:2], createVolumeDrive
+	}
+	if len(p) >= 2 && isWindowsSep(p[0]) && p[1] == p[0] {
 		i := 2
-		for i < len(p) && !sep(p[i]) { // server
+		for i < len(p) && !isWindowsSep(p[i]) { // server
 			i++
 		}
 		if i == 2 || i >= len(p) {
-			return ""
+			return "", createVolumeNone
+		}
+		server := p[2:i]
+		if server == "?" || server == "." {
+			// Device or volume GUID path that was not normalized.
+			return "", createVolumeNone
 		}
 		j := i + 1
-		for j < len(p) && !sep(p[j]) { // share
+		for j < len(p) && !isWindowsSep(p[j]) { // share
 			j++
 		}
 		if j == i+1 {
-			return ""
+			return "", createVolumeNone
 		}
-		return p[:j]
+		return p[:j], createVolumeUNC
 	}
-	return ""
+	return "", createVolumeNone
 }
 
 // createPathUnderDir reports whether p is strictly inside the directory
-// dir. Paths on different Windows volumes cannot contain each other, and
-// filepath.Rel reports them as an error, so they are not under dir.
+// dir. Two different drive letters, or two different UNC shares, cannot
+// contain each other, and filepath.Rel reports them as an error, so they
+// are not under dir. Any other pair of different volume spellings, such as
+// a drive letter and a UNC share, is not treated as separate, because a
+// share can expose a local directory; those fall through to filepath.Rel,
+// whose error keeps the guard fail-closed.
 func createPathUnderDir(dir, p string) (bool, error) {
-	if !strings.EqualFold(createVolumeName(dir), createVolumeName(p)) {
+	dir = normalizeExtendedWindowsPath(dir)
+	p = normalizeExtendedWindowsPath(p)
+	dv, dk := createWindowsVolume(dir)
+	pv, pk := createWindowsVolume(p)
+	if dk != createVolumeNone && dk == pk && !strings.EqualFold(dv, pv) {
 		return false, nil
 	}
 	rel, err := filepath.Rel(dir, p)
@@ -680,6 +728,13 @@ func createPathUnderDir(dir, p string) (bool, error) {
 		return false, nil
 	}
 	return true, nil
+}
+
+// sameCreateEntryPath reports whether two host paths name the same entry,
+// comparing them as they are and with extended-length Windows prefixes
+// normalized.
+func sameCreateEntryPath(a, b string) bool {
+	return a == b || normalizeExtendedWindowsPath(a) == normalizeExtendedWindowsPath(b)
 }
 
 // createEntryPath returns the absolute path of the entry itself: its
