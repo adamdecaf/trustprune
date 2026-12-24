@@ -199,9 +199,14 @@ func TestPlatformInRoot_DistroLayouts(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(created, "example.crt")); err != nil {
 			t.Fatalf("mirrored cert missing in backup: %v", err)
 		}
-		// Restore puts the backup just taken back, inside the root.
-		if err := s.Restore(""); err != nil {
-			t.Fatalf("Restore: %v", err)
+		// This root has no /etc/ca-certificates.conf, so rebuilding the
+		// bundle would drop the certificate it holds. Restore refuses
+		// instead of reporting success with an empty bundle.
+		if err := s.Restore(""); err == nil || !strings.Contains(err.Error(), "/etc/ca-certificates.conf") {
+			t.Fatalf("Restore: %v, want refusal naming /etc/ca-certificates.conf", err)
+		}
+		if certs, err := s.List(&ListOptions{Trusted: true}); err != nil || len(certs) != 1 {
+			t.Fatalf("List after refused restore: len=%d err=%v", len(certs), err)
 		}
 	})
 

@@ -1250,6 +1250,9 @@ func (s offlineLinuxStore) Remove(al allowlist.Allowlist) error {
 	if err := s.debianLayout(); err != nil {
 		return err
 	}
+	if err := s.checkDebianConfBeforeWrite(nil); err != nil {
+		return err
+	}
 	o := s.root
 	type item struct {
 		rel  string
@@ -1339,6 +1342,9 @@ func (s offlineLinuxStore) Add(certs []*x509.Certificate) error {
 		if err := s.debianLayout(); err != nil {
 			return err
 		}
+		if err := s.checkDebianConfBeforeWrite(certs); err != nil {
+			return err
+		}
 		reportDryRun("add certificates to", "linux", o.abs(s.dir), reportDryRunCerts("add", certs)...)
 		return nil
 	}
@@ -1352,6 +1358,9 @@ func (s offlineLinuxStore) Add(certs []*x509.Certificate) error {
 	}
 	s.redetectDebianDir()
 	if err := s.debianLayout(); err != nil {
+		return err
+	}
+	if err := s.checkDebianConfBeforeWrite(certs); err != nil {
 		return err
 	}
 	if len(certs) == 0 {
@@ -1447,6 +1456,9 @@ func (s offlineLinuxStore) Restore(where string) error {
 		if err := s.debianLayout(); err != nil {
 			return err
 		}
+		if err := s.checkDebianConfBeforeRestore(dir); err != nil {
+			return err
+		}
 		reportDryRun("restore", "linux", o.abs(s.dir), "then regenerate the bundle in the root")
 		return nil
 	}
@@ -1460,6 +1472,9 @@ func (s offlineLinuxStore) Restore(where string) error {
 	}
 	s.redetectDebianDir()
 	if err := s.debianLayout(); err != nil {
+		return err
+	}
+	if err := s.checkDebianConfBeforeRestore(dir); err != nil {
 		return err
 	}
 	entries := []restoreEntry{{guest: s.dir, src: dir, dir: true}}

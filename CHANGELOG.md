@@ -34,6 +34,10 @@
 
 - `allowlist` and `gen-allowlist` accept `--drop-p256-ca` and `--drop-rsa2048-ca` as clearer names for the P-256 and RSA-2048 CA key policies. `--strict` and `--strict-keys` remain as aliases, so existing scripts keep working.
 
+### Fixed
+
+- `add`, `allowlist`, and `restore` with `--root` no longer rebuild the bundle of a Debian/Ubuntu/Alpine-style root without the certificates that a missing or empty `/etc/ca-certificates.conf` does not select. When that file is missing or enables no certificate while the bundle still holds certificates it does not select, `add` and `allowlist` (including `--dry-run` and `--check`) refuse with an error naming `/etc/ca-certificates.conf` and leave the root unchanged. `restore --root` refuses the same way, before changing anything, when the configuration it would leave is missing or enables no certificate and the backup holds certificates under `/usr/share/ca-certificates`, instead of exiting 0 with an empty bundle. Closes #683.
+
 ### Changed
 
 - The project license changed from the Apache License 2.0 to the GNU General Public License v3.0 only (`GPL-3.0-only`). `LICENSE` now holds the GPLv3 text, and source file headers, code-generator templates, `README.md`, and the documentation name GPLv3. (#669, #670)
