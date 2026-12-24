@@ -20,7 +20,9 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -42,19 +44,183 @@ func (c debianConfState) problem() string {
 	return "lists no enabled certificates"
 }
 
-// debianConfStateOf classifies configuration content. Lines that are blank,
-// comments, or "!entry" disable lines enable nothing, like a missing file.
-func debianConfStateOf(conf []byte, missing bool) debianConfState {
-	st := debianConfState{missing: missing}
+// debianConfEntries returns the entries of configuration content that a
+// rebuild tries to add. A file that is blank apart from whitespace is
+// ignored as a whole, like a missing file, and blank, comment, and
+// "!entry" disable lines add nothing.
+func debianConfEntries(conf []byte) []string {
+	if strings.TrimSpace(string(conf)) == "" {
+		return nil
+	}
+	var out []string
 	for _, line := range strings.Split(string(conf), "\n") {
 		line = strings.TrimRight(line, "\r")
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
 			continue
 		}
-		st.enabled = true
-		break
+		out = append(out, line)
 	}
-	return st
+	return out
+}
+
+// debianConfStateOf classifies configuration content. Lines that are blank,
+// comments, or "!entry" disable lines enable nothing, like a missing file.
+// The guards narrow enabled further with the files the entries name.
+func debianConfStateOf(conf []byte, missing bool) debianConfState {
+	return debianConfState{missing: missing, enabled: len(debianConfEntries(conf)) > 0}
+}
+
+// debianConfSelectsInRoot reports whether an entry of conf names a regular
+// file in the root, as the rebuild decides which listed entries to add. A
+// listed file that is missing, or is not a regular file, is skipped with a
+// warning, so a configuration that lists only such files adds nothing.
+func (s offlineLinuxStore) debianConfSelectsInRoot(conf []byte) (bool, error) {
+	o := s.root
+	for _, line := range debianConfEntries(conf) {
+		rel, err := o.resolve(path.Join("/"+debianCertsDir, line))
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrRootEscape) {
+				continue
+			}
+			return false, err
+		}
+		st, err := o.root.Stat(rel)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return false, err
+		}
+		if st.Mode().IsRegular() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// restoredTree maps a guest path to the host path that holds its content
+// after a restore of backup. A restore replaces the share directory, and
+// the local directory when the backup records it.
+type restoredTree struct {
+	backup    string
+	local     string // host directory of the local sidecar, or ""
+	localGone bool   // the backup records that the local directory was absent
+}
+
+func newRestoredTree(backup string) restoredTree {
+	t := restoredTree{backup: backup}
+	if st, err := os.Lstat(filepath.Join(backup, debianBackupLocalName)); err == nil && st.IsDir() {
+		t.local = filepath.Join(backup, debianBackupLocalName)
+	} else if _, err := os.Lstat(filepath.Join(backup, debianBackupLocalAbsent)); err == nil {
+		t.localGone = true
+	}
+	return t
+}
+
+// hostPath maps guest to its host path in the restored tree. replaced is
+// false when the current root decides guest, and absent is true when the
+// backup records that the local directory did not exist.
+func (t restoredTree) hostPath(guest string) (host string, replaced, absent bool) {
+	guest = path.Clean("/" + strings.TrimPrefix(guest, "/"))
+	under := func(dir string) (string, bool) {
+		if guest == dir {
+			return ".", true
+		}
+		if strings.HasPrefix(guest, dir+"/") {
+			return strings.TrimPrefix(guest, dir+"/"), true
+		}
+		return "", false
+	}
+	if rel, ok := under("/" + debianCertsDir); ok {
+		return filepath.Join(t.backup, filepath.FromSlash(rel)), true, false
+	}
+	if rel, ok := under("/" + debianLocalDir); ok {
+		if t.localGone {
+			return "", true, true
+		}
+		if t.local != "" {
+			return filepath.Join(t.local, filepath.FromSlash(rel)), true, false
+		}
+	}
+	return "", false, false
+}
+
+// joinGuestLink returns the guest path of a symlink target, resolved
+// relative to the link at guest when the target is relative. It returns ""
+// for a target that cannot be a guest path.
+func joinGuestLink(guest, target string) string {
+	if filepath.VolumeName(target) != "" {
+		return ""
+	}
+	t := strings.ReplaceAll(target, "\\", "/")
+	if strings.HasPrefix(t, "/") {
+		return path.Clean(t)
+	}
+	return path.Join(path.Dir(guest), t)
+}
+
+// restoredIsRegularFile reports whether guest names a regular file in the
+// root after restoring backup, following symlinks the way the rebuild does.
+func (s offlineLinuxStore) restoredIsRegularFile(t restoredTree, guest string) (bool, error) {
+	for hop := 0; hop <= maxRootSymlinkHops; hop++ {
+		host, replaced, absent := t.hostPath(guest)
+		if absent {
+			return false, nil
+		}
+		if replaced {
+			st, err := os.Lstat(host)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return false, nil
+				}
+				return false, err
+			}
+			if st.Mode()&os.ModeSymlink == 0 {
+				return st.Mode().IsRegular(), nil
+			}
+			target, err := os.Readlink(host)
+			if err != nil {
+				return false, err
+			}
+			guest = joinGuestLink(guest, target)
+			if guest == "" {
+				return false, nil
+			}
+			continue
+		}
+		rel, err := s.root.resolve(guest)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrRootEscape) {
+				return false, nil
+			}
+			return false, err
+		}
+		st, err := s.root.root.Stat(rel)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return false, nil
+			}
+			return false, err
+		}
+		return st.Mode().IsRegular(), nil
+	}
+	return false, nil
+}
+
+// debianConfSelectsRestored reports whether an entry of conf names a
+// regular file in the root after restoring backup.
+func (s offlineLinuxStore) debianConfSelectsRestored(backup string, conf []byte) (bool, error) {
+	t := newRestoredTree(backup)
+	for _, line := range debianConfEntries(conf) {
+		ok, err := s.restoredIsRegularFile(t, path.Join("/"+debianCertsDir, line))
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // readDebianConf reads /etc/ca-certificates.conf in the root, following a
@@ -137,42 +303,6 @@ func (s offlineLinuxStore) debianLocalCerts() (map[string]bool, error) {
 	return s.debianSourceCerts(local)
 }
 
-// debianShareHasCerts reports whether /usr/share/ca-certificates in the root
-// holds at least one certificate.
-func (s offlineLinuxStore) debianShareHasCerts() (bool, error) {
-	if s.dir == "" {
-		return false, nil
-	}
-	files, err := s.root.debianCAFiles(s.dir)
-	if err != nil {
-		return false, err
-	}
-	for _, f := range files {
-		target := f.rel
-		if f.isLink {
-			resolved, err := s.root.resolve("/" + f.rel)
-			if err != nil {
-				if errors.Is(err, ErrRootEscape) || errors.Is(err, os.ErrNotExist) {
-					continue
-				}
-				return false, err
-			}
-			target = resolved
-		}
-		data, err := s.root.readFile(target)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return false, err
-		}
-		if len(certFingerprints(data)) > 0 {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // checkDebianConfBeforeWrite refuses add, allowlist, and remove (including
 // their --dry-run and --check plans) on a Debian-style offline root whose
 // /etc/ca-certificates.conf is missing or enables no certificate while the
@@ -194,7 +324,10 @@ func (s offlineLinuxStore) checkDebianConfBeforeWrite(added []*x509.Certificate)
 	}
 	st := debianConfStateOf(conf, missing)
 	if st.enabled {
-		return nil
+		selects, err := s.debianConfSelectsInRoot(conf)
+		if err != nil || selects {
+			return err
+		}
 	}
 	bundle, err := s.debianBundleCerts()
 	if err != nil {
@@ -243,8 +376,11 @@ func (s offlineLinuxStore) restoredDebianConf(backup string) ([]byte, bool, erro
 }
 
 // backupHoldsShareCerts reports whether a Debian-style offline backup holds
-// at least one certificate under /usr/share/ca-certificates.
-func backupHoldsShareCerts(backup string) (bool, error) {
+// at least one entry under /usr/share/ca-certificates that is a regular
+// file, or a symlink that resolves to a regular file in the root after the
+// restore. A dangling symlink holds nothing.
+func (s offlineLinuxStore) backupHoldsShareCerts(backup string) (bool, error) {
+	t := newRestoredTree(backup)
 	found := false
 	err := filepath.WalkDir(backup, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -255,10 +391,22 @@ func backupHoldsShareCerts(backup string) (bool, error) {
 			// /usr/share/ca-certificates.
 			return filepath.SkipDir
 		}
-		if found || d.IsDir() || !d.Type().IsRegular() || isDebianBackupSidecar(d.Name()) {
+		if found || d.IsDir() || isDebianBackupSidecar(d.Name()) || p == backup {
 			return nil
 		}
-		if p == backup {
+		if d.Type()&fs.ModeSymlink != 0 {
+			rel, rerr := filepath.Rel(backup, p)
+			if rerr != nil {
+				return rerr
+			}
+			ok, rerr := s.restoredIsRegularFile(t, path.Join("/"+debianCertsDir, filepath.ToSlash(rel)))
+			if rerr != nil {
+				return rerr
+			}
+			found = ok
+			return nil
+		}
+		if !d.Type().IsRegular() {
 			return nil
 		}
 		data, rerr := os.ReadFile(p) //nolint:gosec // a trustprune backup file
@@ -289,17 +437,14 @@ func (s offlineLinuxStore) checkDebianConfBeforeRestore(backup string) error {
 	}
 	st := debianConfStateOf(conf, missing)
 	if st.enabled {
-		return nil
-	}
-	hasCerts, err := backupHoldsShareCerts(backup)
-	if err != nil {
-		return err
-	}
-	if !hasCerts {
-		hasCerts, err = s.debianShareHasCerts()
-		if err != nil {
+		selects, err := s.debianConfSelectsRestored(backup, conf)
+		if err != nil || selects {
 			return err
 		}
+	}
+	hasCerts, err := s.backupHoldsShareCerts(backup)
+	if err != nil {
+		return err
 	}
 	if !hasCerts {
 		return nil

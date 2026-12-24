@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -192,5 +193,208 @@ func TestOfflineRootWrite_ValidConfStillWorks(t *testing.T) {
 	got := bundleCerts(t, root)
 	if len(got) != 1 || !bytes.Equal(got[0].Raw, want[0].Raw) {
 		t.Fatalf("bundle after allowlist has %d certs, want only Local", len(got))
+	}
+}
+
+func latestLinuxRootBackup(t *testing.T, root string) string {
+	t.Helper()
+	var backup string
+	withLinuxRoot(t, root, func(s Store) {
+		var err error
+		backup, err = BackupWithPath(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	return backup
+}
+
+func bundleCount(t *testing.T, root string) int {
+	t.Helper()
+	return len(bundleCerts(t, root))
+}
+
+func requireSymlinks(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+}
+
+// A configuration of only spaces and tabs is ignored by the rebuild, like
+// an empty one.
+func TestOfflineRootWrite_WhitespaceConfRefusesWrites(t *testing.T) {
+	offlineHome(t)
+	root, a, _ := debianTestRoot(t)
+	setMissingConf(t, root, []byte("   \n\t\n \t\r\n"))
+	al := keepLocalAllowlist(t, a)
+	added, err := certutil.Decode(readTestdata(t, "lots.crt"))
+	if err != nil || len(added) == 0 {
+		t.Fatalf("lots.crt: %v", err)
+	}
+	for _, op := range []struct {
+		name string
+		run  func(s Store) error
+	}{
+		{"allowlist", func(s Store) error { return s.Remove(al) }},
+		{"add", func(s Store) error { return s.Add(added[:1]) }},
+	} {
+		if err := withLinuxRootErr(t, root, op.run); err == nil || !strings.Contains(err.Error(), "/etc/ca-certificates.conf") {
+			t.Errorf("%s: err=%v, want refusal naming /etc/ca-certificates.conf", op.name, err)
+		}
+		if got := bundleCount(t, root); got != 2 {
+			t.Errorf("%s: bundle has %d certs, want 2", op.name, got)
+		}
+	}
+}
+
+// A configuration that lists only files that do not exist adds nothing in
+// the rebuild, so the guards treat it like a configuration that enables
+// nothing.
+func TestOfflineRootWrite_ConfListingOnlyMissingFiles(t *testing.T) {
+	offlineHome(t)
+	root, a, _ := debianTestRoot(t)
+	setMissingConf(t, root, []byte("mozilla/Gone.crt\nmozilla/AlsoGone.crt\n"))
+	backup := latestLinuxRootBackup(t, root)
+	al := keepLocalAllowlist(t, a)
+	added, err := certutil.Decode(readTestdata(t, "lots.crt"))
+	if err != nil || len(added) == 0 {
+		t.Fatalf("lots.crt: %v", err)
+	}
+	for _, dry := range []bool{true, false} {
+		for _, op := range []struct {
+			name string
+			run  func(s Store) error
+		}{
+			{"allowlist", func(s Store) error { return s.Remove(al) }},
+			{"add", func(s Store) error { return s.Add(added[:1]) }},
+			{"restore", func(s Store) error { return s.Restore(backup) }},
+		} {
+			SetDryRun(dry)
+			err := withLinuxRootErr(t, root, op.run)
+			SetDryRun(false)
+			if err == nil || !strings.Contains(err.Error(), "/etc/ca-certificates.conf") {
+				t.Errorf("%s dry=%v: err=%v, want refusal naming /etc/ca-certificates.conf", op.name, dry, err)
+			}
+			if got := bundleCount(t, root); got != 2 {
+				t.Errorf("%s dry=%v: bundle has %d certs, want 2", op.name, dry, got)
+			}
+		}
+	}
+
+	// One listed file that exists is enough for the rebuild to keep it.
+	setMissingConf(t, root, []byte("mozilla/Gone.crt\nmozilla/Local.crt\nmozilla/Example.crt\n"))
+	if err := withLinuxRootErr(t, root, func(s Store) error { return s.Remove(al) }); err != nil {
+		t.Fatalf("allowlist with a listed file that exists: %v", err)
+	}
+}
+
+// A restore decides from the share tree in the backup, not the current
+// one, which the restore replaces.
+func TestOfflineRootWrite_ConfListingFileOnlyInBackup(t *testing.T) {
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	backup := latestLinuxRootBackup(t, root)
+	for _, name := range []string{"Local.crt", "Example.crt"} {
+		if err := os.Remove(filepath.Join(root, "usr/share/ca-certificates/mozilla", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := withLinuxRootErr(t, root, func(s Store) error { return s.Restore(backup) }); err != nil {
+		t.Fatalf("restore of a backup whose listed files it restores: %v", err)
+	}
+	if got := bundleCount(t, root); got != 2 {
+		t.Fatalf("bundle after restore has %d certs, want 2", got)
+	}
+}
+
+// A backup whose share tree holds only symlinks to certificates elsewhere
+// in the root still holds those certificates once restored.
+func TestOfflineRootWrite_RestoreBackupShareSymlinks(t *testing.T) {
+	requireSymlinks(t)
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	writeRootFile(t, root, "opt/cas/Local.crt", a)
+	writeRootFile(t, root, "opt/cas/Example.crt", b)
+	for _, name := range []string{"Local.crt", "Example.crt"} {
+		p := filepath.Join(root, "usr/share/ca-certificates/mozilla", name)
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/opt/cas/"+name, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("/opt/cas/missing.crt", filepath.Join(root, "usr/share/ca-certificates/mozilla/Dangling.crt")); err != nil {
+		t.Fatal(err)
+	}
+	setMissingConf(t, root, nil)
+	backup := latestLinuxRootBackup(t, root)
+	links, _ := filepath.Glob(filepath.Join(backup, "mozilla", "*.crt"))
+	if len(links) != 3 {
+		t.Fatalf("backup holds %d entries, want 3 symlinks", len(links))
+	}
+	// Empty the live share tree and bundle, so only the backup can show
+	// that the restored links reach certificates.
+	for _, name := range []string{"Local.crt", "Example.crt", "Dangling.crt"} {
+		if err := os.Remove(filepath.Join(root, "usr/share/ca-certificates/mozilla", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeRootFile(t, root, "etc/ssl/certs/ca-certificates.crt", nil)
+	err := withLinuxRootErr(t, root, func(s Store) error { return s.Restore(backup) })
+	if err == nil || !strings.Contains(err.Error(), "/etc/ca-certificates.conf") {
+		t.Fatalf("restore: err=%v, want refusal naming /etc/ca-certificates.conf", err)
+	}
+}
+
+func TestOfflineRootWrite_RestoreBackupDanglingShareSymlinkAllowed(t *testing.T) {
+	requireSymlinks(t)
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	for _, name := range []string{"Local.crt", "Example.crt"} {
+		if err := os.Remove(filepath.Join(root, "usr/share/ca-certificates/mozilla", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("/opt/cas/missing.crt", filepath.Join(root, "usr/share/ca-certificates/mozilla/Dangling.crt")); err != nil {
+		t.Fatal(err)
+	}
+	lots := readTestdata(t, "lots.crt")
+	writeRootFile(t, root, "usr/local/share/ca-certificates/lots.crt", lots)
+	writeRootFile(t, root, "etc/ssl/certs/ca-certificates.crt", lots)
+	setMissingConf(t, root, nil)
+	backup := latestLinuxRootBackup(t, root)
+	if err := withLinuxRootErr(t, root, func(s Store) error { return s.Restore(backup) }); err != nil {
+		t.Fatalf("restore of a backup whose only share entry is a dangling symlink: %v", err)
+	}
+}
+
+// A backup with an empty share tree, local certificates, and no
+// configuration restores even when the current share tree holds a
+// certificate, because the restore replaces that tree.
+func TestOfflineRootWrite_RestoreIgnoresReplacedShareTree(t *testing.T) {
+	offlineHome(t)
+	root, a, _ := debianTestRoot(t)
+	for _, name := range []string{"Local.crt", "Example.crt"} {
+		if err := os.Remove(filepath.Join(root, "usr/share/ca-certificates/mozilla", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lots := readTestdata(t, "lots.crt")
+	writeRootFile(t, root, "usr/local/share/ca-certificates/lots.crt", lots)
+	writeRootFile(t, root, "etc/ssl/certs/ca-certificates.crt", lots)
+	setMissingConf(t, root, nil)
+	backup := latestLinuxRootBackup(t, root)
+	writeRootFile(t, root, "usr/share/ca-certificates/mozilla/Local.crt", a)
+	if err := withLinuxRootErr(t, root, func(s Store) error { return s.Restore(backup) }); err != nil {
+		t.Fatalf("restore of a backup with an empty share tree: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "usr/share/ca-certificates/mozilla/Local.crt")); !os.IsNotExist(err) {
+		t.Errorf("restore did not replace the share tree: %v", err)
+	}
+	want, _ := certutil.ParsePEM(lots)
+	if got := bundleCount(t, root); got != len(want) {
+		t.Errorf("bundle after restore has %d certs, want the %d local certificates", got, len(want))
 	}
 }
