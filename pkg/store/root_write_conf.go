@@ -404,11 +404,17 @@ func (s offlineLinuxStore) restoredDirHasCert(t restoredTree, guest string, seen
 		}
 	} else {
 		entries, err := s.root.readDir(rel)
-		if err != nil {
+		switch {
+		case err == nil:
+			for _, e := range entries {
+				names = append(names, e.name)
+			}
+		case errors.Is(err, os.ErrNotExist):
+			// A missing parent that restore creates holds the next
+			// component of each restored directory below it.
+			names = restoredChildNames(t, rel)
+		default:
 			return false, err
-		}
-		for _, e := range entries {
-			names = append(names, e.name)
 		}
 	}
 	for _, name := range names {
@@ -440,6 +446,30 @@ func (s offlineLinuxStore) restoredDirHasCert(t restoredTree, guest string, seen
 		}
 	}
 	return false, nil
+}
+
+// restoredChildNames returns the names of the entries below the missing
+// relative directory rel that restore creates as parents of a directory it
+// restores.
+func restoredChildNames(t restoredTree, rel string) []string {
+	dirs := append([]string(nil), t.share...)
+	if t.local != "" {
+		dirs = append(dirs, t.locals...)
+	}
+	var names []string
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		sub, ok := under(dir, rel)
+		if !ok || sub == "." {
+			continue
+		}
+		next, _, _ := strings.Cut(sub, "/")
+		if !seen[next] {
+			seen[next] = true
+			names = append(names, next)
+		}
+	}
+	return names
 }
 
 // restoredHostPath returns the host directory of the backup tree that holds

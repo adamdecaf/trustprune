@@ -909,3 +909,30 @@ func TestOfflineRootWrite_RestoreShareSymlinkToMissingLocalDir(t *testing.T) {
 		t.Fatalf("restore of a backup whose share symlink leads to the missing local directory: %v", err)
 	}
 }
+
+// A backup share symlink to a missing parent of the local directory is
+// checked through the parents that restore creates.
+func TestOfflineRootWrite_RestoreShareSymlinkToMissingLocalParent(t *testing.T) {
+	requireSymlinks(t)
+	offlineHome(t)
+	root, a, _ := debianTestRoot(t)
+	removeShareCerts(t, root)
+	if err := os.RemoveAll(filepath.Join(root, "usr/share/ca-certificates/mozilla")); err != nil {
+		t.Fatal(err)
+	}
+	writeRootFile(t, root, "usr/local/share/ca-certificates/README", []byte("readme\n"))
+	symlinkRoot(t, root, "/usr/local/share", "usr/share/ca-certificates/mozilla")
+	writeRootFile(t, root, "etc/ssl/certs/ca-certificates.crt", a)
+	setMissingConf(t, root, nil)
+	backup := latestLinuxRootBackup(t, root)
+	if err := os.RemoveAll(filepath.Join(backup, debianBackupLocalName)); err != nil {
+		t.Fatal(err)
+	}
+	writeRootFile(t, backup, debianBackupLocalName+"/README", []byte("readme\n"))
+	if err := os.RemoveAll(filepath.Join(root, "usr/local")); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreErr(t, root, backup); err != nil {
+		t.Fatalf("restore of a backup whose share symlink leads to the missing parent of the local directory: %v", err)
+	}
+}
