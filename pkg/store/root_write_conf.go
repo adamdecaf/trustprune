@@ -124,8 +124,13 @@ func newRestoredTree(s offlineLinuxStore, backup string) restoredTree {
 		}
 	} else if _, err := os.Lstat(filepath.Join(backup, debianBackupLocalAbsent)); err == nil {
 		// The restore removes the local directory entry as it is,
-		// without following a final symlink.
+		// without following a final symlink, at the parent it resolves.
 		t.gone = []string{debianLocalDir}
+		if parent, err := s.root.resolve("/" + path.Dir(debianLocalDir)); err == nil {
+			if resolved := path.Join(parent, path.Base(debianLocalDir)); resolved != debianLocalDir {
+				t.gone = append(t.gone, resolved)
+			}
+		}
 	}
 	return t
 }
@@ -187,7 +192,9 @@ func (s offlineLinuxStore) restoredEntry(t restoredTree, rel string) (restoredLo
 		dirs []string
 		host string
 	}
-	for _, r := range []replaced{{t.share, t.backup}, {t.locals, t.local}} {
+	// The local sidecar is applied after the share entry, so it wins
+	// where a live local symlink leads into the share tree.
+	for _, r := range []replaced{{t.locals, t.local}, {t.share, t.backup}} {
 		if r.host == "" {
 			continue
 		}
@@ -199,8 +206,15 @@ func (s offlineLinuxStore) restoredEntry(t restoredTree, rel string) (restoredLo
 			if sub == "." {
 				// The directory entry itself: a symlink there stays in
 				// the root and leads to the replaced directory.
-				if n, err := s.liveEntry(rel); err != nil || n.link {
+				// A dangling symlink is replaced by the restored directory.
+				n, err := s.liveEntry(rel)
+				if err != nil {
 					return n, err
+				}
+				if n.link {
+					if _, rerr := s.root.resolve("/" + rel); !errors.Is(rerr, os.ErrNotExist) {
+						return n, nil
+					}
 				}
 			}
 			if first, _, _ := strings.Cut(sub, "/"); sub != "." && isDebianBackupSidecar(first) {
@@ -209,7 +223,22 @@ func (s offlineLinuxStore) restoredEntry(t restoredTree, rel string) (restoredLo
 			return restoredNode(filepath.Join(r.host, filepath.FromSlash(sub)))
 		}
 	}
-	return s.liveEntry(rel)
+	n, err := s.liveEntry(rel)
+	if err != nil || !n.missing {
+		return n, err
+	}
+	// Restore creates missing parent directories of a directory it
+	// restores.
+	dirs := append([]string(nil), t.share...)
+	if t.local != "" {
+		dirs = append(dirs, t.locals...)
+	}
+	for _, dir := range dirs {
+		if rel != "." && rel != dir && strings.HasPrefix(dir, rel+"/") {
+			return restoredLookup{dir: true}, nil
+		}
+	}
+	return n, nil
 }
 
 // liveEntry looks up the slash-separated relative path rel in the current
