@@ -218,7 +218,10 @@ func (s offlineLinuxStore) restoredEntry(t restoredTree, rel string) (restoredLo
 				if err != nil {
 					return n, err
 				}
-				if n.link {
+				// Only the restored entry itself can stay a symlink. A
+				// resolved alias inside a replaced tree, such as a local
+				// alias of share's mozilla, takes the restored contents.
+				if n.link && (rel == debianCertsDir || rel == debianLocalDir || rel == s.dir) {
 					if _, rerr := s.root.resolve("/" + rel); !errors.Is(rerr, os.ErrNotExist) {
 						return n, nil
 					}
@@ -371,6 +374,70 @@ func (s offlineLinuxStore) restoredFileHasCert(t restoredTree, guest string) (bo
 		return false, err
 	}
 	return len(certFingerprints(data)) > 0 || bytes.Contains(data, []byte("CERTIFICATE-----")), nil
+}
+
+// restoredDirHasCert reports whether guest names a directory in the root
+// after restoring backup that holds a file with certificate bytes, looking
+// through symlinks. seen holds the directories already visited, so symlink
+// cycles end the search.
+func (s offlineLinuxStore) restoredDirHasCert(t restoredTree, guest string, seen map[string]bool) (bool, error) {
+	rel, err := s.restoredResolve(t, guest)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrRootEscape) || strings.Contains(err.Error(), "too many symlink hops") {
+			return false, nil
+		}
+		return false, err
+	}
+	n, err := s.restoredEntry(t, rel)
+	if err != nil || n.missing || !n.dir || seen[rel] {
+		return false, err
+	}
+	seen[rel] = true
+	var names []string
+	if host, sub, ok := s.restoredHostPath(t, rel); ok {
+		entries, err := os.ReadDir(filepath.Join(host, filepath.FromSlash(sub)))
+		if err != nil {
+			return false, err
+		}
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+	} else {
+		entries, err := s.root.readDir(rel)
+		if err != nil {
+			return false, err
+		}
+		for _, e := range entries {
+			names = append(names, e.name)
+		}
+	}
+	for _, name := range names {
+		child := path.Join(guest, name)
+		childRel, err := s.restoredResolve(t, child)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrRootEscape) || strings.Contains(err.Error(), "too many symlink hops") {
+				continue
+			}
+			return false, err
+		}
+		cn, err := s.restoredEntry(t, childRel)
+		if err != nil {
+			return false, err
+		}
+		switch {
+		case cn.dir:
+			ok, err := s.restoredDirHasCert(t, child, seen)
+			if err != nil || ok {
+				return ok, err
+			}
+		case cn.regular:
+			ok, err := s.restoredFileHasCert(t, child)
+			if err != nil || ok {
+				return ok, err
+			}
+		}
+	}
+	return false, nil
 }
 
 // restoredHostPath returns the host directory of the backup tree that holds
@@ -601,10 +668,19 @@ func (s offlineLinuxStore) backupHoldsShareCerts(backup string) (bool, error) {
 			if rerr != nil {
 				return rerr
 			}
+			guest := path.Join("/"+debianCertsDir, filepath.ToSlash(rel))
 			if ok {
 				// A symlink counts only when the file it reaches holds
 				// certificate bytes, like a regular file.
-				hasCert, rerr := s.restoredFileHasCert(t, path.Join("/"+debianCertsDir, filepath.ToSlash(rel)))
+				hasCert, rerr := s.restoredFileHasCert(t, guest)
+				if rerr != nil {
+					return rerr
+				}
+				found = hasCert
+			} else {
+				// A symlink to a directory holds the certificates
+				// under that directory.
+				hasCert, rerr := s.restoredDirHasCert(t, guest, map[string]bool{})
 				if rerr != nil {
 					return rerr
 				}
