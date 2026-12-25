@@ -684,3 +684,115 @@ func TestOfflineRootWrite_RestoreMissingLocalParents(t *testing.T) {
 		t.Errorf("restore did not recreate the local directory: %v", err)
 	}
 }
+
+// The parent of a removed local directory is resolved after the share tree
+// is restored, so a share-tree symlink on that path is followed to where
+// the backup's share tree leads.
+func TestOfflineRootWrite_RestoreAbsentLocalParentThroughRestoredShare(t *testing.T) {
+	requireSymlinks(t)
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	removeShareCerts(t, root)
+	writeRootFile(t, root, "usr/share/ca-certificates/Other.crt", b)
+	if err := os.MkdirAll(filepath.Join(root, "opt/b/share/ca-certificates"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symlinkRoot(t, root, "/opt/a", "usr/share/ca-certificates/alias")
+	symlinkRoot(t, root, "/usr/share/ca-certificates/alias", "usr/local")
+	symlinkRoot(t, root, "/usr/local/share/ca-certificates/CA.crt", "usr/share/ca-certificates/Link.crt")
+	setMissingConf(t, root, []byte("Link.crt\n"))
+	backup := latestLinuxRootBackup(t, root)
+	if _, err := os.Lstat(filepath.Join(backup, debianBackupLocalAbsent)); err != nil {
+		t.Fatalf("backup has no absent-local marker: %v", err)
+	}
+	// The backup's share tree sends the alias, and so the local path, to /opt/b.
+	if err := os.Remove(filepath.Join(backup, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/opt/b", filepath.Join(backup, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	writeRootFile(t, root, "opt/b/share/ca-certificates/CA.crt", a)
+	before := snapshotRootTree(t, root)
+	if err := restoreErr(t, root, backup); !refusedForConf(err) {
+		t.Errorf("restore: err=%v, want refusal naming /etc/ca-certificates.conf; bundle has %d certs", err, bundleCount(t, root))
+	}
+	for p, v := range before {
+		if snapshotRootTree(t, root)[p] != v {
+			t.Errorf("%s changed after refused restore", p)
+		}
+	}
+}
+
+// A live local directory symlink into the share tree stops leading there
+// when the restored share tree has no such directory.
+func TestOfflineRootWrite_RestoreLocalSymlinkTargetRemovedByShare(t *testing.T) {
+	requireSymlinks(t)
+	offlineHome(t)
+	root, a, b := debianTestRoot(t)
+	removeShareCerts(t, root)
+	writeRootFile(t, root, "usr/share/ca-certificates/target/CA.pem", a)
+	writeRootFile(t, root, "usr/share/ca-certificates/Other.crt", b)
+	if err := os.MkdirAll(filepath.Join(root, "usr/local/share"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symlinkRoot(t, root, "/usr/share/ca-certificates/target", "usr/local/share/ca-certificates")
+	setMissingConf(t, root, []byte("target/CA.pem\n"))
+	backup := latestLinuxRootBackup(t, root)
+	if err := os.RemoveAll(filepath.Join(backup, "target")); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotRootTree(t, root)
+	if err := restoreErr(t, root, backup); !refusedForConf(err) {
+		t.Errorf("restore: err=%v, want refusal naming /etc/ca-certificates.conf", err)
+	}
+	for p, v := range before {
+		if snapshotRootTree(t, root)[p] != v {
+			t.Errorf("%s changed after refused restore", p)
+		}
+	}
+}
+
+// A backup directory named through a symlink is checked like the directory
+// it names.
+func TestOfflineRootWrite_RestoreSymlinkedBackupDir(t *testing.T) {
+	requireSymlinks(t)
+	offlineHome(t)
+	root, _, _ := debianTestRoot(t)
+	setMissingConf(t, root, nil)
+	backup := latestLinuxRootBackup(t, root)
+	link := backup + "-link"
+	if err := os.Symlink(backup, link); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotRootTree(t, root)
+	if err := restoreErr(t, root, link); !refusedForConf(err) {
+		t.Errorf("restore through a symlink to the backup: err=%v, want refusal naming /etc/ca-certificates.conf; bundle has %d certs", err, bundleCount(t, root))
+	}
+	for p, v := range before {
+		if snapshotRootTree(t, root)[p] != v {
+			t.Errorf("%s changed after refused restore", p)
+		}
+	}
+}
+
+// A share symlink to a regular file without certificate bytes is not a
+// certificate the backup holds, so restoring local certificates is allowed.
+func TestOfflineRootWrite_RestoreShareSymlinkToNonCertificate(t *testing.T) {
+	requireSymlinks(t)
+	offlineHome(t)
+	root, a, _ := debianTestRoot(t)
+	removeShareCerts(t, root)
+	writeRootFile(t, root, "opt/notes.txt", []byte("no certificates here\n"))
+	symlinkRoot(t, root, "/opt/notes.txt", "usr/share/ca-certificates/notes.crt")
+	writeRootFile(t, root, "usr/local/share/ca-certificates/local.crt", a)
+	writeRootFile(t, root, "etc/ssl/certs/ca-certificates.crt", a)
+	setMissingConf(t, root, nil)
+	backup := latestLinuxRootBackup(t, root)
+	if err := restoreErr(t, root, backup); err != nil {
+		t.Fatalf("restore of a backup whose only share entry links to a file without certificates: %v", err)
+	}
+	if !bundleHasCert(t, root, a) {
+		t.Errorf("bundle after restore does not hold the local certificate")
+	}
+}

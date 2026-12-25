@@ -119,14 +119,21 @@ func newRestoredTree(s offlineLinuxStore, backup string) restoredTree {
 	if st, err := os.Lstat(filepath.Join(backup, debianBackupLocalName)); err == nil && st.IsDir() {
 		t.local = filepath.Join(backup, debianBackupLocalName)
 		t.locals = []string{debianLocalDir}
-		if rel, err := s.root.resolve("/" + debianLocalDir); err == nil && rel != "." && rel != debianLocalDir {
+		// The local sidecar is applied after the share entry, so the
+		// directory the local entry reaches is resolved in the root with
+		// the share tree already restored.
+		pre := restoredTree{backup: backup, share: t.share}
+		if rel, err := s.restoredResolve(pre, "/"+debianLocalDir); err == nil && rel != "." && rel != debianLocalDir {
 			t.locals = append(t.locals, rel)
 		}
 	} else if _, err := os.Lstat(filepath.Join(backup, debianBackupLocalAbsent)); err == nil {
 		// The restore removes the local directory entry as it is,
 		// without following a final symlink, at the parent it resolves.
 		t.gone = []string{debianLocalDir}
-		if parent, err := s.root.resolve("/" + path.Dir(debianLocalDir)); err == nil {
+		// The local entry is removed after the share entry is
+		// restored, so its parent is resolved in that view.
+		pre := restoredTree{backup: backup, share: t.share}
+		if parent, err := s.restoredResolve(pre, "/"+path.Dir(debianLocalDir)); err == nil {
 			if resolved := path.Join(parent, path.Base(debianLocalDir)); resolved != debianLocalDir {
 				t.gone = append(t.gone, resolved)
 			}
@@ -339,6 +346,59 @@ func (s offlineLinuxStore) restoredIsRegularFile(t restoredTree, guest string) (
 	return !n.missing && n.regular, nil
 }
 
+// restoredFileHasCert reports whether guest names a file in the root after
+// restoring backup whose content holds certificate bytes, the check
+// backupHoldsShareCerts applies to regular files.
+func (s offlineLinuxStore) restoredFileHasCert(t restoredTree, guest string) (bool, error) {
+	rel, err := s.restoredResolve(t, guest)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrRootEscape) || strings.Contains(err.Error(), "too many symlink hops") {
+			return false, nil
+		}
+		return false, err
+	}
+	var data []byte
+	switch host, sub, ok := s.restoredHostPath(t, rel); {
+	case ok:
+		data, err = os.ReadFile(filepath.Join(host, filepath.FromSlash(sub))) //nolint:gosec // a trustprune backup file
+	default:
+		data, err = s.root.root.ReadFile(rel)
+	}
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return len(certFingerprints(data)) > 0 || bytes.Contains(data, []byte("CERTIFICATE-----")), nil
+}
+
+// restoredHostPath returns the host directory of the backup tree that holds
+// the resolved relative path rel after the restore, and the path below it,
+// when rel is in a replaced tree. It follows the lookup order of
+// restoredEntry.
+func (s offlineLinuxStore) restoredHostPath(t restoredTree, rel string) (string, string, bool) {
+	for _, dir := range t.gone {
+		if _, ok := under(rel, dir); ok {
+			return "", "", false
+		}
+	}
+	for _, r := range []struct {
+		dirs []string
+		host string
+	}{{t.locals, t.local}, {t.share, t.backup}} {
+		if r.host == "" {
+			continue
+		}
+		for _, dir := range r.dirs {
+			if sub, ok := under(rel, dir); ok && sub != "." {
+				return r.host, sub, true
+			}
+		}
+	}
+	return "", "", false
+}
+
 // debianConfSelectsRestored reports whether an entry of conf names a
 // regular file in the root after restoring backup.
 func (s offlineLinuxStore) debianConfSelectsRestored(backup string, conf []byte) (bool, error) {
@@ -514,20 +574,26 @@ func (s offlineLinuxStore) restoredDebianConf(backup string) ([]byte, bool, erro
 func (s offlineLinuxStore) backupHoldsShareCerts(backup string) (bool, error) {
 	t := newRestoredTree(s, backup)
 	found := false
-	err := filepath.WalkDir(backup, func(p string, d os.DirEntry, err error) error {
+	// A backup directory named through a symlink is walked at its
+	// target, which is what staging reads.
+	walkRoot := backup
+	if resolved, err := filepath.EvalSymlinks(backup); err == nil {
+		walkRoot = resolved
+	}
+	err := filepath.WalkDir(walkRoot, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && filepath.Dir(p) == backup && isDebianBackupSidecar(d.Name()) {
+		if d.IsDir() && filepath.Dir(p) == walkRoot && isDebianBackupSidecar(d.Name()) {
 			// The local directory sidecar is not under
 			// /usr/share/ca-certificates.
 			return filepath.SkipDir
 		}
-		if found || d.IsDir() || p == backup || (filepath.Dir(p) == backup && isDebianBackupSidecar(d.Name())) {
+		if found || d.IsDir() || p == walkRoot || (filepath.Dir(p) == walkRoot && isDebianBackupSidecar(d.Name())) {
 			return nil
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
-			rel, rerr := filepath.Rel(backup, p)
+			rel, rerr := filepath.Rel(walkRoot, p)
 			if rerr != nil {
 				return rerr
 			}
@@ -535,7 +601,15 @@ func (s offlineLinuxStore) backupHoldsShareCerts(backup string) (bool, error) {
 			if rerr != nil {
 				return rerr
 			}
-			found = ok
+			if ok {
+				// A symlink counts only when the file it reaches holds
+				// certificate bytes, like a regular file.
+				hasCert, rerr := s.restoredFileHasCert(t, path.Join("/"+debianCertsDir, filepath.ToSlash(rel)))
+				if rerr != nil {
+					return rerr
+				}
+				found = hasCert
+			}
 			return nil
 		}
 		if !d.Type().IsRegular() {
