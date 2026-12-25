@@ -844,6 +844,11 @@ func TestOfflineRootWrite_RestoreShareSymlinkToCertDir(t *testing.T) {
 			symlinkRoot(t, root, "/opt/cas", "opt/cas/sub/loop")
 			symlinkRoot(t, root, "/opt/cas", "usr/share/ca-certificates/mozilla")
 		}, true},
+		{"symlink cycle without certificates", func(t *testing.T, root string, a []byte) {
+			writeRootFile(t, root, "opt/cas/sub/README", []byte("readme\n"))
+			symlinkRoot(t, root, "/opt/cas", "opt/cas/sub/loop")
+			symlinkRoot(t, root, "/opt/cas", "usr/share/ca-certificates/mozilla")
+		}, false},
 		{"dangling symlink", func(t *testing.T, root string, a []byte) {
 			symlinkRoot(t, root, "/opt/missing", "usr/share/ca-certificates/mozilla")
 		}, false},
@@ -875,5 +880,32 @@ func TestOfflineRootWrite_RestoreShareSymlinkToCertDir(t *testing.T) {
 				t.Errorf("restore of a backup whose share symlink holds no certificates: %v", err)
 			}
 		})
+	}
+}
+
+// A backup share symlink to the local directory itself is checked against
+// the local sidecar, even when the live local directory is missing.
+func TestOfflineRootWrite_RestoreShareSymlinkToMissingLocalDir(t *testing.T) {
+	requireSymlinks(t)
+	offlineHome(t)
+	root, a, _ := debianTestRoot(t)
+	removeShareCerts(t, root)
+	if err := os.RemoveAll(filepath.Join(root, "usr/share/ca-certificates/mozilla")); err != nil {
+		t.Fatal(err)
+	}
+	writeRootFile(t, root, "usr/local/share/ca-certificates/README", []byte("readme\n"))
+	symlinkRoot(t, root, "/usr/local/share/ca-certificates", "usr/share/ca-certificates/mozilla")
+	writeRootFile(t, root, "etc/ssl/certs/ca-certificates.crt", a)
+	setMissingConf(t, root, nil)
+	backup := latestLinuxRootBackup(t, root)
+	if err := os.RemoveAll(filepath.Join(backup, debianBackupLocalName)); err != nil {
+		t.Fatal(err)
+	}
+	writeRootFile(t, backup, debianBackupLocalName+"/README", []byte("readme\n"))
+	if err := os.RemoveAll(filepath.Join(root, "usr/local/share/ca-certificates")); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreErr(t, root, backup); err != nil {
+		t.Fatalf("restore of a backup whose share symlink leads to the missing local directory: %v", err)
 	}
 }

@@ -412,7 +412,9 @@ func (s offlineLinuxStore) restoredDirHasCert(t restoredTree, guest string, seen
 		}
 	}
 	for _, name := range names {
-		child := path.Join(guest, name)
+		// Children are named below the resolved directory, so a symlink
+		// cycle revisits the same paths and seen ends the search.
+		child := path.Join("/"+rel, name)
 		childRel, err := s.restoredResolve(t, child)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrRootEscape) || strings.Contains(err.Error(), "too many symlink hops") {
@@ -458,7 +460,7 @@ func (s offlineLinuxStore) restoredHostPath(t restoredTree, rel string) (string,
 			continue
 		}
 		for _, dir := range r.dirs {
-			if sub, ok := under(rel, dir); ok && sub != "." {
+			if sub, ok := under(rel, dir); ok {
 				return r.host, sub, true
 			}
 		}
@@ -641,6 +643,9 @@ func (s offlineLinuxStore) restoredDebianConf(backup string) ([]byte, bool, erro
 func (s offlineLinuxStore) backupHoldsShareCerts(backup string) (bool, error) {
 	t := newRestoredTree(s, backup)
 	found := false
+	// Directories already searched through share symlinks, shared so a
+	// directory without certificates is not searched again.
+	seen := map[string]bool{}
 	// A backup directory named through a symlink is walked at its
 	// target, which is what staging reads.
 	walkRoot := backup
@@ -680,7 +685,7 @@ func (s offlineLinuxStore) backupHoldsShareCerts(backup string) (bool, error) {
 			} else {
 				// A symlink to a directory holds the certificates
 				// under that directory.
-				hasCert, rerr := s.restoredDirHasCert(t, guest, map[string]bool{})
+				hasCert, rerr := s.restoredDirHasCert(t, guest, seen)
 				if rerr != nil {
 					return rerr
 				}
