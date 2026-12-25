@@ -304,6 +304,17 @@ Web UI: http://127.0.0.1:12345/
 
 <img src="./images/web.png" />
 
+## Discover
+
+`discover` walks a directory tree and reports the CA bundles and truststores it finds by recognized file name, such as `cacert.pem`, `cacerts`, `.jks`, `.p12`, and `cert9.db`. It is read-only, makes no network calls, and runs no external programs. Without a path, the walk starts at the current directory. With `--root <dir>`, the tree is an offline root filesystem, the optional path is a path inside it (default `/`), and reported paths are paths inside the root.
+
+```
+$ trustprune discover /app
+$ trustprune --root /mnt/image discover
+```
+
+Full details: [usage](usage.md#discover).
+
 ## Create
 
 `create` writes a PEM bundle, a Java truststore, or an unsigned Apple configuration profile (`--format mobileconfig`) of the trusted certificates that match an allowlist. It reads the platform store, or an application store with the same `--app`, `--store`, and `--bundle` rules as `list`. The store is left unchanged. A `mobileconfig` profile only adds those roots; it does not remove Apple's preinstalled iOS roots. Guide-only apps return their existing guide error and write nothing.
