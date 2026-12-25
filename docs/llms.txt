@@ -1,6 +1,6 @@
 # trustprune
 
-trustprune is a command-line tool that lists, backs up, allowlists, and restores CA trust stores on macOS, Linux, FreeBSD, and Windows, and in application stores such as Java, Firefox, and Chrome. It can also write a PEM bundle, a Java truststore, or an unsigned Apple configuration profile from an allowlist without changing the source store.
+trustprune is a command-line tool that lists, backs up, allowlists, and restores CA trust stores on macOS, Linux, FreeBSD, and Windows, and in application stores such as Java, Firefox, and Chrome. It can also write a PEM bundle, a Java truststore, or an unsigned Apple configuration profile from an allowlist without changing the source store. The read-only `discover` command finds CA bundles and truststores under a path, or inside an offline root with `--root`.
 
 Website: https://trustprune.com/
 Source: https://github.com/adamdecaf/trustprune
