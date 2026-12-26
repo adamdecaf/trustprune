@@ -19,6 +19,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -188,6 +189,9 @@ func TestDarwinAdminTrustBackupReusable(t *testing.T) {
 		setup func(t *testing.T, dir string)
 		want  bool
 	}{"unreadable export", func(t *testing.T, dir string) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows does not make a file unreadable through mode 0000")
+		}
 		if os.Geteuid() == 0 {
 			t.Skip("root can read a file with mode 0000")
 		}
