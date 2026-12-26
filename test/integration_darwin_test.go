@@ -19,7 +19,9 @@
 package test
 
 import (
+	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
@@ -34,6 +36,7 @@ import (
 
 	"crypto/x509"
 
+	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 )
 
@@ -205,12 +208,16 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	// allowlist. If they differ, import the admin trust settings export saved
 	// before allowlist (or empty admin settings if none existed) and compare
 	// again. Then delete only the System.keychain certificate copies whose
-	// SHA-1 hash was not there before allowlist. Cleanup does not run
+	// SHA-1 hash was not there before allowlist and that are system roots
+	// this allowlist does not match, which are the only certificates
+	// allowlist copies there. A newly added certificate outside that set is
+	// left alone and is not a cleanup failure. A cleanup failure fails the
+	// test. Cleanup does not run
 	// trustprune restore, which can reset pre-existing denied system roots.
 	// If the settings cannot be read or put back, they still differ
 	// afterward, or the added certificate copies cannot be read or deleted,
 	// the temp HOME, which holds the saved admin trust settings, is kept and
-	// its path is logged.
+	// its path is logged, and the test fails.
 	//
 	// The saved settings stay in the temp HOME and are not copied to the real
 	// HOME, so a kill that skips cleanups leaves the settings allowlist wrote
@@ -236,6 +243,10 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatalf("snapshot System.keychain certificates: %v", err)
 	}
+	denyCandidates, err := darwinAllowlistDenyCandidates(darwinAllowlistFile)
+	if err != nil {
+		t.Fatalf("find the certificates allowlist can copy into System.keychain: %v", err)
+	}
 	t.Cleanup(func() {
 		trustAfter, err := darwinSystemTrustSnapshot()
 		switch {
@@ -243,21 +254,21 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 			// Unknown whether this test changed the settings. Keep the
 			// saved settings so they can still be put back by hand.
 			darwinKeepTempHome = true
-			t.Logf("cleanup: snapshot system trust settings: %v; keeping %s", err, home)
+			t.Errorf("cleanup: snapshot system trust settings: %v; keeping %s", err, home)
 		case trustAfter != trustBefore:
 			if err := darwinRestoreAdminTrust(adminBefore, adminBeforeExisted); err != nil {
 				// Keep the temp HOME, which holds the saved admin trust
 				// settings, so they can still be put back.
 				darwinKeepTempHome = true
-				t.Logf("cleanup: restoring the saved admin trust settings failed: %v; keeping %s", err, home)
+				t.Errorf("cleanup: restoring the saved admin trust settings failed: %v; keeping %s", err, home)
 			} else if trustRestored, err := darwinSystemTrustSnapshot(); err != nil || trustRestored != trustBefore {
 				darwinKeepTempHome = true
-				t.Logf("cleanup: admin and system trust settings do not match the ones saved before allowlist (err=%v); keeping %s", err, home)
+				t.Errorf("cleanup: admin and system trust settings do not match the ones saved before allowlist (err=%v); keeping %s", err, home)
 			}
 		}
-		if err := darwinDeleteAddedSystemKeychainCerts(systemCertsBefore); err != nil {
+		if err := darwinDeleteAddedSystemKeychainCerts(systemCertsBefore, denyCandidates); err != nil {
 			darwinKeepTempHome = true
-			t.Logf("cleanup: removing certificate copies added to %s failed: %v; keeping %s", darwinSystemKeychain, err, home)
+			t.Errorf("cleanup: removing certificate copies added to %s failed: %v; keeping %s", darwinSystemKeychain, err, home)
 		}
 	})
 
@@ -412,7 +423,15 @@ var (
 	// darwinSystemKeychain is where allowlist records distrust on macOS and
 	// copies the denied certificates.
 	darwinSystemKeychain = "/Library/Keychains/System.keychain"
-	darwinKeepTempHome   bool
+
+	// darwinAllowlistFile is the allowlist TestIntegration__AllowlistAndRemove
+	// passes to trustprune allowlist.
+	darwinAllowlistFile = "../testdata/us-whitelist.yaml"
+
+	// darwinSystemRootCertificates is the bundled set of Apple system roots.
+	// allowlist reads it to decide which certificates to distrust.
+	darwinSystemRootCertificates = "/System/Library/Keychains/SystemRootCertificates.keychain"
+	darwinKeepTempHome           bool
 )
 
 // darwinTempHome returns a temp HOME whose Library/Keychains holds a new
@@ -555,39 +574,78 @@ func containsFP(fps []string, fp string) bool {
 }
 
 // darwinUserTrustHas reports whether the real user's trust settings domain
-// has a record for cert, matched by its common name or full subject.
+// has a record for cert, matched by the certificate's SHA-1 fingerprint.
+// security dump-trust-settings labels each entry only with the certificate's
+// subject summary, which another certificate can share, so this exports the
+// user trust settings instead. The exported plist keys each entry in its
+// trustList by the uppercase SHA-1 digest of the certificate.
 func darwinUserTrustHas(cert *x509.Certificate) (bool, error) {
-	out, err := exec.Command("/usr/bin/security", "dump-trust-settings").CombinedOutput()
+	dir, err := os.MkdirTemp("", "trustprune-user-trust")
 	if err != nil {
-		if strings.Contains(strings.ToLower(string(out)), "no trust settings were found") {
+		return false, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "user.plist")
+	out, err := exec.Command("/usr/bin/security", "trust-settings-export", path).CombinedOutput()
+	if err != nil {
+		if strings.Contains(string(out), "No Trust Settings were found") {
 			return false, nil
 		}
-		return false, fmt.Errorf("security dump-trust-settings: %w: %s", err, strings.TrimSpace(string(out)))
+		return false, fmt.Errorf("security trust-settings-export: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	var names []string
-	if cert.Subject.CommonName != "" {
-		names = append(names, cert.Subject.CommonName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
 	}
-	if s := certutil.StringifyPKIXName(cert.Subject); s != "" {
-		names = append(names, s)
+	if bytes.HasPrefix(data, []byte("bplist")) {
+		xmlPath := filepath.Join(dir, "user.xml")
+		if out, err := exec.Command("/usr/bin/plutil", "-convert", "xml1", "-o", xmlPath, path).CombinedOutput(); err != nil {
+			return false, fmt.Errorf("plutil -convert xml1: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		if data, err = os.ReadFile(xmlPath); err != nil {
+			return false, err
+		}
 	}
-	for _, raw := range strings.Split(string(out), "\n") {
-		line := strings.TrimSpace(raw)
-		if !strings.HasPrefix(line, "Cert ") {
+	sha1 := strings.ToUpper(certutil.GetHexSHA1Fingerprint(*cert))
+	return darwinTrustPlistHasCert(data, sha1)
+}
+
+// darwinTrustPlistHasCert reports whether an XML trust settings export has a
+// trustList entry keyed by sha1, the certificate's uppercase SHA-1 digest.
+func darwinTrustPlistHasCert(data []byte, sha1 string) (bool, error) {
+	var plist struct {
+		Dict struct {
+			Items []darwinPlistItem `xml:",any"`
+		} `xml:"dict"`
+	}
+	if err := xml.Unmarshal(data, &plist); err != nil {
+		return false, fmt.Errorf("parse user trust settings export: %w", err)
+	}
+	items := plist.Dict.Items
+	for i := 0; i+1 < len(items); i++ {
+		if items[i].XMLName.Local != "key" || strings.TrimSpace(items[i].Value) != "trustList" {
 			continue
 		}
-		idx := strings.Index(line, ":")
-		if idx < 0 {
-			continue
+		if items[i+1].XMLName.Local != "dict" {
+			return false, fmt.Errorf("parse user trust settings export: trustList is not a dict")
 		}
-		entry := strings.TrimSpace(line[idx+1:])
-		for _, n := range names {
-			if entry == n {
+		entries := items[i+1].Items
+		for j := 0; j < len(entries); j++ {
+			if entries[j].XMLName.Local == "key" && strings.EqualFold(strings.TrimSpace(entries[j].Value), sha1) {
 				return true, nil
 			}
 		}
+		return false, nil
 	}
 	return false, nil
+}
+
+// darwinPlistItem is one element inside a plist dict: a key, or the value
+// that follows it. A dict value keeps its own children in Items.
+type darwinPlistItem struct {
+	XMLName xml.Name
+	Value   string            `xml:",chardata"`
+	Items   []darwinPlistItem `xml:",any"`
 }
 
 // darwinRealLoginKeychainHas reports whether the real login keychain, under
@@ -630,21 +688,57 @@ func darwinKeychainCertSHA1s(keychain string) (map[string]struct{}, error) {
 	return hashes, nil
 }
 
+// darwinAllowlistDenyCandidates returns the SHA-1 hashes, uppercase and
+// without colons, of the system roots that the allowlist at path does not
+// match. allowlist reads the system roots and marks each root it does not
+// match as Never Trust, which copies that root into System.keychain, so
+// these are the only certificates this test's allowlist can add there.
+// Roots that already had a Never Trust setting are included too: allowlist
+// does not write them again, but if such a root was not in System.keychain
+// before and appears during the test, cleanup cannot tell who added it.
+func darwinAllowlistDenyCandidates(path string) (map[string]struct{}, error) {
+	al, err := allowlist.FromFile(path)
+	if err != nil {
+		return nil, err
+	}
+	out, err := exec.Command("/usr/bin/security", "find-certificate", "-a", "-p", darwinSystemRootCertificates).CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("security find-certificate %s: %w: %s", darwinSystemRootCertificates, err, strings.TrimSpace(string(out)))
+	}
+	roots, err := certutil.ParsePEM(out)
+	if err != nil {
+		return nil, fmt.Errorf("parse certificates from %s: %w", darwinSystemRootCertificates, err)
+	}
+	candidates := make(map[string]struct{})
+	for _, c := range roots {
+		if !al.Matches(c) {
+			candidates[strings.ToUpper(certutil.GetHexSHA1Fingerprint(*c))] = struct{}{}
+		}
+	}
+	return candidates, nil
+}
+
 // darwinDeleteAddedSystemKeychainCerts deletes the certificates in
-// System.keychain whose SHA-1 hash is not in before, which are the copies
-// allowlist added. Certificates that were there before are left alone.
+// System.keychain whose SHA-1 hash is not in before and is in candidates,
+// which are the copies this test's allowlist could have added. Certificates
+// that were there before are left alone, and so is a newly added
+// certificate outside candidates, which this test did not add.
 // Deleting from System.keychain needs root, so it runs through sudo -n and
 // fails instead of prompting.
-func darwinDeleteAddedSystemKeychainCerts(before map[string]struct{}) error {
+func darwinDeleteAddedSystemKeychainCerts(before, candidates map[string]struct{}) error {
 	after, err := darwinKeychainCertSHA1s(darwinSystemKeychain)
 	if err != nil {
 		return err
 	}
 	var added []string
 	for h := range after {
-		if _, ok := before[h]; !ok {
-			added = append(added, h)
+		if _, ok := before[h]; ok {
+			continue
 		}
+		if _, ok := candidates[h]; !ok {
+			continue
+		}
+		added = append(added, h)
 	}
 	sort.Strings(added)
 	var errs []error
@@ -662,9 +756,13 @@ func darwinDeleteAddedSystemKeychainCerts(before map[string]struct{}) error {
 		return err
 	}
 	for h := range left {
-		if _, ok := before[h]; !ok {
-			errs = append(errs, fmt.Errorf("certificate %s is still in %s", h, darwinSystemKeychain))
+		if _, ok := before[h]; ok {
+			continue
 		}
+		if _, ok := candidates[h]; !ok {
+			continue
+		}
+		errs = append(errs, fmt.Errorf("certificate %s is still in %s", h, darwinSystemKeychain))
 	}
 	return errors.Join(errs...)
 }
