@@ -19,6 +19,7 @@
 package store
 
 import (
+	"crypto/x509"
 	"errors"
 	"os"
 	"path/filepath"
@@ -132,15 +133,20 @@ func TestDarwinBackupStagesUntilComplete(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A login keychain path that holds data that is not a keychain makes
-	// security find-certificate fail after the admin trust settings were
-	// written. A directory is not used here: security reports a directory
-	// as holding no certificates and exits 0, so the backup would succeed.
+	// The login keychain exists, so Backup reads it after writing the
+	// admin trust settings. The read is stubbed to fail, because macOS
+	// security find-certificate can exit 0 for a directory or a file that
+	// is not a keychain.
 	badLogin := filepath.Join(t.TempDir(), "login.keychain")
 	if err := os.WriteFile(badLogin, []byte("not a keychain\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	loginKeychain = badLogin
+	prevRead := darwinReadLoginCerts
+	darwinReadLoginCerts = func(paths ...string) ([]*x509.Certificate, error) {
+		return nil, errors.New("login keychain cannot be read")
+	}
+	t.Cleanup(func() { darwinReadLoginCerts = prevRead })
 	if err := (darwinStore{}).Backup(); err == nil {
 		t.Fatal("expected backup to fail when the login keychain cannot be read")
 	}

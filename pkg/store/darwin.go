@@ -91,6 +91,11 @@ func runDarwinAdminTrustExport(path string) ([]byte, error) {
 	return exec.Command("/usr/bin/security", "trust-settings-export", "-d", path).CombinedOutput()
 }
 
+// darwinReadLoginCerts reads the certificates stored in the login keychain
+// at the given path. Tests replace this to make the login keychain export
+// fail without depending on how security treats a given file.
+var darwinReadLoginCerts = readInstalledCerts
+
 // darwinAddTrustedCert runs security add-trusted-cert for one certificate
 // file. Tests replace this so they do not touch the login keychain.
 var darwinAddTrustedCert = runDarwinAddTrustedCert
@@ -202,7 +207,7 @@ func (s darwinStore) Backup() error {
 			return fmt.Errorf("backup: error creating empty login keychain backup dir, err=%w", err)
 		}
 	} else {
-		certs, err := readInstalledCerts(login)
+		certs, err := darwinReadLoginCerts(login)
 		if err != nil {
 			return fmt.Errorf("backup: error reading installed certs from %s, err=%w", login, err)
 		}
