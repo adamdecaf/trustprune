@@ -18,6 +18,7 @@ package test
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -46,6 +47,10 @@ type Cmd struct {
 
 	// Holds the error from an execution
 	err error
+
+	// env, when non-nil, is the environment for the command instead of the
+	// current process environment.
+	env []string
 }
 
 func Command(cmd string, args ...string) *Cmd {
@@ -78,6 +83,9 @@ func Trustprune(args ...string) *Cmd {
 func (c *Cmd) exec() {
 	c.Do(func() {
 		cmd := exec.Command(c.command, c.args...)
+		if c.env != nil {
+			cmd.Env = c.env
+		}
 
 		// Set output collectors
 		var stdout bytes.Buffer
@@ -182,4 +190,25 @@ func (c *Cmd) PendingT(t *testing.T, reason string) {
 	} else {
 		t.Skip(reason)
 	}
+}
+
+// TrustpruneHome runs trustprune like Trustprune, with HOME set to home and
+// the rest of the environment inherited.
+func TrustpruneHome(home string, args ...string) *Cmd {
+	c := Trustprune(args...)
+	if c == nil {
+		return nil
+	}
+	c.env = append(withoutHome(os.Environ()), "HOME="+home)
+	return c
+}
+
+func withoutHome(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "HOME=") {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
