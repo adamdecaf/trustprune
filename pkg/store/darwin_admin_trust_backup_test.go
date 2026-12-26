@@ -19,6 +19,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -146,6 +147,90 @@ func TestSaveDarwinAdminTrustBackup_MissingOrEmptyExportIsError(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(dir, darwinAdminTrustAbsentName)); !os.IsNotExist(err) {
 			t.Fatalf("write=%v: absent marker written: %v", write, err)
 		}
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ents) != 0 {
+			t.Fatalf("write=%v: missing or empty export left %d files", write, len(ents))
+		}
+	}
+}
+
+func TestDarwinAdminTrustBackupReusable(t *testing.T) {
+	write := func(t *testing.T, dir, name string, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		want  bool
+	}{
+		{"recorded export", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustBackupName, darwinAdminTrustFixture) }, true},
+		{"absent marker", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustAbsentName, "") }, true},
+		{"pre-upgrade backup without admin state", func(t *testing.T, dir string) {}, false},
+		{"empty export", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustBackupName, "") }, false},
+		{"both files", func(t *testing.T, dir string) {
+			write(t, dir, darwinAdminTrustBackupName, darwinAdminTrustFixture)
+			write(t, dir, darwinAdminTrustAbsentName, "")
+		}, false},
+		{"export is a directory", func(t *testing.T, dir string) {
+			if err := os.Mkdir(filepath.Join(dir, darwinAdminTrustBackupName), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tc.setup(t, dir)
+			if got := darwinAdminTrustBackupReusable(dir); got != tc.want {
+				t.Fatalf("reusable=%v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRemoveEmptyDarwinBackupDir(t *testing.T) {
+	cause := errors.New("export failed")
+
+	empty := filepath.Join(t.TempDir(), "trustprune-backup-20261226T000000Z")
+	if err := os.Mkdir(empty, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeEmptyDarwinBackupDir(empty, cause); !errors.Is(err, cause) {
+		t.Fatalf("err=%v, want the cause", err)
+	}
+	if _, err := os.Lstat(empty); !os.IsNotExist(err) {
+		t.Fatalf("empty backup dir still exists: %v", err)
+	}
+
+	// A directory that is not empty is kept, and the removal failure is
+	// reported together with the original error.
+	full := filepath.Join(t.TempDir(), "trustprune-backup-20261226T000001Z")
+	if err := os.Mkdir(full, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(full, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := removeEmptyDarwinBackupDir(full, cause)
+	if !errors.Is(err, cause) {
+		t.Fatalf("err=%v, want the cause kept", err)
+	}
+	if !strings.Contains(err.Error(), "remove empty backup dir") {
+		t.Fatalf("err=%v, want the removal failure reported", err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(full, "keep")); statErr != nil {
+		t.Fatalf("non-empty backup dir contents removed: %v", statErr)
+	}
+
+	missing := filepath.Join(t.TempDir(), "gone")
+	if err := removeEmptyDarwinBackupDir(missing, cause); !errors.Is(err, cause) || strings.Contains(err.Error(), "remove empty backup dir") {
+		t.Fatalf("missing dir: err=%v, want the cause", err)
 	}
 }
 

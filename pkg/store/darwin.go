@@ -171,7 +171,11 @@ func (s darwinStore) Backup() error {
 	// recorded as absent. This happens before the login keychain check, so
 	// a missing login keychain still leaves the settings recorded.
 	if err := saveDarwinAdminTrustBackup(parent, darwinAdminTrustExport); err != nil {
-		return fmt.Errorf("backup: error saving admin trust settings, err=%w", err)
+		// The timestamp directory was created for this backup and holds
+		// nothing usable yet. Remove it, without removing anything inside
+		// it, so it does not become the newest backup.
+		err := fmt.Errorf("backup: error saving admin trust settings, err=%w", err)
+		return removeEmptyDarwinBackupDir(parent, err)
 	}
 
 	// Backup the certificates from the login keychain and export each into a separate file
@@ -965,4 +969,12 @@ func darwinPrivilegeError(cmd *exec.Cmd, err error, out []byte) error {
 	}
 	ranSudo := len(cmd.Args) > 0 && filepath.Base(cmd.Args[0]) == "sudo"
 	return file.PrivilegeFailure(file.PrivilegeTarget(systemKeychain), ranSudo, err, string(out))
+}
+
+// backupReusable reports whether an existing darwin backup may be reused by
+// --if-changed and allowlist --backup. A backup that did not record the
+// admin trust settings, such as one written before they were recorded, is
+// not reused, so a fresh backup records them.
+func (s darwinStore) backupReusable(backup string) bool {
+	return darwinAdminTrustBackupReusable(backup)
 }

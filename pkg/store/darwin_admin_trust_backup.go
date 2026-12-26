@@ -16,6 +16,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -95,9 +96,48 @@ func saveDarwinAdminTrustBackup(backupDir string, export func(path string) ([]by
 		return fmt.Errorf("admin trust settings export %s: %w", plist, err)
 	}
 	if !st.Mode().IsRegular() || st.Size() == 0 {
-		return fmt.Errorf("admin trust settings export %s is empty or not a regular file", plist)
+		err := fmt.Errorf("admin trust settings export %s is empty or not a regular file", plist)
+		if st.Mode().IsRegular() {
+			// An empty export is incomplete, so it does not stay behind.
+			if rmErr := os.Remove(plist); rmErr != nil && !os.IsNotExist(rmErr) {
+				return errors.Join(err, fmt.Errorf("remove empty admin trust settings export %s: %w", plist, rmErr))
+			}
+		}
+		return err
 	}
 	return nil
+}
+
+// darwinAdminTrustBackupReusable reports whether the darwin backup at
+// backupDir recorded the admin trust settings, either as an export or as
+// the absent marker. A backup written before admin trust settings were
+// recorded, or whose record is unreadable or holds both files, is not
+// reused by --if-changed or allowlist --backup, so a fresh backup records
+// the settings. A recorded export that is empty does not count.
+func darwinAdminTrustBackupReusable(backupDir string) bool {
+	state, path, err := readDarwinAdminTrustBackup(backupDir)
+	if err != nil {
+		return false
+	}
+	switch state {
+	case darwinAdminTrustAbsent:
+		return true
+	case darwinAdminTrustRecorded:
+		st, err := os.Lstat(path)
+		return err == nil && st.Size() > 0
+	}
+	return false
+}
+
+// removeEmptyDarwinBackupDir removes the timestamp directory parent that a
+// failed backup created, without removing anything inside it, and returns
+// cause. If the directory cannot be removed, the removal error is joined to
+// cause so the original failure is kept.
+func removeEmptyDarwinBackupDir(parent string, cause error) error {
+	if err := os.Remove(parent); err != nil && !os.IsNotExist(err) {
+		return errors.Join(cause, fmt.Errorf("remove empty backup dir %s: %w", parent, err))
+	}
+	return cause
 }
 
 // readDarwinAdminTrustBackup reports what the darwin backup at backupDir
