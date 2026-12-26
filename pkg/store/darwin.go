@@ -82,6 +82,15 @@ func platform() Store {
 	return darwinStore{}
 }
 
+// darwinAdminTrustExport runs security trust-settings-export -d to write the
+// admin trust settings to path. Tests replace this so they do not read the
+// live admin trust settings.
+var darwinAdminTrustExport = runDarwinAdminTrustExport
+
+func runDarwinAdminTrustExport(path string) ([]byte, error) {
+	return exec.Command("/usr/bin/security", "trust-settings-export", "-d", path).CombinedOutput()
+}
+
 // darwinAddTrustedCert runs security add-trusted-cert for one certificate
 // file. Tests replace this so they do not touch the login keychain.
 var darwinAddTrustedCert = runDarwinAddTrustedCert
@@ -154,6 +163,15 @@ func (s darwinStore) Backup() error {
 	parent, err := mkdirExclusiveTimestamp(root)
 	if err != nil {
 		return fmt.Errorf("backup: error getting backup dir, err=%w", err)
+	}
+
+	// Record the admin trust settings, which hold the device-wide
+	// overrides such as the Never Trust settings allowlist writes, next to
+	// the login keychain exports. An admin domain with no settings is
+	// recorded as absent. This happens before the login keychain check, so
+	// a missing login keychain still leaves the settings recorded.
+	if err := saveDarwinAdminTrustBackup(parent, darwinAdminTrustExport); err != nil {
+		return fmt.Errorf("backup: error saving admin trust settings, err=%w", err)
 	}
 
 	// Backup the certificates from the login keychain and export each into a separate file
