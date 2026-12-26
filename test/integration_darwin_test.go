@@ -20,10 +20,12 @@ package test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,7 +53,7 @@ func init() {
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if darwinKeepTempHome && darwinTempHomeDir != "" {
-		fmt.Fprintf(os.Stderr, "keeping temporary HOME %s: putting the original system trust settings back failed, and it holds the admin trust settings saved before allowlist\n", darwinTempHomeDir)
+		fmt.Fprintf(os.Stderr, "keeping temporary HOME %s: putting back the original system trust settings or System.keychain certificates failed, and it holds the admin trust settings saved before allowlist\n", darwinTempHomeDir)
 	} else {
 		cleanupDarwinTempHome()
 	}
@@ -194,18 +196,34 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	cmd.SuccessT(t)
 
 	// allowlist writes Never Trust settings to the device-wide admin trust
-	// settings, and restore undoes them. If the test fails after allowlist
-	// and before its own restore, put the admin trust settings saved before
-	// allowlist back, so denials this test added are removed and denials
-	// that existed before the test stay. Cleanup does not run trustprune
-	// restore, which can reset pre-existing denied system roots. The saved
-	// settings stay in the temp HOME and are not copied to the real HOME,
-	// so a kill that skips cleanups leaves the settings allowlist wrote
+	// settings and copies each denied certificate into
+	// /Library/Keychains/System.keychain. restore undoes the denials, but it
+	// also resets pre-existing Apple-root overrides, so a successful CLI
+	// restore does not prove the original state is back. On every exit path,
+	// including after the test's own restore succeeds, compare the current
+	// admin and system trust settings with the snapshot taken before
+	// allowlist. If they differ, import the admin trust settings export saved
+	// before allowlist (or empty admin settings if none existed) and compare
+	// again. Then delete only the System.keychain certificate copies whose
+	// SHA-1 hash was not there before allowlist. Cleanup does not run
+	// trustprune restore, which can reset pre-existing denied system roots.
+	// If the settings cannot be read or put back, they still differ
+	// afterward, or the added certificate copies cannot be read or deleted,
+	// the temp HOME, which holds the saved admin trust settings, is kept and
+	// its path is logged.
+	//
+	// The saved settings stay in the temp HOME and are not copied to the real
+	// HOME, so a kill that skips cleanups leaves the settings allowlist wrote
 	// until someone restores them (#559).
-	// Snapshot the admin and system trust settings before allowlist, so the
-	// cleanup runs only when this test changed them. If allowlist fails
-	// before writing, or writes no new denial, existing device-wide
-	// distrust settings are left alone.
+	//
+	// Limitation: security trust-settings-import -d replaces the whole admin
+	// trust domain, and macOS security has no command that merges admin trust
+	// settings one entry at a time. An admin trust change made by someone
+	// else on the runner while this test runs, or between the comparison and
+	// the import, can therefore be overwritten when cleanup imports the saved
+	// export, and the check afterward compares against the old snapshot, so
+	// it would not notice. This test only runs on disposable CI runners,
+	// gated by inCI() and INTEGRATION=1.
 	trustBefore, err := darwinSystemTrustSnapshot()
 	if err != nil {
 		t.Fatalf("snapshot system trust settings: %v", err)
@@ -214,33 +232,32 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatalf("save admin trust settings: %v", err)
 	}
-	restored := false
+	systemCertsBefore, err := darwinKeychainCertSHA1s(darwinSystemKeychain)
+	if err != nil {
+		t.Fatalf("snapshot System.keychain certificates: %v", err)
+	}
 	t.Cleanup(func() {
-		if restored {
-			return
-		}
 		trustAfter, err := darwinSystemTrustSnapshot()
-		if err != nil {
+		switch {
+		case err != nil:
 			// Unknown whether this test changed the settings. Keep the
 			// saved settings so they can still be put back by hand.
 			darwinKeepTempHome = true
 			t.Logf("cleanup: snapshot system trust settings: %v; keeping %s", err, home)
-			return
+		case trustAfter != trustBefore:
+			if err := darwinRestoreAdminTrust(adminBefore, adminBeforeExisted); err != nil {
+				// Keep the temp HOME, which holds the saved admin trust
+				// settings, so they can still be put back.
+				darwinKeepTempHome = true
+				t.Logf("cleanup: restoring the saved admin trust settings failed: %v; keeping %s", err, home)
+			} else if trustRestored, err := darwinSystemTrustSnapshot(); err != nil || trustRestored != trustBefore {
+				darwinKeepTempHome = true
+				t.Logf("cleanup: admin and system trust settings do not match the ones saved before allowlist (err=%v); keeping %s", err, home)
+			}
 		}
-		if trustAfter == trustBefore {
-			return
-		}
-		if err := darwinRestoreAdminTrust(adminBefore, adminBeforeExisted); err != nil {
-			// Keep the temp HOME, which holds the saved admin trust
-			// settings, so they can still be put back.
+		if err := darwinDeleteAddedSystemKeychainCerts(systemCertsBefore); err != nil {
 			darwinKeepTempHome = true
-			t.Logf("cleanup: restoring the saved admin trust settings failed: %v; keeping %s", err, home)
-			return
-		}
-		trustRestored, err := darwinSystemTrustSnapshot()
-		if err != nil || trustRestored != trustBefore {
-			darwinKeepTempHome = true
-			t.Logf("cleanup: admin and system trust settings do not match the ones saved before allowlist (err=%v); keeping %s", err, home)
+			t.Logf("cleanup: removing certificate copies added to %s failed: %v; keeping %s", darwinSystemKeychain, err, home)
 		}
 	})
 
@@ -266,7 +283,6 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 		t.Errorf("restore output %q", cmd.output)
 	}
 	cmd.SuccessT(t)
-	restored = cmd.Success()
 
 	// verify cert count
 	certsAfterRestore := len(darwinListJSON(t, home))
@@ -388,9 +404,15 @@ var (
 	darwinTempKeychain string
 	darwinTempHomeErr  error
 
-	// darwinKeepTempHome is set when a cleanup restore failed, so TestMain
-	// keeps the temp HOME and its backup for recovery.
-	darwinKeepTempHome bool
+	// darwinKeepTempHome is set when the allowlist cleanup could not put the
+	// original trust settings or System.keychain certificates back, so
+	// TestMain keeps the temp HOME and the saved admin trust settings for
+	// recovery.
+
+	// darwinSystemKeychain is where allowlist records distrust on macOS and
+	// copies the denied certificates.
+	darwinSystemKeychain = "/Library/Keychains/System.keychain"
+	darwinKeepTempHome   bool
 )
 
 // darwinTempHome returns a temp HOME whose Library/Keychains holds a new
@@ -581,17 +603,70 @@ func darwinRealLoginKeychainHas(sha1 string) (bool, error) {
 			}
 			return false, err
 		}
-		out, err := exec.Command("/usr/bin/security", "find-certificate", "-a", "-Z", kc).CombinedOutput()
+		hashes, err := darwinKeychainCertSHA1s(kc)
 		if err != nil {
-			return false, fmt.Errorf("security find-certificate %s: %w: %s", kc, err, strings.TrimSpace(string(out)))
+			return false, err
 		}
-		for _, line := range strings.Split(string(out), "\n") {
-			if h, ok := strings.CutPrefix(strings.TrimSpace(line), "SHA-1 hash: "); ok && strings.EqualFold(strings.TrimSpace(h), sha1) {
-				return true, nil
-			}
+		if _, ok := hashes[sha1]; ok {
+			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// darwinKeychainCertSHA1s returns the SHA-1 hashes of the certificates in
+// keychain, uppercase and without colons.
+func darwinKeychainCertSHA1s(keychain string) (map[string]struct{}, error) {
+	out, err := exec.Command("/usr/bin/security", "find-certificate", "-a", "-Z", keychain).CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("security find-certificate %s: %w: %s", keychain, err, strings.TrimSpace(string(out)))
+	}
+	hashes := make(map[string]struct{})
+	for _, line := range strings.Split(string(out), "\n") {
+		if h, ok := strings.CutPrefix(strings.TrimSpace(line), "SHA-1 hash: "); ok {
+			hashes[strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(h), ":", ""))] = struct{}{}
+		}
+	}
+	return hashes, nil
+}
+
+// darwinDeleteAddedSystemKeychainCerts deletes the certificates in
+// System.keychain whose SHA-1 hash is not in before, which are the copies
+// allowlist added. Certificates that were there before are left alone.
+// Deleting from System.keychain needs root, so it runs through sudo -n and
+// fails instead of prompting.
+func darwinDeleteAddedSystemKeychainCerts(before map[string]struct{}) error {
+	after, err := darwinKeychainCertSHA1s(darwinSystemKeychain)
+	if err != nil {
+		return err
+	}
+	var added []string
+	for h := range after {
+		if _, ok := before[h]; !ok {
+			added = append(added, h)
+		}
+	}
+	sort.Strings(added)
+	var errs []error
+	for _, h := range added {
+		out, err := exec.Command("sudo", "-n", "/usr/bin/security", "delete-certificate", "-Z", h, darwinSystemKeychain).CombinedOutput()
+		if err != nil && !strings.Contains(string(out), "Unable to delete certificate matching") {
+			errs = append(errs, fmt.Errorf("sudo -n security delete-certificate -Z %s: %w: %s", h, err, strings.TrimSpace(string(out))))
+		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	left, err := darwinKeychainCertSHA1s(darwinSystemKeychain)
+	if err != nil {
+		return err
+	}
+	for h := range left {
+		if _, ok := before[h]; !ok {
+			errs = append(errs, fmt.Errorf("certificate %s is still in %s", h, darwinSystemKeychain))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // darwinSystemTrustSnapshot returns the admin and system trust settings
