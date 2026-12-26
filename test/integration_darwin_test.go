@@ -19,18 +19,18 @@
 package test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/adamdecaf/trustprune/pkg/certutil"
-	"github.com/adamdecaf/trustprune/pkg/file"
-	"github.com/adamdecaf/trustprune/pkg/store"
 )
 
 var (
@@ -86,7 +86,7 @@ func TestIntegration__add(t *testing.T) {
 	if os.Getenv("INTEGRATION") == "" {
 		t.Skip("delaying darwin integration tests, since we're running all tests right now")
 	}
-	setupKeychain(t)
+	home := darwinTempHome(t)
 
 	where := "../testdata/example.crt"
 	certs, err := certutil.FromFile(where)
@@ -98,87 +98,17 @@ func TestIntegration__add(t *testing.T) {
 	}
 	fp := certutil.GetHexSHA256Fingerprint(*certs[0])
 
-	// Verify the cert doesn't exist already, trusted or not. A copy with a
-	// denied trust setting must stop the test before the cleanup below is
-	// registered, so the cleanup never deletes a certificate we didn't add.
-	if platformStoreHas(t, fp, &store.ListOptions{Trusted: true, Untrusted: true}) {
+	// Verify the cert isn't listed already. The temp keychain is new, so a
+	// match here would come from the system keychains.
+	if containsFP(darwinListJSON(t, home), fp) {
 		name := certutil.StringifyPKIXName(certs[0].Subject)
 		t.Fatalf("cert already in our store, please remove, %s", name)
 	}
 
-	// Remove the certificate and its trust setting when the test ends, even
-	// when an assertion below fails. Cleanup is best effort: a failure is
-	// logged so it can't hide the test's own result.
-	t.Cleanup(func() {
-		abs, err := filepath.Abs(where)
-		if err != nil {
-			abs = where
-		}
-		if out, err := exec.Command("security", "remove-trusted-cert", abs).CombinedOutput(); err != nil {
-			t.Logf("cleanup: security remove-trusted-cert: %v: %s", err, strings.TrimSpace(string(out)))
-		}
-		sha1 := certutil.GetHexSHA1Fingerprint(*certs[0])
-		// Name the login keychain so the delete can't match another keychain
-		// on the search list. Only this test, which runs solely on disposable
-		// CI runners (see inCI), adds a certificate there.
-		login := filepath.Join(file.HomeDir(), "Library", "Keychains", "login.keychain")
-		if out, err := exec.Command("security", "delete-certificate", "-Z", sha1, login).CombinedOutput(); err != nil {
-			t.Logf("cleanup: security delete-certificate: %v: %s", err, strings.TrimSpace(string(out)))
-		}
-	})
-
 	// add cert and verify
-	Trustprune("add", "--file", where).SuccessT(t)
-	if !inPlatformStore(t, fp) {
+	TrustpruneHome(home, "add", "--file", where).SuccessT(t)
+	if !containsFP(darwinListJSON(t, home), fp) {
 		t.Errorf("didn't find added cert, fp=%q", fp)
-	}
-}
-
-func inPlatformStore(t *testing.T, fp string) bool {
-	t.Helper()
-	return platformStoreHas(t, fp, &store.ListOptions{Trusted: true})
-}
-
-// platformStoreHas reports whether the platform store lists a certificate
-// with the given SHA-256 fingerprint under opts.
-func platformStoreHas(t *testing.T, fp string, opts *store.ListOptions) bool {
-	t.Helper()
-
-	// Grab platform certs and verify ours is added
-	found, err := store.Platform().List(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range found {
-		ffp := certutil.GetHexSHA256Fingerprint(*found[i])
-		if fp == ffp {
-			return true
-		}
-	}
-	return false
-}
-
-// Create a 'login.keychain' if it doesn't exist, only in CI
-func setupKeychain(t *testing.T) {
-	if !inCI() {
-		return
-	}
-	t.Helper()
-
-	// Copy our 'empty.keychain' over to the path..
-	// I've tried creating it, but runnint into an error
-	//
-	// exec.Command("security", "create-keychain", "-p", `''`).CombinedOutput()
-	//
-	// The error is: 'Error exit status 255'
-	// I think this is a problem where the security cli is trying to find a TTY
-
-	where := filepath.Join(file.HomeDir(), "/Library/Keychains/login.keychain")
-	if !file.Exists(where) {
-		src := "../testdata/empty.keychain"
-		if err := file.CopyFile(src, where); err != nil {
-			t.Error(err)
-		}
 	}
 }
 
@@ -198,14 +128,10 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 		t.Skip("delaying darwin integration tests, since we're running all tests right now")
 	}
 	t.Helper()
+	home := darwinTempHome(t)
 
 	// get cert count
-	certsBefore, err := store.Platform().List(&store.ListOptions{
-		Trusted: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	certsBefore := len(darwinListJSON(t, home))
 
 	// verify we can load our test site
 	if err := loadTestSite(t); online(t) && err != nil {
@@ -213,25 +139,20 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	}
 
 	// take a backup
-	cmd := Trustprune("backup").Trim()
+	cmd := TrustpruneHome(home, "backup").Trim()
 	if cmd.output == "" || strings.Contains(cmd.output, "Backup completed successfully") {
 		t.Errorf("backup output %q", cmd.output)
 	}
 	cmd.SuccessT(t)
 
 	// allowlist
-	cmd = Trustprune("allowlist", "--file", "../testdata/us-whitelist.yaml")
+	cmd = TrustpruneHome(home, "allowlist", "--file", "../testdata/us-whitelist.yaml")
 	cmd.SuccessT(t)
 
 	// verify cert count
-	certsAfter, err := store.Platform().List(&store.ListOptions{
-		Trusted: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(certsBefore) <= len(certsAfter) {
-		t.Fatalf("certsBefore=%d, certsAfter=%d", len(certsBefore), len(certsAfter))
+	certsAfter := len(darwinListJSON(t, home))
+	if certsBefore <= certsAfter {
+		t.Fatalf("certsBefore=%d, certsAfter=%d", certsBefore, certsAfter)
 	}
 
 	// verify we can't load our test site
@@ -241,21 +162,16 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	}
 
 	// restore
-	cmd = Trustprune("restore").Trim()
+	cmd = TrustpruneHome(home, "restore").Trim()
 	if cmd.output != "" {
 		t.Errorf("restore output %q", cmd.output)
 	}
 	cmd.SuccessT(t)
 
 	// verify cert count
-	certsAfterRestore, err := store.Platform().List(&store.ListOptions{
-		Trusted: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(certsBefore) != len(certsAfterRestore) {
-		t.Fatalf("certsBefore=%d, certsAfter=%d, certsAfterRestore=%d", len(certsBefore), len(certsAfter), len(certsAfterRestore))
+	certsAfterRestore := len(darwinListJSON(t, home))
+	if certsBefore != certsAfterRestore {
+		t.Fatalf("certsBefore=%d, certsAfter=%d, certsAfterRestore=%d", certsBefore, certsAfter, certsAfterRestore)
 	}
 
 	// verify we can load our test site
@@ -361,3 +277,116 @@ Output:
 // 	cmd.SuccessT(t)
 // 	cmd.CmpIntF(t, func(i int) bool { return i > 1 })
 // }
+
+// darwinTempKeychainPassword unlocks the temporary keychain. It is not a
+// secret: the keychain lives in a temp directory for the test run only.
+const darwinTempKeychainPassword = "trustprune-test"
+
+var (
+	darwinTempHomeOnce sync.Once
+	darwinTempHomeDir  string
+	darwinTempHomeErr  error
+)
+
+// darwinTempHome returns a temp HOME whose Library/Keychains holds a new
+// login.keychain-db created with security create-keychain. trustprune finds
+// the login keychain under $HOME, so running it with HOME set to this
+// directory keeps the real login keychain untouched. The directory is left
+// for the OS to clean up, because the add and allowlist/restore tests share
+// it.
+func darwinTempHome(t *testing.T) string {
+	t.Helper()
+	darwinTempHomeOnce.Do(func() {
+		home, err := os.MkdirTemp("", "trustprune-darwin-home")
+		if err != nil {
+			darwinTempHomeErr = err
+			return
+		}
+		dir := filepath.Join(home, "Library", "Keychains")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			darwinTempHomeErr = err
+			return
+		}
+		keychain := filepath.Join(dir, "login.keychain-db")
+
+		// create-keychain adds the new keychain to the user search list.
+		// Put the previous search list back so the temp keychain is not
+		// searched by other processes.
+		before, err := exec.Command("security", "list-keychains", "-d", "user").Output()
+		if err != nil {
+			darwinTempHomeErr = fmt.Errorf("security list-keychains: %w", err)
+			return
+		}
+		// -p passes the password on the command line, so security does not
+		// prompt on a TTY (without it, create-keychain fails with exit 255).
+		if out, err := exec.Command("security", "create-keychain", "-p", darwinTempKeychainPassword, keychain).CombinedOutput(); err != nil {
+			darwinTempHomeErr = fmt.Errorf("security create-keychain: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		if restoreErr := restoreUserKeychainSearchList(string(before)); restoreErr != nil && darwinTempHomeErr == nil {
+			darwinTempHomeErr = restoreErr
+		}
+		if darwinTempHomeErr != nil {
+			return
+		}
+		if out, err := exec.Command("security", "unlock-keychain", "-p", darwinTempKeychainPassword, keychain).CombinedOutput(); err != nil {
+			darwinTempHomeErr = fmt.Errorf("security unlock-keychain: %w: %s", err, strings.TrimSpace(string(out)))
+			return
+		}
+		darwinTempHomeDir = home
+	})
+	if darwinTempHomeErr != nil {
+		t.Fatal(darwinTempHomeErr)
+	}
+	return darwinTempHomeDir
+}
+
+// restoreUserKeychainSearchList sets the user keychain search list to the
+// paths printed by security list-keychains, one quoted path per line.
+func restoreUserKeychainSearchList(list string) error {
+	args := []string{"list-keychains", "-d", "user", "-s"}
+	for _, line := range strings.Split(list, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if unquoted, err := strconv.Unquote(line); err == nil {
+			line = unquoted
+		}
+		args = append(args, line)
+	}
+	if len(args) == 4 {
+		return nil
+	}
+	if out, err := exec.Command("security", args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("security list-keychains -s: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// darwinListJSON runs trustprune list --format json with HOME set to home
+// and returns the SHA-256 fingerprints it prints.
+func darwinListJSON(t *testing.T, home string) []string {
+	t.Helper()
+	cmd := TrustpruneHome(home, "list", "--format", "json").Trim()
+	cmd.SuccessT(t)
+	var rows []struct {
+		SHA256 string `json:"sha256"`
+	}
+	if err := json.Unmarshal([]byte(cmd.output), &rows); err != nil {
+		t.Fatalf("list --format json: %v\n%s", err, cmd.output)
+	}
+	fps := make([]string, 0, len(rows))
+	for _, r := range rows {
+		fps = append(fps, strings.ToLower(r.SHA256))
+	}
+	return fps
+}
+
+func containsFP(fps []string, fp string) bool {
+	for _, f := range fps {
+		if f == strings.ToLower(fp) {
+			return true
+		}
+	}
+	return false
+}
