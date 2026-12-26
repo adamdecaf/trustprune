@@ -123,8 +123,10 @@ func darwinAdminTrustBackupReusable(backupDir string) bool {
 	case darwinAdminTrustAbsent:
 		return true
 	case darwinAdminTrustRecorded:
-		st, err := os.Lstat(path)
-		return err == nil && st.Size() > 0
+		// The export must be readable too, so a backup whose plist cannot
+		// be read is not reused.
+		data, err := os.ReadFile(path) //nolint:gosec // a file inside a trustprune backup directory
+		return err == nil && len(data) > 0
 	}
 	return false
 }

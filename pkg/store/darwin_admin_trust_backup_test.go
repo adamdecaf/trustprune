@@ -183,6 +183,19 @@ func TestDarwinAdminTrustBackupReusable(t *testing.T) {
 			}
 		}, false},
 	}
+	cases = append(cases, struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		want  bool
+	}{"unreadable export", func(t *testing.T, dir string) {
+		if os.Geteuid() == 0 {
+			t.Skip("root can read a file with mode 0000")
+		}
+		write(t, dir, darwinAdminTrustBackupName, darwinAdminTrustFixture)
+		if err := os.Chmod(filepath.Join(dir, darwinAdminTrustBackupName), 0o000); err != nil {
+			t.Fatal(err)
+		}
+	}, false})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
