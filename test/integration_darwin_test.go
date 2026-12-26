@@ -51,7 +51,7 @@ func init() {
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if darwinKeepTempHome && darwinTempHomeDir != "" {
-		fmt.Fprintf(os.Stderr, "keeping temporary HOME %s: restoring system trust settings failed, and it holds the backup needed to restore them\n", darwinTempHomeDir)
+		fmt.Fprintf(os.Stderr, "keeping temporary HOME %s: putting the original system trust settings back failed, and it holds the admin trust settings saved before allowlist\n", darwinTempHomeDir)
 	} else {
 		cleanupDarwinTempHome()
 	}
@@ -193,20 +193,26 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	}
 	cmd.SuccessT(t)
 
-	// allowlist writes Never Trust settings to the device-wide
-	// /Library/Keychains/System.keychain, and restore undoes them. If the
-	// test fails after allowlist and before its own restore, restore from
-	// the backup in the temp HOME so those settings are undone. The backup
-	// stays in the temp HOME and is not copied to the real HOME, so a kill
-	// that skips cleanups leaves the System.keychain settings until someone
-	// restores them (#559).
+	// allowlist writes Never Trust settings to the device-wide admin trust
+	// settings, and restore undoes them. If the test fails after allowlist
+	// and before its own restore, put the admin trust settings saved before
+	// allowlist back, so denials this test added are removed and denials
+	// that existed before the test stay. Cleanup does not run trustprune
+	// restore, which can reset pre-existing denied system roots. The saved
+	// settings stay in the temp HOME and are not copied to the real HOME,
+	// so a kill that skips cleanups leaves the settings allowlist wrote
+	// until someone restores them (#559).
 	// Snapshot the admin and system trust settings before allowlist, so the
-	// cleanup restore runs only when this test changed them. If allowlist
-	// fails before writing, or writes no new denial, existing device-wide
+	// cleanup runs only when this test changed them. If allowlist fails
+	// before writing, or writes no new denial, existing device-wide
 	// distrust settings are left alone.
 	trustBefore, err := darwinSystemTrustSnapshot()
 	if err != nil {
 		t.Fatalf("snapshot system trust settings: %v", err)
+	}
+	adminBefore, adminBeforeExisted, err := darwinExportAdminTrust(home)
+	if err != nil {
+		t.Fatalf("save admin trust settings: %v", err)
 	}
 	restored := false
 	t.Cleanup(func() {
@@ -216,7 +222,7 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 		trustAfter, err := darwinSystemTrustSnapshot()
 		if err != nil {
 			// Unknown whether this test changed the settings. Keep the
-			// backup so a restore can still be run by hand.
+			// saved settings so they can still be put back by hand.
 			darwinKeepTempHome = true
 			t.Logf("cleanup: snapshot system trust settings: %v; keeping %s", err, home)
 			return
@@ -224,12 +230,17 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 		if trustAfter == trustBefore {
 			return
 		}
-		cmd := TrustpruneHome(home, "restore").Trim()
-		if !cmd.Success() {
-			// Keep the temp HOME, which holds the only backup, so the
-			// System.keychain settings can still be restored.
+		if err := darwinRestoreAdminTrust(adminBefore, adminBeforeExisted); err != nil {
+			// Keep the temp HOME, which holds the saved admin trust
+			// settings, so they can still be put back.
 			darwinKeepTempHome = true
-			t.Logf("cleanup: restore from the temp HOME backup failed: %s", cmd.output)
+			t.Logf("cleanup: restoring the saved admin trust settings failed: %v; keeping %s", err, home)
+			return
+		}
+		trustRestored, err := darwinSystemTrustSnapshot()
+		if err != nil || trustRestored != trustBefore {
+			darwinKeepTempHome = true
+			t.Logf("cleanup: admin and system trust settings do not match the ones saved before allowlist (err=%v); keeping %s", err, home)
 		}
 	})
 
@@ -611,4 +622,50 @@ func darwinSystemTrustSnapshot() (string, error) {
 		b.Write(data)
 	}
 	return b.String(), nil
+}
+
+// darwinAdminTrustEmpty is an admin trust settings export with no entries.
+// Importing it clears admin trust settings that did not exist before.
+const darwinAdminTrustEmpty = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>trustVersion</key>
+	<integer>1</integer>
+	<key>trustList</key>
+	<dict/>
+</dict>
+</plist>
+`
+
+// darwinExportAdminTrust saves the admin trust settings export under home and
+// returns its path. existed is false when the admin domain has no settings.
+func darwinExportAdminTrust(home string) (path string, existed bool, err error) {
+	path = filepath.Join(home, "admin-trust-settings-before.plist")
+	out, err := exec.Command("/usr/bin/security", "trust-settings-export", "-d", path).CombinedOutput()
+	if err != nil {
+		if strings.Contains(string(out), "No Trust Settings were found") {
+			return path, false, nil
+		}
+		return path, false, fmt.Errorf("security trust-settings-export -d: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return path, true, nil
+}
+
+// darwinRestoreAdminTrust replaces the admin trust settings with the export
+// saved by darwinExportAdminTrust, or with empty settings when none existed.
+// Importing admin trust settings needs root, so it runs through sudo -n and
+// fails instead of prompting.
+func darwinRestoreAdminTrust(path string, existed bool) error {
+	if !existed {
+		path = path + ".empty"
+		if err := os.WriteFile(path, []byte(darwinAdminTrustEmpty), 0600); err != nil {
+			return err
+		}
+	}
+	out, err := exec.Command("sudo", "-n", "/usr/bin/security", "trust-settings-import", "-d", path).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("sudo -n security trust-settings-import -d: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
