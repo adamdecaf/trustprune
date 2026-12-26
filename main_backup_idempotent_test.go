@@ -39,14 +39,24 @@ func TestCLI_BackupIfChangedAndKeep(t *testing.T) {
 		assertUsageError(t, res, "--keep must be 1 or more")
 	}
 
+	var first string
 	for i := 0; i < 10; i++ {
 		res := runCLI(t, bin, home, "backup", "--app", "certifi", "--store", bundle, "--if-changed")
 		if res.code != 0 {
 			t.Fatalf("run %d: code=%d stderr=%q", i+1, res.code, res.stderr)
 		}
-		if i > 0 && !strings.HasPrefix(res.stdout, "Backup skipped, certifi store unchanged since ") {
-			t.Fatalf("run %d stdout %q", i+1, res.stdout)
+		if i == 0 {
+			first = res.stdout
 		}
+		// A skip prints the newest backup path, the same path the first
+		// run printed when it wrote that backup.
+		if i > 0 && res.stdout != first {
+			t.Fatalf("run %d stdout %q, want %q", i+1, res.stdout, first)
+		}
+	}
+	res := runCLI(t, bin, home, "-v", "backup", "--app", "certifi", "--store", bundle, "--if-changed")
+	if res.code != 0 || !strings.HasPrefix(res.stdout, "Backup skipped, certifi store unchanged since ") {
+		t.Fatalf("-v skip: code=%d stdout %q", res.code, res.stdout)
 	}
 	dir := filepath.Join(trustpruneBackupRoot(home), "certifi")
 	ents, err := os.ReadDir(dir)
@@ -67,7 +77,7 @@ func TestCLI_BackupIfChangedAndKeep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res := runCLI(t, bin, home, "backup", "--app", "certifi", "--store", bundle, "--keep", "1", "--dry-run")
+	res = runCLI(t, bin, home, "backup", "--app", "certifi", "--store", bundle, "--keep", "1", "--dry-run")
 	if res.code != 0 {
 		t.Fatalf("keep dry-run: code=%d stderr=%q", res.code, res.stderr)
 	}

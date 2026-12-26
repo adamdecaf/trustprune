@@ -138,10 +138,15 @@ func RunBackup(s store.Store, app string, opts BackupOptions) error {
 			return backupCheckError(label, err)
 		}
 		if match {
-			if store.DryRun() {
+			switch {
+			case store.DryRun():
 				fmt.Printf("dry-run: backup skipped, %s store unchanged since %s\n", label, latest)
-			} else {
+			case store.Verbose():
 				fmt.Printf("Backup skipped, %s store unchanged since %s\n", label, latest)
+			case latest != "":
+				// By default only the backup path is printed, as for a plain
+				// backup: here the newest backup, which already holds the store.
+				fmt.Println(latest)
 			}
 			return pruneBackups(s, id, opts.Keep, false, "")
 		}
@@ -229,7 +234,8 @@ func pruneBackups(s store.Saver, id store.BackupIdentity, keep int, pending bool
 	for _, p := range removed {
 		if dry {
 			fmt.Printf("dry-run: would remove old backup %s\n", p)
-		} else {
+		} else if store.Verbose() {
+			// By default only the backup path is printed, as for a plain backup.
 			fmt.Printf("Removed old backup %s\n", p)
 		}
 	}

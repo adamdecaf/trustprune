@@ -170,8 +170,8 @@ func TestCLI_RootFlag_ListAndBackup(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("backup --root --if-changed: code=%d stderr=%q", code, errBuf.String())
 	}
-	if !strings.Contains(printed, "Backup skipped") {
-		t.Fatalf("--if-changed output %q, want a skip message", printed)
+	if got := strings.TrimSpace(printed); got != backups[0] {
+		t.Fatalf("--if-changed output %q, want the newest backup path %q", printed, backups[0])
 	}
 	if after := offlineBackupDirs(t, home, "linux"); len(after) != 1 {
 		t.Fatalf("offline linux backups after --if-changed = %v, want the same 1", after)
