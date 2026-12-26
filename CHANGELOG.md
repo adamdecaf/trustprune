@@ -36,6 +36,8 @@
 
 ### Fixed
 
+- `list -v` caps the `OWNER` column at 40 characters, with a mid-ellipsis when cut, instead of padding it to the longest CCADB owner (about 100 characters) and pushing `LABELS` far to the right on every row. `list --format tsv -v` and `list --format json` keep the full owner. Fixes #684.
+
 - `add`, `allowlist`, and `restore` with `--root` no longer rebuild the bundle of a Debian/Ubuntu/Alpine-style root without the certificates that a missing or empty `/etc/ca-certificates.conf` does not select. When that file is missing or enables no certificate while the bundle still holds certificates it does not select, `add` and `allowlist` (including `--dry-run` and `--check`) refuse with an error naming `/etc/ca-certificates.conf` and leave the root unchanged. `restore --root` refuses the same way, before changing anything, when the configuration it would leave is missing or enables no certificate and the backup holds certificates under `/usr/share/ca-certificates`, instead of exiting 0 with an empty bundle. Closes #683.
 
 ### Changed

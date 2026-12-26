@@ -76,14 +76,22 @@ func verboseCCADBCells(cert *x509.Certificate) []string {
 	return []string{dash(subjectCountry(cert)), dash(m.ccadbCountry()), dash(m.owner)}
 }
 
+// verboseOwnerTableWidth caps the OWNER column of the verbose table at the
+// same width as the non-verbose SUBJECT and ISSUER columns, so one long
+// CCADB owner (some are about 100 characters) does not pad OWNER, and push
+// LABELS, far to the right on every row.
+const verboseOwnerTableWidth = tableColumnWidth
+
 // verboseCCADBTableCells is verboseCCADBCells for the aligned table, with
-// control whitespace replaced by spaces. tsv keeps the raw values so its
-// escaping can show tabs, newlines, and carriage returns, and JSON encodes
-// them as-is.
+// control whitespace replaced by spaces and OWNER capped at
+// verboseOwnerTableWidth with a mid-ellipsis when cut. tsv keeps the raw
+// values so its escaping can show tabs, newlines, and carriage returns, and
+// JSON encodes them as-is, so both keep the full owner.
 func verboseCCADBTableCells(cert *x509.Certificate) []string {
 	cells := verboseCCADBCells(cert)
 	for i, c := range cells {
 		cells[i] = tableControlWhitespace.Replace(c)
 	}
+	cells[2] = truncateColumn(cells[2], verboseOwnerTableWidth)
 	return cells
 }
