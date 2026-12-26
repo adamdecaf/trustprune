@@ -617,8 +617,11 @@ func TestAppsFormatIndependentOfList(t *testing.T) {
 	if help.code != 0 {
 		t.Fatalf("code=%d stdout=%s stderr=%s", help.code, help.stdout, help.stderr)
 	}
-	if !strings.Contains(help.stdout, "options: json") {
-		t.Fatalf("apps help should advertise json:\n%s", help.stdout)
+	if !strings.Contains(help.stdout, "output format (default: short, options: json, short)") {
+		t.Fatalf("apps help should advertise the accepted formats json and short:\n%s", help.stdout)
+	}
+	if strings.Contains(help.stdout, "terse") {
+		t.Fatalf("apps help names terse, which apps rejects:\n%s", help.stdout)
 	}
 	if strings.Contains(help.stdout, "observatory") || strings.Contains(help.stdout, "options: json, long") {
 		t.Fatalf("apps help advertises list formats:\n%s", help.stdout)

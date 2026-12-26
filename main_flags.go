@@ -134,12 +134,13 @@ func flagListFormat() *cli.StringFlag {
 
 // flagAppsFormat stays empty by default so `apps` stays terse.
 // Do not use ui.DefaultFormat here: that is the list table format.
-// ListApps still accepts "" and "short" as the terse listing; this usage
-// advertises only json.
+// ListApps accepts "" and "short" as the terse listing, and "json".
+// The usage names short, the value users can pass, rather than terse,
+// which apps rejects.
 func flagAppsFormat() *cli.StringFlag {
 	return &cli.StringFlag{
 		Name:        "format",
-		Usage:       "output format (default: terse, options: json)",
+		Usage:       "output format (default: short, options: json, short)",
 		HideDefault: true,
 		Local:       true,
 	}
