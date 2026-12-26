@@ -36,6 +36,8 @@
 
 ### Fixed
 
+- `backup --if-changed` and `backup --keep` now print only the backup path by default, like a plain `backup`. When `--if-changed` skips, the path is the newest backup, which already holds the store. The `Backup skipped, <store> store unchanged since <path>` and `Removed old backup <path>` sentences are printed only with `-v`. `--dry-run` output is unchanged. Fixes #686.
+
 - `apps --help` describes `--format` as `default: short, options: json, short`, matching the values `apps` accepts. It previously said `default: terse, options: json`, but `short` works and `terse` is rejected with exit 2. Fixes #685.
 
 - `list -v` caps the `OWNER` column at 40 characters, with a mid-ellipsis when cut, instead of padding it to the longest CCADB owner (about 100 characters) and pushing `LABELS` far to the right on every row. `list --format tsv -v` and `list --format json` keep the full owner. Fixes #684.

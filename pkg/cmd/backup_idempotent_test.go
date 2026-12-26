@@ -20,7 +20,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -72,12 +71,20 @@ func trustpruneBackups(t *testing.T, dir string) []string {
 func TestBackupIfChanged_RepeatedRunsLeaveOneBackup(t *testing.T) {
 	bundle, backups := certifiBackupEnv(t)
 	opts := BackupOptions{IfChanged: true}
+	var got0 string
 	for i := 0; i < 10; i++ {
 		out := captureStdout(t, func() error {
 			return BackupForAppWithFileOpts("certifi", bundle, opts)
 		})
-		if i > 0 && !strings.Contains(out, "Backup skipped, certifi store unchanged since ") {
-			t.Fatalf("run %d output %q", i+1, out)
+		if i == 0 {
+			if b := trustpruneBackups(t, backups); len(b) == 1 {
+				got0 = b[0]
+			}
+		}
+		// Without -v a skip prints only the newest backup path, like a
+		// plain backup prints only the path it wrote.
+		if i > 0 && out != got0+"\n" {
+			t.Fatalf("run %d output %q, want the newest backup path %q", i+1, out, got0)
 		}
 	}
 	got := trustpruneBackups(t, backups)
@@ -187,8 +194,8 @@ func TestBackupKeep(t *testing.T) {
 	out = captureStdout(t, func() error {
 		return BackupForAppWithFileOpts("certifi", bundle, BackupOptions{IfChanged: true, Keep: 1})
 	})
-	if !strings.Contains(out, "Backup skipped") || !reflect.DeepEqual(removedPaths(out, "Removed old backup "), preview) {
-		t.Fatalf("output %q, preview %v", out, preview)
+	if out != all[3]+"\n" {
+		t.Fatalf("output %q, want only the newest backup path %q", out, all[3])
 	}
 	got := trustpruneBackups(t, backups)
 	if len(got) != 2 || got[0] != all[0] || got[1] != all[3] {
@@ -210,11 +217,15 @@ func TestBackupKeep(t *testing.T) {
 	out = captureStdout(t, func() error {
 		return BackupForAppWithFileOpts("certifi", bundle, BackupOptions{Keep: 1})
 	})
-	if !reflect.DeepEqual(removedPaths(out, "Removed old backup "), preview) {
-		t.Fatalf("real run %q, preview %v", out, preview)
+	created := strings.TrimSpace(out)
+	if created == "" || strings.Contains(out, "Removed old backup") || strings.Count(out, "\n") != 1 {
+		t.Fatalf("real run %q, want only the new backup path", out)
+	}
+	if _, err := os.Stat(preview[0]); !os.IsNotExist(err) {
+		t.Fatalf("previewed removal %s still exists (err %v)", preview[0], err)
 	}
 	got = trustpruneBackups(t, backups)
-	if len(got) != 2 || got[0] != all[0] || got[1] == all[3] {
+	if len(got) != 2 || got[0] != all[0] || got[1] != created {
 		t.Fatalf("after new backup --keep 1: %v (had %v)", got, all)
 	}
 	if _, err := os.Stat(foreign); err != nil {
@@ -493,5 +504,51 @@ func TestBackup_NoManifestWhenSavedCopyDiffers(t *testing.T) {
 	})
 	if strings.Contains(out, "skipped") {
 		t.Fatalf("--if-changed reused the differing copy: %q", out)
+	}
+}
+
+// TestBackupStatusSentencesOnlyWithVerbose checks that backup --if-changed
+// and backup --keep print only the backup path by default, and print the
+// skip and removal sentences with -v.
+func TestBackupStatusSentencesOnlyWithVerbose(t *testing.T) {
+	bundle, backups := certifiBackupEnv(t)
+	for i := 0; i < 3; i++ {
+		captureStdout(t, func() error { return BackupForAppWithFile("certifi", bundle) })
+	}
+	all := trustpruneBackups(t, backups)
+	if len(all) != 3 {
+		t.Fatalf("backups %v", all)
+	}
+
+	out := captureStdout(t, func() error {
+		return BackupForAppWithFileOpts("certifi", bundle, BackupOptions{IfChanged: true, Keep: 1})
+	})
+	if out != all[2]+"\n" {
+		t.Fatalf("skip --keep output %q, want only the newest backup path %q", out, all[2])
+	}
+	if got := trustpruneBackups(t, backups); len(got) != 1 || got[0] != all[2] {
+		t.Fatalf("after --keep 1: %v", got)
+	}
+
+	store.SetVerbose(true)
+	defer store.SetVerbose(false)
+	out = captureStdout(t, func() error {
+		return BackupForAppWithFileOpts("certifi", bundle, BackupOptions{IfChanged: true})
+	})
+	if !strings.HasPrefix(out, "Backup skipped, certifi store unchanged since "+all[2]) {
+		t.Fatalf("-v skip output %q", out)
+	}
+
+	for i := 0; i < 2; i++ {
+		captureStdout(t, func() error { return BackupForAppWithFile("certifi", bundle) })
+	}
+	out = captureStdout(t, func() error {
+		return BackupForAppWithFileOpts("certifi", bundle, BackupOptions{Keep: 1})
+	})
+	if !strings.Contains(out, "Removed old backup ") {
+		t.Fatalf("-v --keep output %q, want removal sentences", out)
+	}
+	if got := trustpruneBackups(t, backups); len(got) != 1 {
+		t.Fatalf("after -v --keep 1: %v", got)
 	}
 }
