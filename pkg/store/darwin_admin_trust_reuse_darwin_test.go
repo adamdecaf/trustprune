@@ -132,10 +132,12 @@ func TestDarwinBackupStagesUntilComplete(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A login keychain path that is a directory makes the certificate read
-	// fail after the admin trust settings were written.
+	// A login keychain path that holds data that is not a keychain makes
+	// security find-certificate fail after the admin trust settings were
+	// written. A directory is not used here: security reports a directory
+	// as holding no certificates and exits 0, so the backup would succeed.
 	badLogin := filepath.Join(t.TempDir(), "login.keychain")
-	if err := os.Mkdir(badLogin, 0o700); err != nil {
+	if err := os.WriteFile(badLogin, []byte("not a keychain\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	loginKeychain = badLogin
@@ -162,7 +164,7 @@ func TestDarwinBackupStagesUntilComplete(t *testing.T) {
 	}
 
 	// A successful backup publishes the complete directory.
-	loginKeychain = filepath.Join(t.TempDir(), "missing-login.keychain")
+	loginKeychain = filepath.Join(t.TempDir(), "login.keychain")
 	created, err := BackupWithPath(darwinStore{})
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +208,7 @@ func TestDarwinBackupMissingLoginKeychainIsRestorable(t *testing.T) {
 	darwinAdminTrustExport = stubAdminTrustAbsent()
 	t.Cleanup(func() { darwinAdminTrustExport = prevExport })
 	prevLogin := loginKeychain
-	loginKeychain = filepath.Join(t.TempDir(), "missing-login.keychain")
+	loginKeychain = filepath.Join(t.TempDir(), "login.keychain")
 	t.Cleanup(func() { loginKeychain = prevLogin })
 
 	created, err := BackupWithPath(darwinStore{})

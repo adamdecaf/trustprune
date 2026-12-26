@@ -503,6 +503,14 @@ func getLatestStoreBackup(name string) (string, error) {
 	return getLatestBackupAmong(primary, legacy)
 }
 
+// isDarwinBackupStagingName reports the hidden staging directory a darwin
+// backup is written to before it is published under its timestamp name.
+// An interrupted backup can leave one behind, and it is never a backup,
+// even when it is the only entry in the backup directory.
+func isDarwinBackupStagingName(name string) bool {
+	return strings.HasPrefix(name, darwinBackupStagingPrefix)
+}
+
 // isBackupSourceSidecar reports names that record where a backup came from
 // and are not backups. Directory backups keep a file named "source". File
 // backups keep a sibling whose name ends in ".source".
@@ -661,7 +669,7 @@ func listStoreBackupCandidates(primary, legacy string) (map[string]storeBackupCa
 	case primaryErr == nil:
 		for _, ent := range primaryEnts {
 			name := ent.Name()
-			if isBackupSourceSidecar(name) {
+			if isBackupSourceSidecar(name) || isDarwinBackupStagingName(name) {
 				continue
 			}
 			seen[name] = storeBackupCand{path: filepath.Join(primary, name), fromPrimary: true}
@@ -679,7 +687,7 @@ func listStoreBackupCandidates(primary, legacy string) (map[string]storeBackupCa
 		case legacyErr == nil:
 			for _, ent := range legacyEnts {
 				name := ent.Name()
-				if isBackupSourceSidecar(name) {
+				if isBackupSourceSidecar(name) || isDarwinBackupStagingName(name) {
 					continue
 				}
 				if _, ok := seen[name]; ok {

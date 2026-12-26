@@ -347,3 +347,58 @@ func TestReadDarwinAdminTrustBackup_BothFilesIsError(t *testing.T) {
 		t.Fatal("expected an error for a backup with both files")
 	}
 }
+
+// TestGetLatestStoreBackupIgnoresDarwinStagingDir checks that an interrupted
+// darwin backup staging directory is never selected as the latest backup,
+// even when it is the only entry in the backup directory and holds a
+// login.keychain/ directory with a partial export.
+func TestGetLatestStoreBackupIgnoresDarwinStagingDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root, err := getBackupDir("darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging, err := os.MkdirTemp(root, darwinBackupStagingPrefix+"*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := filepath.Join(staging, "login.keychain")
+	if err := os.Mkdir(login, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(login, "partial.crt"), []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, darwinAdminTrustAbsentName), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	latest, err := getLatestStoreBackup("darwin")
+	if err != nil {
+		t.Fatalf("latest backup with only a staging dir: err=%v, want nil", err)
+	}
+	if latest != "" {
+		t.Fatalf("latest backup with only a staging dir=%q, want empty", latest)
+	}
+	paths, err := listStoreBackupPaths(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 0 {
+		t.Fatalf("listed backups with only a staging dir=%v, want none", paths)
+	}
+
+	// A published backup next to the staging directory is still selected.
+	published := filepath.Join(root, "trustprune-backup-20261226T000000Z")
+	if err := os.MkdirAll(filepath.Join(published, "login.keychain"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	latest, err = getLatestStoreBackup("darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest != published {
+		t.Fatalf("latest backup=%q, want %q", latest, published)
+	}
+}
