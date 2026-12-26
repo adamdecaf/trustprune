@@ -36,7 +36,6 @@ import (
 
 	"crypto/x509"
 
-	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 )
 
@@ -208,16 +207,22 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	// allowlist. If they differ, import the admin trust settings export saved
 	// before allowlist (or empty admin settings if none existed) and compare
 	// again. Then delete only the System.keychain certificate copies whose
-	// SHA-1 hash was not there before allowlist and that are system roots
-	// this allowlist does not match, which are the only certificates
-	// allowlist copies there. A newly added certificate outside that set is
-	// left alone and is not a cleanup failure. A cleanup failure fails the
-	// test. Cleanup does not run
-	// trustprune restore, which can reset pre-existing denied system roots.
+	// SHA-1 hash was not there before allowlist and that are Apple system
+	// roots. allowlist copies the roots it does not match into
+	// System.keychain, and restore resets every Apple root, including
+	// allowlisted ones, by adding it to System.keychain and then deleting it,
+	// so a failed delete can leave an allowlisted root there. A newly added
+	// certificate outside the system roots is left alone and is not a
+	// cleanup failure. restore also deletes System.keychain copies of roots
+	// that were there before the test, so cleanup checks that no baseline
+	// certificate is missing. A cleanup failure fails the test. Cleanup does
+	// not run trustprune restore, which can reset pre-existing denied system
+	// roots.
 	// If the settings cannot be read or put back, they still differ
-	// afterward, or the added certificate copies cannot be read or deleted,
-	// the temp HOME, which holds the saved admin trust settings, is kept and
-	// its path is logged, and the test fails.
+	// afterward, the added certificate copies cannot be read or deleted, or
+	// System.keychain lost a baseline certificate, the temp HOME, which holds
+	// the saved admin trust settings, is kept and its path is logged, and the
+	// test fails.
 	//
 	// The saved settings stay in the temp HOME and are not copied to the real
 	// HOME, so a kill that skips cleanups leaves the settings allowlist wrote
@@ -243,9 +248,9 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatalf("snapshot System.keychain certificates: %v", err)
 	}
-	denyCandidates, err := darwinAllowlistDenyCandidates(darwinAllowlistFile)
+	systemRoots, err := darwinKeychainCertSHA1s(darwinSystemRootCertificates)
 	if err != nil {
-		t.Fatalf("find the certificates allowlist can copy into System.keychain: %v", err)
+		t.Fatalf("list the Apple system roots: %v", err)
 	}
 	t.Cleanup(func() {
 		trustAfter, err := darwinSystemTrustSnapshot()
@@ -266,9 +271,9 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 				t.Errorf("cleanup: admin and system trust settings do not match the ones saved before allowlist (err=%v); keeping %s", err, home)
 			}
 		}
-		if err := darwinDeleteAddedSystemKeychainCerts(systemCertsBefore, denyCandidates); err != nil {
+		if err := darwinCleanupSystemKeychainCerts(systemCertsBefore, systemRoots); err != nil {
 			darwinKeepTempHome = true
-			t.Errorf("cleanup: removing certificate copies added to %s failed: %v; keeping %s", darwinSystemKeychain, err, home)
+			t.Errorf("cleanup: checking the certificates in %s failed: %v; keeping %s", darwinSystemKeychain, err, home)
 		}
 	})
 
@@ -423,10 +428,6 @@ var (
 	// darwinSystemKeychain is where allowlist records distrust on macOS and
 	// copies the denied certificates.
 	darwinSystemKeychain = "/Library/Keychains/System.keychain"
-
-	// darwinAllowlistFile is the allowlist TestIntegration__AllowlistAndRemove
-	// passes to trustprune allowlist.
-	darwinAllowlistFile = "../testdata/us-whitelist.yaml"
 
 	// darwinSystemRootCertificates is the bundled set of Apple system roots.
 	// allowlist reads it to decide which certificates to distrust.
@@ -688,44 +689,30 @@ func darwinKeychainCertSHA1s(keychain string) (map[string]struct{}, error) {
 	return hashes, nil
 }
 
-// darwinAllowlistDenyCandidates returns the SHA-1 hashes, uppercase and
-// without colons, of the system roots that the allowlist at path does not
-// match. allowlist reads the system roots and marks each root it does not
-// match as Never Trust, which copies that root into System.keychain, so
-// these are the only certificates this test's allowlist can add there.
-// Roots that already had a Never Trust setting are included too: allowlist
-// does not write them again, but if such a root was not in System.keychain
-// before and appears during the test, cleanup cannot tell who added it.
-func darwinAllowlistDenyCandidates(path string) (map[string]struct{}, error) {
-	al, err := allowlist.FromFile(path)
-	if err != nil {
-		return nil, err
-	}
-	out, err := exec.Command("/usr/bin/security", "find-certificate", "-a", "-p", darwinSystemRootCertificates).CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("security find-certificate %s: %w: %s", darwinSystemRootCertificates, err, strings.TrimSpace(string(out)))
-	}
-	roots, err := certutil.ParsePEM(out)
-	if err != nil {
-		return nil, fmt.Errorf("parse certificates from %s: %w", darwinSystemRootCertificates, err)
-	}
-	candidates := make(map[string]struct{})
-	for _, c := range roots {
-		if !al.Matches(c) {
-			candidates[strings.ToUpper(certutil.GetHexSHA1Fingerprint(*c))] = struct{}{}
-		}
-	}
-	return candidates, nil
-}
-
-// darwinDeleteAddedSystemKeychainCerts deletes the certificates in
-// System.keychain whose SHA-1 hash is not in before and is in candidates,
-// which are the copies this test's allowlist could have added. Certificates
-// that were there before are left alone, and so is a newly added
-// certificate outside candidates, which this test did not add.
+// darwinCleanupSystemKeychainCerts removes the System.keychain certificate
+// copies this test could have added, and reports copies it could not remove
+// and baseline certificates that are missing.
+//
+// It deletes the certificates whose SHA-1 hash is not in before and is in
+// roots, the Apple system roots, which are the only certificates this
+// test's allowlist and restore can add there. Certificates that were there
+// before are left alone, and so is a newly added certificate outside roots,
+// which this test did not add. It then checks that none of the added copies
+// remain, and that no certificate in before is missing: restore deletes
+// System.keychain copies of roots that were there before the test, and
+// neither restore nor the saved trust settings put those copies back. A
+// missing baseline certificate is reported, not restored, because the test
+// does not save the certificate data.
+//
+// System.keychain holds admin-installed certificates and overrides, not the
+// Apple roots themselves, which live in the system roots keychain. On a
+// runner where System.keychain held no certificates before the test, the
+// baseline check has nothing to miss. If another process removes a baseline
+// certificate during the test, that is reported too.
+//
 // Deleting from System.keychain needs root, so it runs through sudo -n and
 // fails instead of prompting.
-func darwinDeleteAddedSystemKeychainCerts(before, candidates map[string]struct{}) error {
+func darwinCleanupSystemKeychainCerts(before, roots map[string]struct{}) error {
 	after, err := darwinKeychainCertSHA1s(darwinSystemKeychain)
 	if err != nil {
 		return err
@@ -735,7 +722,7 @@ func darwinDeleteAddedSystemKeychainCerts(before, candidates map[string]struct{}
 		if _, ok := before[h]; ok {
 			continue
 		}
-		if _, ok := candidates[h]; !ok {
+		if _, ok := roots[h]; !ok {
 			continue
 		}
 		added = append(added, h)
@@ -748,21 +735,32 @@ func darwinDeleteAddedSystemKeychainCerts(before, candidates map[string]struct{}
 			errs = append(errs, fmt.Errorf("sudo -n security delete-certificate -Z %s: %w: %s", h, err, strings.TrimSpace(string(out))))
 		}
 	}
-	if len(errs) > 0 {
-		return errors.Join(errs...)
-	}
 	left, err := darwinKeychainCertSHA1s(darwinSystemKeychain)
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
+	var remaining, missing []string
 	for h := range left {
 		if _, ok := before[h]; ok {
 			continue
 		}
-		if _, ok := candidates[h]; !ok {
+		if _, ok := roots[h]; !ok {
 			continue
 		}
+		remaining = append(remaining, h)
+	}
+	for h := range before {
+		if _, ok := left[h]; !ok {
+			missing = append(missing, h)
+		}
+	}
+	sort.Strings(remaining)
+	sort.Strings(missing)
+	for _, h := range remaining {
 		errs = append(errs, fmt.Errorf("certificate %s is still in %s", h, darwinSystemKeychain))
+	}
+	if len(missing) > 0 {
+		errs = append(errs, fmt.Errorf("%s lost baseline certificate(s) %s that were there before allowlist", darwinSystemKeychain, strings.Join(missing, ", ")))
 	}
 	return errors.Join(errs...)
 }
