@@ -30,6 +30,8 @@ import (
 	"testing"
 	"time"
 
+	"crypto/x509"
+
 	"github.com/adamdecaf/trustprune/pkg/certutil"
 )
 
@@ -48,7 +50,11 @@ func init() {
 // shared by the darwin add and allowlist/restore tests.
 func TestMain(m *testing.M) {
 	code := m.Run()
-	cleanupDarwinTempHome()
+	if darwinKeepTempHome && darwinTempHomeDir != "" {
+		fmt.Fprintf(os.Stderr, "keeping temporary HOME %s: restoring system trust settings failed, and it holds the backup needed to restore them\n", darwinTempHomeDir)
+	} else {
+		cleanupDarwinTempHome()
+	}
 	os.Exit(code)
 }
 
@@ -111,6 +117,23 @@ func TestIntegration__add(t *testing.T) {
 	if containsFP(darwinListJSON(t, home), fp) {
 		name := certutil.StringifyPKIXName(certs[0].Subject)
 		t.Fatalf("cert already in our store, please remove, %s", name)
+	}
+
+	// The list above reads the temporary keychain, not the real user's trust
+	// settings or login keychain. If the fixture already has a user trust
+	// record, or is already in the real login keychain, stop here, before
+	// the cleanup below is registered, so cleanup never removes a trust
+	// record this test did not create.
+	name := certutil.StringifyPKIXName(certs[0].Subject)
+	if has, err := darwinUserTrustHas(certs[0]); err != nil {
+		t.Fatalf("checking the user trust settings: %v", err)
+	} else if has {
+		t.Fatalf("cert already has a user trust record, please remove it, %s", name)
+	}
+	if has, err := darwinRealLoginKeychainHas(certutil.GetHexSHA1Fingerprint(*certs[0])); err != nil {
+		t.Fatalf("checking the real login keychain: %v", err)
+	} else if has {
+		t.Fatalf("cert already in the real login keychain, please remove, %s", name)
 	}
 
 	// security add-trusted-cert records user trust settings outside HOME, so
@@ -177,13 +200,35 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	// stays in the temp HOME and is not copied to the real HOME, so a kill
 	// that skips cleanups leaves the System.keychain settings until someone
 	// restores them (#559).
+	// Snapshot the admin and system trust settings before allowlist, so the
+	// cleanup restore runs only when this test changed them. If allowlist
+	// fails before writing, or writes no new denial, existing device-wide
+	// distrust settings are left alone.
+	trustBefore, err := darwinSystemTrustSnapshot()
+	if err != nil {
+		t.Fatalf("snapshot system trust settings: %v", err)
+	}
 	restored := false
 	t.Cleanup(func() {
 		if restored {
 			return
 		}
+		trustAfter, err := darwinSystemTrustSnapshot()
+		if err != nil {
+			// Unknown whether this test changed the settings. Keep the
+			// backup so a restore can still be run by hand.
+			darwinKeepTempHome = true
+			t.Logf("cleanup: snapshot system trust settings: %v; keeping %s", err, home)
+			return
+		}
+		if trustAfter == trustBefore {
+			return
+		}
 		cmd := TrustpruneHome(home, "restore").Trim()
 		if !cmd.Success() {
+			// Keep the temp HOME, which holds the only backup, so the
+			// System.keychain settings can still be restored.
+			darwinKeepTempHome = true
 			t.Logf("cleanup: restore from the temp HOME backup failed: %s", cmd.output)
 		}
 	})
@@ -331,6 +376,10 @@ var (
 	darwinTempHomeDir  string
 	darwinTempKeychain string
 	darwinTempHomeErr  error
+
+	// darwinKeepTempHome is set when a cleanup restore failed, so TestMain
+	// keeps the temp HOME and its backup for recovery.
+	darwinKeepTempHome bool
 )
 
 // darwinTempHome returns a temp HOME whose Library/Keychains holds a new
@@ -370,8 +419,9 @@ func setupDarwinTempHome() {
 		darwinTempKeychain = keychain
 	}
 	// create-keychain adds the new keychain to the user search list. Remove
-	// only that entry from the current list, so entries other processes add
-	// meanwhile are kept.
+	// only that entry from the current list, which keeps other entries
+	// better than restoring an old snapshot. An entry another process adds
+	// between this read and the write can still be lost.
 	listErr := removeFromUserKeychainSearchList(keychain)
 	switch {
 	case createErr != nil:
@@ -410,8 +460,9 @@ func cleanupDarwinTempHome() {
 }
 
 // removeFromUserKeychainSearchList rewrites the user keychain search list
-// without keychain, keeping every other entry as it is now. It does nothing
-// when keychain is not on the list.
+// without keychain, keeping the other entries it read. It does nothing when
+// keychain is not on the list. An entry another process adds between the
+// read and the write can still be lost.
 func removeFromUserKeychainSearchList(keychain string) error {
 	out, err := exec.Command("security", "list-keychains", "-d", "user").Output()
 	if err != nil {
@@ -468,4 +519,96 @@ func containsFP(fps []string, fp string) bool {
 		}
 	}
 	return false
+}
+
+// darwinUserTrustHas reports whether the real user's trust settings domain
+// has a record for cert, matched by its common name or full subject.
+func darwinUserTrustHas(cert *x509.Certificate) (bool, error) {
+	out, err := exec.Command("/usr/bin/security", "dump-trust-settings").CombinedOutput()
+	if err != nil {
+		if strings.Contains(strings.ToLower(string(out)), "no trust settings were found") {
+			return false, nil
+		}
+		return false, fmt.Errorf("security dump-trust-settings: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	var names []string
+	if cert.Subject.CommonName != "" {
+		names = append(names, cert.Subject.CommonName)
+	}
+	if s := certutil.StringifyPKIXName(cert.Subject); s != "" {
+		names = append(names, s)
+	}
+	for _, raw := range strings.Split(string(out), "\n") {
+		line := strings.TrimSpace(raw)
+		if !strings.HasPrefix(line, "Cert ") {
+			continue
+		}
+		idx := strings.Index(line, ":")
+		if idx < 0 {
+			continue
+		}
+		entry := strings.TrimSpace(line[idx+1:])
+		for _, n := range names {
+			if entry == n {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// darwinRealLoginKeychainHas reports whether the real login keychain, under
+// the real HOME, holds a certificate with the given SHA-1 fingerprint. A
+// missing login keychain holds nothing.
+func darwinRealLoginKeychainHas(sha1 string) (bool, error) {
+	base := filepath.Join(os.Getenv("HOME"), "Library", "Keychains", "login.keychain")
+	sha1 = strings.ToUpper(strings.ReplaceAll(sha1, ":", ""))
+	for _, kc := range []string{base, base + "-db"} {
+		if _, err := os.Stat(kc); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return false, err
+		}
+		out, err := exec.Command("/usr/bin/security", "find-certificate", "-a", "-Z", kc).CombinedOutput()
+		if err != nil {
+			return false, fmt.Errorf("security find-certificate %s: %w: %s", kc, err, strings.TrimSpace(string(out)))
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			if h, ok := strings.CutPrefix(strings.TrimSpace(line), "SHA-1 hash: "); ok && strings.EqualFold(strings.TrimSpace(h), sha1) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// darwinSystemTrustSnapshot returns the admin and system trust settings
+// exports, which hold the device-wide distrust settings allowlist writes. A
+// domain with no settings contributes an empty export.
+func darwinSystemTrustSnapshot() (string, error) {
+	dir, err := os.MkdirTemp("", "trustprune-trust-snapshot")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	var b strings.Builder
+	for _, d := range []struct{ name, flag string }{{"admin", "-d"}, {"system", "-s"}} {
+		path := filepath.Join(dir, d.name+".plist")
+		out, err := exec.Command("/usr/bin/security", "trust-settings-export", d.flag, path).CombinedOutput()
+		if err != nil {
+			if strings.Contains(string(out), "No Trust Settings were found") {
+				b.WriteString(d.name + ":\n")
+				continue
+			}
+			return "", fmt.Errorf("security trust-settings-export %s: %w: %s", d.name, err, strings.TrimSpace(string(out)))
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(d.name + ":\n")
+		b.Write(data)
+	}
+	return b.String(), nil
 }
