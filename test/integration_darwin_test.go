@@ -44,6 +44,14 @@ func init() {
 	darwinKeychainWG.Add(1)
 }
 
+// TestMain runs the suite and then removes the temporary HOME and keychain
+// shared by the darwin add and allowlist/restore tests.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	cleanupDarwinTempHome()
+	os.Exit(code)
+}
+
 func TestIntegration__date(t *testing.T) {
 	t.Parallel()
 
@@ -105,6 +113,23 @@ func TestIntegration__add(t *testing.T) {
 		t.Fatalf("cert already in our store, please remove, %s", name)
 	}
 
+	// security add-trusted-cert records user trust settings outside HOME, so
+	// the temporary keychain isolates the certificate but not its trust
+	// record. Remove that trust record from the real user's trust domain
+	// when the test ends, even on failure. The command runs with the real
+	// environment, not the temp HOME. Failures are logged so they can't hide
+	// the test's own result. The certificate itself stays in the temp
+	// keychain, which is deleted with the temp HOME.
+	t.Cleanup(func() {
+		abs, err := filepath.Abs(where)
+		if err != nil {
+			abs = where
+		}
+		if out, err := exec.Command("security", "remove-trusted-cert", abs).CombinedOutput(); err != nil {
+			t.Logf("cleanup: security remove-trusted-cert: %v: %s", err, strings.TrimSpace(string(out)))
+		}
+	})
+
 	// add cert and verify
 	TrustpruneHome(home, "add", "--file", where).SuccessT(t)
 	if !containsFP(darwinListJSON(t, home), fp) {
@@ -145,6 +170,24 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	}
 	cmd.SuccessT(t)
 
+	// allowlist writes Never Trust settings to the device-wide
+	// /Library/Keychains/System.keychain, and restore undoes them. If the
+	// test fails after allowlist and before its own restore, restore from
+	// the backup in the temp HOME so those settings are undone. The backup
+	// stays in the temp HOME and is not copied to the real HOME, so a kill
+	// that skips cleanups leaves the System.keychain settings until someone
+	// restores them (#559).
+	restored := false
+	t.Cleanup(func() {
+		if restored {
+			return
+		}
+		cmd := TrustpruneHome(home, "restore").Trim()
+		if !cmd.Success() {
+			t.Logf("cleanup: restore from the temp HOME backup failed: %s", cmd.output)
+		}
+	})
+
 	// allowlist
 	cmd = TrustpruneHome(home, "allowlist", "--file", "../testdata/us-whitelist.yaml")
 	cmd.SuccessT(t)
@@ -167,6 +210,7 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 		t.Errorf("restore output %q", cmd.output)
 	}
 	cmd.SuccessT(t)
+	restored = cmd.Success()
 
 	// verify cert count
 	certsAfterRestore := len(darwinListJSON(t, home))
@@ -285,66 +329,97 @@ const darwinTempKeychainPassword = "trustprune-test"
 var (
 	darwinTempHomeOnce sync.Once
 	darwinTempHomeDir  string
+	darwinTempKeychain string
 	darwinTempHomeErr  error
 )
 
 // darwinTempHome returns a temp HOME whose Library/Keychains holds a new
 // login.keychain-db created with security create-keychain. trustprune finds
 // the login keychain under $HOME, so running it with HOME set to this
-// directory keeps the real login keychain untouched. The directory is left
-// for the OS to clean up, because the add and allowlist/restore tests share
-// it.
+// directory keeps the real login keychain untouched. The add and
+// allowlist/restore tests share the directory; TestMain removes it after the
+// suite.
 func darwinTempHome(t *testing.T) string {
 	t.Helper()
-	darwinTempHomeOnce.Do(func() {
-		home, err := os.MkdirTemp("", "trustprune-darwin-home")
-		if err != nil {
-			darwinTempHomeErr = err
-			return
-		}
-		dir := filepath.Join(home, "Library", "Keychains")
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			darwinTempHomeErr = err
-			return
-		}
-		keychain := filepath.Join(dir, "login.keychain-db")
-
-		// create-keychain adds the new keychain to the user search list.
-		// Put the previous search list back so the temp keychain is not
-		// searched by other processes.
-		before, err := exec.Command("security", "list-keychains", "-d", "user").Output()
-		if err != nil {
-			darwinTempHomeErr = fmt.Errorf("security list-keychains: %w", err)
-			return
-		}
-		// -p passes the password on the command line, so security does not
-		// prompt on a TTY (without it, create-keychain fails with exit 255).
-		if out, err := exec.Command("security", "create-keychain", "-p", darwinTempKeychainPassword, keychain).CombinedOutput(); err != nil {
-			darwinTempHomeErr = fmt.Errorf("security create-keychain: %w: %s", err, strings.TrimSpace(string(out)))
-		}
-		if restoreErr := restoreUserKeychainSearchList(string(before)); restoreErr != nil && darwinTempHomeErr == nil {
-			darwinTempHomeErr = restoreErr
-		}
-		if darwinTempHomeErr != nil {
-			return
-		}
-		if out, err := exec.Command("security", "unlock-keychain", "-p", darwinTempKeychainPassword, keychain).CombinedOutput(); err != nil {
-			darwinTempHomeErr = fmt.Errorf("security unlock-keychain: %w: %s", err, strings.TrimSpace(string(out)))
-			return
-		}
-		darwinTempHomeDir = home
-	})
+	darwinTempHomeOnce.Do(setupDarwinTempHome)
 	if darwinTempHomeErr != nil {
 		t.Fatal(darwinTempHomeErr)
 	}
 	return darwinTempHomeDir
 }
 
-// restoreUserKeychainSearchList sets the user keychain search list to the
-// paths printed by security list-keychains, one quoted path per line.
-func restoreUserKeychainSearchList(list string) error {
+func setupDarwinTempHome() {
+	home, err := os.MkdirTemp("", "trustprune-darwin-home")
+	if err != nil {
+		darwinTempHomeErr = err
+		return
+	}
+	darwinTempHomeDir = home
+	dir := filepath.Join(home, "Library", "Keychains")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		darwinTempHomeErr = err
+		cleanupDarwinTempHome()
+		return
+	}
+	keychain := filepath.Join(dir, "login.keychain-db")
+
+	// -p passes the password on the command line, so security does not
+	// prompt on a TTY (without it, create-keychain fails with exit 255).
+	out, createErr := exec.Command("security", "create-keychain", "-p", darwinTempKeychainPassword, keychain).CombinedOutput()
+	if _, statErr := os.Stat(keychain); statErr == nil {
+		darwinTempKeychain = keychain
+	}
+	// create-keychain adds the new keychain to the user search list. Remove
+	// only that entry from the current list, so entries other processes add
+	// meanwhile are kept.
+	listErr := removeFromUserKeychainSearchList(keychain)
+	switch {
+	case createErr != nil:
+		darwinTempHomeErr = fmt.Errorf("security create-keychain: %w: %s", createErr, strings.TrimSpace(string(out)))
+	case listErr != nil:
+		darwinTempHomeErr = listErr
+	default:
+		if out, err := exec.Command("security", "unlock-keychain", "-p", darwinTempKeychainPassword, keychain).CombinedOutput(); err != nil {
+			darwinTempHomeErr = fmt.Errorf("security unlock-keychain: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+	}
+	if darwinTempHomeErr != nil {
+		// Remove the partial keychain, its search-list entry, and the temp HOME.
+		cleanupDarwinTempHome()
+	}
+}
+
+// cleanupDarwinTempHome deletes the temporary keychain, removes it from the
+// user keychain search list if it is still there, and removes the temp HOME.
+func cleanupDarwinTempHome() {
+	if darwinTempKeychain != "" {
+		if out, err := exec.Command("security", "delete-keychain", darwinTempKeychain).CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "cleanup: security delete-keychain %s: %v: %s\n", darwinTempKeychain, err, strings.TrimSpace(string(out)))
+		}
+		if err := removeFromUserKeychainSearchList(darwinTempKeychain); err != nil {
+			fmt.Fprintf(os.Stderr, "cleanup: %v\n", err)
+		}
+		darwinTempKeychain = ""
+	}
+	if darwinTempHomeDir != "" {
+		if err := os.RemoveAll(darwinTempHomeDir); err != nil {
+			fmt.Fprintf(os.Stderr, "cleanup: remove %s: %v\n", darwinTempHomeDir, err)
+		}
+		darwinTempHomeDir = ""
+	}
+}
+
+// removeFromUserKeychainSearchList rewrites the user keychain search list
+// without keychain, keeping every other entry as it is now. It does nothing
+// when keychain is not on the list.
+func removeFromUserKeychainSearchList(keychain string) error {
+	out, err := exec.Command("security", "list-keychains", "-d", "user").Output()
+	if err != nil {
+		return fmt.Errorf("security list-keychains: %w", err)
+	}
 	args := []string{"list-keychains", "-d", "user", "-s"}
-	for _, line := range strings.Split(list, "\n") {
+	found := false
+	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -352,9 +427,13 @@ func restoreUserKeychainSearchList(list string) error {
 		if unquoted, err := strconv.Unquote(line); err == nil {
 			line = unquoted
 		}
+		if line == keychain || filepath.Clean(line) == filepath.Clean(keychain) {
+			found = true
+			continue
+		}
 		args = append(args, line)
 	}
-	if len(args) == 4 {
+	if !found {
 		return nil
 	}
 	if out, err := exec.Command("security", args...).CombinedOutput(); err != nil {
