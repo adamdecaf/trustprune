@@ -82,6 +82,22 @@ var ccadbSamples = map[string]ccadbSample{
 	"52f0e1c4e58ec629291b60317f074671b85d7ea80d5b07273463534b32b40234": {"COMODO RSA Certification Authority", "GB", "US,GB", "Sectigo", "USA, UK, Global", []string{"US", "GB"}},
 }
 
+// verboseTableOwnerCells are the OWNER cells that list -v prints for
+// ccadbSamples, written out literally. Owners longer than 40 characters are
+// shortened with a mid-ellipsis.
+var verboseTableOwnerCells = map[string]string{
+	"55926084ec963a64b96e2abe01ce0ba86a64fbfebcc7aab5afc155b37fd76066": "Actalis",
+	"2e44102ab58cb85419451c8e19d9acf3662cafbc614b6a53960a30f7d0e2eb41": "Agence Nation…Certification Electronique",
+	"657cfe2fa73faa38462571f332a2363a46fce7020951710702cdfbb6eeda3305": "certSIGN",
+	"513b2cecb810d4cde5dd85391adfc6c2dd60d87bb736d2b521484aa47a0ebef6": "SECOM Trust Systems Co., Ltd.",
+	"88f438dcf8ffd1fa8f429115ffe5f82ae1e06e0c70c375faad717b34a49e7265": "NAVER Cloud Trust Services",
+	"5a2fc03f0c83b090bbfa40604b0988446c7636183df9846e17101a447fb8efd6": "Government of…), Hongkong Post, Certizen",
+	"e23d4a036d7b70e9f595b1422079d2b91edfbb1fb651a0633eaa8a9dc5f80703": "Disig, a.s.",
+	"8fe4fb0af93a4d0d67db0bebb23e37c71bf325dcbcdd240ea04daf58b47e1840": "DigiCert",
+	"d95d0e8eda79525bf9beb11b14d2100d3294985f0c62d9fabd9cd999eccb7b1d": "HARICA",
+	"52f0e1c4e58ec629291b60317f074671b85d7ea80d5b07273463534b32b40234": "Sectigo",
+}
+
 func sampleCerts(t *testing.T) map[string]*x509.Certificate {
 	t.Helper()
 	out := map[string]*x509.Certificate{}
@@ -164,11 +180,14 @@ func TestVerboseTableCCADBColumns(t *testing.T) {
 		gotC := cell("SUBJECT-C", "COUNTRY")
 		gotCountry := cell("COUNTRY", "OWNER")
 		gotOwner := cell("OWNER", "LABELS")
-		// A long owner is shortened with a mid-ellipsis, so compare against
-		// the part before the ellipsis.
-		ownerPrefix, _, _ := strings.Cut(gotOwner, "…")
-		if gotC != s.subjectC || gotCountry != s.country || (!strings.HasPrefix(s.ownerStart, ownerPrefix) && !strings.HasPrefix(gotOwner, s.ownerStart)) {
-			t.Errorf("%s: SUBJECT-C=%q COUNTRY=%q OWNER=%q, want %q %q %q...", name, gotC, gotCountry, gotOwner, s.subjectC, s.country, s.ownerStart)
+		// Compare with the exact OWNER cell, which is shortened with a
+		// mid-ellipsis when the owner is longer than the column cap.
+		wantOwner, ok := verboseTableOwnerCells[name]
+		if !ok {
+			t.Fatalf("%s: no expected OWNER cell", name)
+		}
+		if gotC != s.subjectC || gotCountry != s.country || gotOwner != wantOwner {
+			t.Errorf("%s: SUBJECT-C=%q COUNTRY=%q OWNER=%q, want %q %q %q", name, gotC, gotCountry, gotOwner, s.subjectC, s.country, wantOwner)
 		}
 		countries[s.subjectC] = true
 		if s.country != s.subjectC {
@@ -329,12 +348,20 @@ func TestSubjectCountryControlWhitespace(t *testing.T) {
 	}
 }
 
+// longOwnerSample is a CCADB root whose owner is longer than the verbose
+// table OWNER cap. short is the OWNER cell list -v prints, written out
+// literally rather than computed with the renderer's truncation helper.
+type longOwnerSample struct {
+	full  string
+	short string
+}
+
 // longOwnerSamples are CCADB roots whose owner is longer than the verbose
 // table OWNER cap.
-var longOwnerSamples = map[string]string{
-	"bfff8fd04433487d6a8aa60c1a29767a9fc2bbb05e420f713a13b992891d3893": "Global Digital Cybersecurity Authority Co., Ltd. (Formerly Guang Dong Certificate Authority (GDCA))",
-	"9a6ec012e1a7da9dbe34194d478ad7c0db1822fb071df12981496ed104384113": "Government of Spain, Autoritat de Certificació de la Comunitat Valenciana (ACCV)",
-	"5a2fc03f0c83b090bbfa40604b0988446c7636183df9846e17101a447fb8efd6": "Government of Hong Kong (SAR), Hongkong Post, Certizen",
+var longOwnerSamples = map[string]longOwnerSample{
+	"bfff8fd04433487d6a8aa60c1a29767a9fc2bbb05e420f713a13b992891d3893": {"Global Digital Cybersecurity Authority Co., Ltd. (Formerly Guang Dong Certificate Authority (GDCA))", "Global Digita…tificate Authority (GDCA))"},
+	"9a6ec012e1a7da9dbe34194d478ad7c0db1822fb071df12981496ed104384113": {"Government of Spain, Autoritat de Certificació de la Comunitat Valenciana (ACCV)", "Government of…omunitat Valenciana (ACCV)"},
+	"5a2fc03f0c83b090bbfa40604b0988446c7636183df9846e17101a447fb8efd6": {"Government of Hong Kong (SAR), Hongkong Post, Certizen", "Government of…), Hongkong Post, Certizen"},
 }
 
 // TestVerboseTableOwnerColumnWidth checks that list -v caps OWNER at
@@ -401,13 +428,12 @@ func TestVerboseTableOwnerColumnWidth(t *testing.T) {
 	if truncated == 0 {
 		t.Errorf("no OWNER cell was shortened:\n%s", table.String())
 	}
-	for _, owner := range longOwnerSamples {
-		if strings.Contains(table.String(), owner) {
-			t.Errorf("verbose table prints the full long owner %q", owner)
+	for _, sample := range longOwnerSamples {
+		if strings.Contains(table.String(), sample.full) {
+			t.Errorf("verbose table prints the full long owner %q", sample.full)
 		}
-		want := truncateColumn(owner, verboseOwnerTableWidth)
-		if !strings.Contains(table.String(), want) {
-			t.Errorf("verbose table missing shortened owner %q", want)
+		if !strings.Contains(table.String(), sample.short) {
+			t.Errorf("verbose table missing shortened owner %q", sample.short)
 		}
 	}
 	// A short owner is printed in full.
@@ -424,12 +450,12 @@ func TestVerboseTableOwnerColumnWidth(t *testing.T) {
 	if err := (jsonPrinter{meta: Meta{Name: "file"}, cfg: cfg, now: now}).write(&js, slices.Clone(certs)); err != nil {
 		t.Fatal(err)
 	}
-	for _, owner := range longOwnerSamples {
-		if !strings.Contains(tsv.String(), "\t"+owner+"\t") {
-			t.Errorf("verbose tsv missing full owner %q", owner)
+	for _, sample := range longOwnerSamples {
+		if !strings.Contains(tsv.String(), "\t"+sample.full+"\t") {
+			t.Errorf("verbose tsv missing full owner %q", sample.full)
 		}
-		if !strings.Contains(js.String(), owner) {
-			t.Errorf("json missing full owner %q", owner)
+		if !strings.Contains(js.String(), sample.full) {
+			t.Errorf("json missing full owner %q", sample.full)
 		}
 	}
 }
