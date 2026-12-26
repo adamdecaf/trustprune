@@ -22,6 +22,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -55,6 +56,14 @@ func TestLatestBackupMatches_DarwinRequiresAdminTrustRecord(t *testing.T) {
 			if err := os.MkdirAll(parent, 0o700); err != nil {
 				t.Fatal(err)
 			}
+			prev := darwinAdminTrustExport
+			if tc.name == "absent marker" {
+				darwinAdminTrustExport = stubAdminTrustAbsent()
+			} else {
+				darwinAdminTrustExport = stubAdminTrustExport(darwinAdminTrustFixture)
+			}
+			t.Cleanup(func() { darwinAdminTrustExport = prev })
+
 			id := NewBackupIdentity("darwin", systemKeychain)
 			dir := writeTestBackup(t, parent, "trustprune-backup-20261226T000000Z", id, time.Now().UTC())
 			tc.setup(t, dir)
@@ -72,7 +81,9 @@ func TestLatestBackupMatches_DarwinRequiresAdminTrustRecord(t *testing.T) {
 
 // TestDarwinBackupRemovesEmptyDirOnAdminExportFailure checks that a failed
 // admin trust export does not leave an empty timestamp directory behind,
-// which would otherwise become the newest backup. The export is stubbed, and
+// which would otherwise become the newest backup. The backup is staged in a
+// hidden directory, so the failed export leaves neither a timestamp directory
+// nor a staging directory. The export is stubbed, and
 // the failure returns before the login keychain is read.
 func TestDarwinBackupRemovesEmptyDirOnAdminExportFailure(t *testing.T) {
 	home := t.TempDir()
@@ -93,5 +104,127 @@ func TestDarwinBackupRemovesEmptyDirOnAdminExportFailure(t *testing.T) {
 	}
 	if len(ents) != 0 {
 		t.Fatalf("failed backup left %d entries in %s", len(ents), parent)
+	}
+}
+
+// TestDarwinBackupStagesUntilComplete checks that a darwin backup is written
+// to a hidden staging directory and published under its timestamp name only
+// after the admin trust settings and the login keychain exports are written.
+// A failure while reading the login keychain leaves no timestamp directory
+// and no staging directory, and the older backup stays the latest. A
+// successful backup publishes a complete directory. The login keychain path
+// is pointed at a temp directory, so the real login keychain is not read.
+func TestDarwinBackupStagesUntilComplete(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	prevExport := darwinAdminTrustExport
+	darwinAdminTrustExport = stubAdminTrustExport(darwinAdminTrustFixture)
+	t.Cleanup(func() { darwinAdminTrustExport = prevExport })
+	prevLogin := loginKeychain
+	t.Cleanup(func() { loginKeychain = prevLogin })
+
+	parent := filepath.Join(home, "Library", "trustprune", darwinBackupDir)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	older := filepath.Join(parent, "trustprune-backup-20200101T000000Z")
+	if err := os.MkdirAll(filepath.Join(older, "login.keychain"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// A login keychain path that is a directory makes the certificate read
+	// fail after the admin trust settings were written.
+	badLogin := filepath.Join(t.TempDir(), "login.keychain")
+	if err := os.Mkdir(badLogin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	loginKeychain = badLogin
+	if err := (darwinStore{}).Backup(); err == nil {
+		t.Fatal("expected backup to fail when the login keychain cannot be read")
+	}
+	ents, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ents) != 1 || ents[0].Name() != filepath.Base(older) {
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("failed backup left %v in %s, want only the older backup", names, parent)
+	}
+	latest, err := (darwinStore{}).GetLatestBackup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest != older {
+		t.Fatalf("latest backup after failure=%s, want %s", latest, older)
+	}
+
+	// A successful backup publishes the complete directory.
+	loginKeychain = filepath.Join(t.TempDir(), "missing-login.keychain")
+	created, err := BackupWithPath(darwinStore{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created == "" || filepath.Dir(created) != parent {
+		t.Fatalf("created backup path=%q, want a timestamp directory in %s", created, parent)
+	}
+	if _, _, ok := parseBackupDirName(filepath.Base(created)); !ok {
+		t.Fatalf("created backup %s is not a timestamp directory", created)
+	}
+	for _, name := range []string{darwinAdminTrustBackupName, "login.keychain"} {
+		if _, err := os.Lstat(filepath.Join(created, name)); err != nil {
+			t.Fatalf("published backup missing %s: %v", name, err)
+		}
+	}
+	ents, err = os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".") {
+			t.Fatalf("staging directory %s left after successful backup", e.Name())
+		}
+	}
+	latest, err = (darwinStore{}).GetLatestBackup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest != created {
+		t.Fatalf("latest backup after success=%s, want %s", latest, created)
+	}
+}
+
+// TestDarwinBackupMissingLoginKeychainIsRestorable checks that a backup taken
+// while the login keychain is missing still holds an empty login.keychain/
+// directory next to the admin trust settings, so restore accepts it.
+func TestDarwinBackupMissingLoginKeychainIsRestorable(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	prevExport := darwinAdminTrustExport
+	darwinAdminTrustExport = stubAdminTrustAbsent()
+	t.Cleanup(func() { darwinAdminTrustExport = prevExport })
+	prevLogin := loginKeychain
+	loginKeychain = filepath.Join(t.TempDir(), "missing-login.keychain")
+	t.Cleanup(func() { loginKeychain = prevLogin })
+
+	created, err := BackupWithPath(darwinStore{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(filepath.Join(created, "login.keychain"))
+	if err != nil || !st.IsDir() {
+		t.Fatalf("backup taken without a login keychain has no login.keychain/ directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(created, darwinAdminTrustAbsentName)); err != nil {
+		t.Fatalf("backup missing absent admin trust marker: %v", err)
+	}
+	got, err := resolveDarwinLoginBackupDir(created)
+	if err != nil {
+		t.Fatalf("restore rejected backup taken without a login keychain: %v", err)
+	}
+	if got != filepath.Join(created, "login.keychain") {
+		t.Fatalf("resolved login backup=%s, want %s", got, filepath.Join(created, "login.keychain"))
 	}
 }

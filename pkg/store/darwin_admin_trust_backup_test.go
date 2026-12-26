@@ -20,8 +20,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
+	"time"
 )
 
 // Fixture admin trust settings export with one denied certificate.
@@ -158,6 +158,22 @@ func TestSaveDarwinAdminTrustBackup_MissingOrEmptyExportIsError(t *testing.T) {
 	}
 }
 
+// stubAdminTrustExport returns an export function that writes data to the
+// export path, like security trust-settings-export -d does.
+func stubAdminTrustExport(data string) func(string) ([]byte, error) {
+	return func(path string) ([]byte, error) {
+		return nil, os.WriteFile(path, []byte(data), 0o600)
+	}
+}
+
+// stubAdminTrustAbsent returns an export function that reports no admin
+// trust settings, like security does for an admin domain without settings.
+func stubAdminTrustAbsent() func(string) ([]byte, error) {
+	return func(string) ([]byte, error) {
+		return []byte("SecTrustSettingsCopyCertificates: No Trust Settings were found.\n"), errors.New("exit status 1")
+	}
+}
+
 func TestDarwinAdminTrustBackupReusable(t *testing.T) {
 	write := func(t *testing.T, dir, name string, data string) {
 		t.Helper()
@@ -165,29 +181,43 @@ func TestDarwinAdminTrustBackupReusable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The same certificates, but with a different trust policy constraint.
+	changed := darwinAdminTrustFixture + "<!-- policy constraint changed -->\n"
 	cases := []struct {
-		name  string
-		setup func(t *testing.T, dir string)
-		want  bool
+		name   string
+		setup  func(t *testing.T, dir string)
+		export func(string) ([]byte, error)
+		want   bool
 	}{
-		{"recorded export", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustBackupName, darwinAdminTrustFixture) }, true},
-		{"absent marker", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustAbsentName, "") }, true},
-		{"pre-upgrade backup without admin state", func(t *testing.T, dir string) {}, false},
-		{"empty export", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustBackupName, "") }, false},
+		{"recorded export matching live", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustBackupName, darwinAdminTrustFixture) }, stubAdminTrustExport(darwinAdminTrustFixture), true},
+		{"recorded export differing from live", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustBackupName, darwinAdminTrustFixture) }, stubAdminTrustExport(changed), false},
+		{"absent marker and live absent", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustAbsentName, "") }, stubAdminTrustAbsent(), true},
+		{"absent marker but live recorded", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustAbsentName, "") }, stubAdminTrustExport(darwinAdminTrustFixture), false},
+		{"recorded export but live absent", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustBackupName, darwinAdminTrustFixture) }, stubAdminTrustAbsent(), false},
+		{"live export failed", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustBackupName, darwinAdminTrustFixture) }, func(string) ([]byte, error) {
+			return []byte("security: authorization failed\n"), errors.New("exit status 1")
+		}, false},
+		{"live export failed for absent marker", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustAbsentName, "") }, func(string) ([]byte, error) {
+			return []byte("security: authorization failed\n"), errors.New("exit status 1")
+		}, false},
+		{"live export empty", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustBackupName, darwinAdminTrustFixture) }, stubAdminTrustExport(""), false},
+		{"pre-upgrade backup without admin state", func(t *testing.T, dir string) {}, stubAdminTrustExport(darwinAdminTrustFixture), false},
+		{"empty export", func(t *testing.T, dir string) { write(t, dir, darwinAdminTrustBackupName, "") }, stubAdminTrustExport(""), false},
 		{"both files", func(t *testing.T, dir string) {
 			write(t, dir, darwinAdminTrustBackupName, darwinAdminTrustFixture)
 			write(t, dir, darwinAdminTrustAbsentName, "")
-		}, false},
+		}, stubAdminTrustExport(darwinAdminTrustFixture), false},
 		{"export is a directory", func(t *testing.T, dir string) {
 			if err := os.Mkdir(filepath.Join(dir, darwinAdminTrustBackupName), 0o700); err != nil {
 				t.Fatal(err)
 			}
-		}, false},
+		}, stubAdminTrustExport(darwinAdminTrustFixture), false},
 	}
 	cases = append(cases, struct {
-		name  string
-		setup func(t *testing.T, dir string)
-		want  bool
+		name   string
+		setup  func(t *testing.T, dir string)
+		export func(string) ([]byte, error)
+		want   bool
 	}{"unreadable export", func(t *testing.T, dir string) {
 		if runtime.GOOS == "windows" {
 			t.Skip("Windows does not make a file unreadable through mode 0000")
@@ -199,56 +229,97 @@ func TestDarwinAdminTrustBackupReusable(t *testing.T) {
 		if err := os.Chmod(filepath.Join(dir, darwinAdminTrustBackupName), 0o000); err != nil {
 			t.Fatal(err)
 		}
-	}, false})
+	}, stubAdminTrustExport(darwinAdminTrustFixture), false})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			tc.setup(t, dir)
-			if got := darwinAdminTrustBackupReusable(dir); got != tc.want {
+			if got := darwinAdminTrustBackupReusable(dir, tc.export); got != tc.want {
 				t.Fatalf("reusable=%v, want %v", got, tc.want)
 			}
 		})
 	}
 }
 
-func TestRemoveEmptyDarwinBackupDir(t *testing.T) {
-	cause := errors.New("export failed")
-
-	empty := filepath.Join(t.TempDir(), "trustprune-backup-20261226T000000Z")
-	if err := os.Mkdir(empty, 0o700); err != nil {
+// TestPublishDarwinBackupDir checks that publishing renames a completed
+// staging directory to a timestamp backup name, records that path, skips a
+// timestamp name that already exists, and that the hidden staging name is
+// not picked as the latest backup while it is being written.
+func TestPublishDarwinBackupDir(t *testing.T) {
+	root := t.TempDir()
+	older := filepath.Join(root, "trustprune-backup-20200101T000000Z")
+	if err := os.Mkdir(older, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := removeEmptyDarwinBackupDir(empty, cause); !errors.Is(err, cause) {
-		t.Fatalf("err=%v, want the cause", err)
-	}
-	if _, err := os.Lstat(empty); !os.IsNotExist(err) {
-		t.Fatalf("empty backup dir still exists: %v", err)
-	}
-
-	// A directory that is not empty is kept, and the removal failure is
-	// reported together with the original error.
-	full := filepath.Join(t.TempDir(), "trustprune-backup-20261226T000001Z")
-	if err := os.Mkdir(full, 0o700); err != nil {
+	staging, err := os.MkdirTemp(root, darwinBackupStagingPrefix+"*")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(full, "keep"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(staging, darwinAdminTrustAbsentName), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := removeEmptyDarwinBackupDir(full, cause)
-	if !errors.Is(err, cause) {
-		t.Fatalf("err=%v, want the cause kept", err)
+	if err := os.Mkdir(filepath.Join(staging, "login.keychain"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(err.Error(), "remove empty backup dir") {
-		t.Fatalf("err=%v, want the removal failure reported", err)
+	if _, ok := backupNameKey(filepath.Base(staging)); ok {
+		t.Fatalf("staging name %s parses as a backup name", filepath.Base(staging))
 	}
-	if _, statErr := os.Lstat(filepath.Join(full, "keep")); statErr != nil {
-		t.Fatalf("non-empty backup dir contents removed: %v", statErr)
+	latest, err := getLatestBackupAmong(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest != older {
+		t.Fatalf("latest backup while staging=%s, want %s", latest, older)
 	}
 
-	missing := filepath.Join(t.TempDir(), "gone")
-	if err := removeEmptyDarwinBackupDir(missing, cause); !errors.Is(err, cause) || strings.Contains(err.Error(), "remove empty backup dir") {
-		t.Fatalf("missing dir: err=%v, want the cause", err)
+	// Occupy the unsuffixed name for this second so publishing must pick
+	// the next suffix.
+	fixed := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	prev := backupNow
+	backupNow = func() time.Time { return fixed }
+	t.Cleanup(func() { backupNow = prev })
+	taken := filepath.Join(root, backupDirName(fixed, 1))
+	if err := os.Mkdir(taken, 0o700); err != nil {
+		t.Fatal(err)
 	}
+
+	var recorded string
+	published, err := publishRecordingPath(root, staging, &recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(root, backupDirName(fixed, 2))
+	if published != want {
+		t.Fatalf("published=%s, want %s", published, want)
+	}
+	if recorded != want {
+		t.Fatalf("recorded backup path=%s, want %s", recorded, want)
+	}
+	if _, err := os.Lstat(staging); !os.IsNotExist(err) {
+		t.Fatalf("staging dir still exists after publish: %v", err)
+	}
+	for _, name := range []string{darwinAdminTrustAbsentName, "login.keychain"} {
+		if _, err := os.Lstat(filepath.Join(published, name)); err != nil {
+			t.Fatalf("published backup missing %s: %v", name, err)
+		}
+	}
+	latest, err = getLatestBackupAmong(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest != want {
+		t.Fatalf("latest backup after publish=%s, want %s", latest, want)
+	}
+}
+
+// publishRecordingPath publishes staging and reports the path recorded for
+// BackupWithPath.
+func publishRecordingPath(root, staging string, recorded *string) (string, error) {
+	backupCall.mu.Lock()
+	defer backupCall.mu.Unlock()
+	backupCall.created = recorded
+	defer func() { backupCall.created = nil }()
+	return publishDarwinBackupDir(root, staging)
 }
 
 func TestReadDarwinAdminTrustBackup_OldBackupNotRecorded(t *testing.T) {
