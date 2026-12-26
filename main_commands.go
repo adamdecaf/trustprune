@@ -1247,7 +1247,9 @@ FORMATTING
   It also adds SUBJECT-C (the certificate Subject C), COUNTRY (countries named in
   the CCADB Geographic Focus, ISO 3166-1 alpha-2), and OWNER (the CCADB CA owner).
   COUNTRY and OWNER are "-" when the certificate is not in CCADB, and COUNTRY is
-  also "-" when the focus names no country, such as "Global". --format json adds
+  also "-" when the focus names no country, such as "Global". In the table, OWNER
+  is capped at 40 characters with a mid-ellipsis when cut; tsv and json keep the
+  full owner. --format json adds
   subject_country, ccadb_owner, ccadb_geographic_focus, and ccadb_countries.
     trustprune list -v
     trustprune list --verbose
