@@ -395,6 +395,10 @@ func (w *discoverWalker) remapPrefix(old, repl string, removed int) {
 		}
 	}
 	w.dirAlias = append(w.dirAlias, routes...)
+	// Repeated remaps of nested symlink chains can add the same bridge
+	// route again. Keep each distinct (from, to) route once, so the saved
+	// routes stay bounded while every distinct bridge is preserved.
+	w.dirAlias = dedupDirAliases(w.dirAlias)
 	for i := range w.found {
 		c := &w.found[i]
 		if n, ok := swapped(c.display); ok {
@@ -422,6 +426,23 @@ func (w *discoverWalker) remapPrefix(old, repl string, removed int) {
 			v.depth = max(v.depth-removed, 0)
 		}
 	}
+}
+
+// dedupDirAliases returns routes with later duplicates of the same
+// (from, to) pair removed, keeping the first occurrence and the order.
+func dedupDirAliases(routes []discoverDirAlias) []discoverDirAlias {
+	type routeKey struct{ from, to string }
+	seen := make(map[routeKey]bool, len(routes))
+	out := routes[:0]
+	for _, a := range routes {
+		k := routeKey{from: a.from, to: a.to}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, a)
+	}
+	return out
 }
 
 // readDir lists the directory rel without following entries. Unlike
