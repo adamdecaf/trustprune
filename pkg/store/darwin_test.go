@@ -252,7 +252,7 @@ func TestResolveDarwinLoginBackupDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("login.keychain dir: %v", err)
 	}
-	if got != login {
+	if want := resolvedDarwinTestPath(t, login); got != want {
 		t.Fatalf("login.keychain dir: got %s want %s", got, login)
 	}
 
@@ -262,7 +262,7 @@ func TestResolveDarwinLoginBackupDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("flat crt dir: %v", err)
 	}
-	if got != flat {
+	if want := resolvedDarwinTestPath(t, flat); got != want {
 		t.Fatalf("flat crt dir: got %s want %s", got, flat)
 	}
 
@@ -289,7 +289,7 @@ func TestResolveDarwinLoginBackupDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("empty login.keychain path: %v", err)
 	}
-	if got != emptyLogin {
+	if want := resolvedDarwinTestPath(t, emptyLogin); got != want {
 		t.Fatalf("empty login.keychain path: got %s want %s", got, emptyLogin)
 	}
 
@@ -312,7 +312,7 @@ func TestResolveDarwinLoginBackupDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("login.keychain file fallback: %v", err)
 	}
-	if got != mixed {
+	if want := resolvedDarwinTestPath(t, mixed); got != want {
 		t.Fatalf("login.keychain file fallback: got %s want %s", got, mixed)
 	}
 

@@ -77,7 +77,9 @@ func darwinAdminTrustRecordDir(where, loginBackup string) (string, error) {
 	if filepath.Base(real) == "login.keychain" {
 		return filepath.Dir(real), nil
 	}
-	return filepath.Clean(where), nil
+	// Neither path is named login.keychain, so loginBackup is a flat
+	// directory of exports, already resolved by the login backup lookup.
+	return filepath.Clean(loginBackup), nil
 }
 
 // darwinRawSplit splits a path into its parent and final component without
@@ -123,21 +125,58 @@ func darwinRawSplit(path string) (parent, base string) {
 // root is a dictionary, the form security trust-settings-export writes. A
 // backup holding both record files, or a recorded export that fails these
 // checks, is an error.
-func planDarwinAdminTrustRestore(where, loginBackup string) (darwinAdminTrustRestore, error) {
+// darwinAdminTrustBeforeRecordRead runs between the backup directory check
+// and the admin trust record read. Tests replace it to change the backup
+// directory in that window.
+var darwinAdminTrustBeforeRecordRead = func(string) {}
+
+// darwinAdminTrustBeforeExportRead runs just before the recorded admin trust
+// settings export is read. Tests replace it to change the backup directory
+// in that window.
+var darwinAdminTrustBeforeExportRead = func(string) {}
+
+// planDarwinAdminTrustRestore plans the admin trust step. backupDirID is the
+// identity of the backup directory recorded when the login exports were
+// read, or nil to skip the identity check.
+func planDarwinAdminTrustRestore(where, loginBackup string, backupDirID os.FileInfo) (darwinAdminTrustRestore, error) {
 	dir, err := darwinAdminTrustRecordDir(where, loginBackup)
 	if err != nil {
 		return darwinAdminTrustRestore{}, err
 	}
+	// A backup directory that disappeared after the login exports were
+	// read must not be mistaken for a legacy backup, which has neither
+	// record file.
+	if st, err := os.Stat(dir); err != nil {
+		return darwinAdminTrustRestore{}, fmt.Errorf("restore: check backup directory %s: %w", dir, err)
+	} else if !st.IsDir() {
+		return darwinAdminTrustRestore{}, fmt.Errorf("restore: backup directory %s is not a directory", dir)
+	}
+	darwinAdminTrustBeforeRecordRead(dir)
 	state, plist, err := readDarwinAdminTrustBackup(dir)
 	if err != nil {
 		return darwinAdminTrustRestore{}, fmt.Errorf("restore: %w", err)
 	}
 	var data []byte
 	if state == darwinAdminTrustRecorded {
+		darwinAdminTrustBeforeExportRead(plist)
 		data, err = readDarwinAdminTrustExport(plist)
 		if err != nil {
 			return darwinAdminTrustRestore{}, fmt.Errorf("restore: %w", err)
 		}
+	}
+	// Check again after every read from the backup directory: if the
+	// directory disappeared after the first check, both missing record
+	// files look like a legacy backup. If it was replaced, the record or
+	// the recorded export may come from another backup.
+	st, err := os.Stat(dir)
+	if err != nil {
+		return darwinAdminTrustRestore{}, fmt.Errorf("restore: check backup directory %s: %w", dir, err)
+	}
+	if !st.IsDir() {
+		return darwinAdminTrustRestore{}, fmt.Errorf("restore: backup directory %s is not a directory", dir)
+	}
+	if backupDirID != nil && !os.SameFile(backupDirID, st) {
+		return darwinAdminTrustRestore{}, fmt.Errorf("restore: backup directory %s was replaced while restore was reading it", dir)
 	}
 	return darwinAdminTrustRestore{state: state, plist: plist, data: data}, nil
 }

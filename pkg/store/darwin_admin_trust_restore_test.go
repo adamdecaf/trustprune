@@ -62,7 +62,7 @@ func TestPlanDarwinAdminTrustRestore_States(t *testing.T) {
 		plist := filepath.Join(ts, darwinAdminTrustBackupName)
 		writeDarwinRestoreFixture(t, plist, darwinAdminTrustFixture)
 		for _, where := range []string{ts, filepath.Join(ts, "login.keychain")} {
-			plan, err := planDarwinAdminTrustRestore(where, filepath.Join(ts, "login.keychain"))
+			plan, err := planDarwinAdminTrustRestore(where, filepath.Join(ts, "login.keychain"), nil)
 			if err != nil {
 				t.Fatalf("%s: %v", where, err)
 			}
@@ -77,7 +77,7 @@ func TestPlanDarwinAdminTrustRestore_States(t *testing.T) {
 	t.Run("absent", func(t *testing.T) {
 		ts := darwinRestoreFixtureBackup(t)
 		writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustAbsentName), "")
-		plan, err := planDarwinAdminTrustRestore(filepath.Join(ts, "login.keychain"), filepath.Join(ts, "login.keychain"))
+		plan, err := planDarwinAdminTrustRestore(filepath.Join(ts, "login.keychain"), filepath.Join(ts, "login.keychain"), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,7 +90,7 @@ func TestPlanDarwinAdminTrustRestore_States(t *testing.T) {
 	})
 	t.Run("legacy", func(t *testing.T) {
 		ts := darwinRestoreFixtureBackup(t)
-		plan, err := planDarwinAdminTrustRestore(ts, filepath.Join(ts, "login.keychain"))
+		plan, err := planDarwinAdminTrustRestore(ts, filepath.Join(ts, "login.keychain"), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +103,7 @@ func TestPlanDarwinAdminTrustRestore_States(t *testing.T) {
 	})
 	t.Run("flat directory", func(t *testing.T) {
 		flat := t.TempDir()
-		plan, err := planDarwinAdminTrustRestore(flat, flat)
+		plan, err := planDarwinAdminTrustRestore(flat, flat, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +145,7 @@ func TestPlanDarwinAdminTrustRestore_RejectsBadRecords(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ts := darwinRestoreFixtureBackup(t)
 			tc.setup(t, ts)
-			_, err := planDarwinAdminTrustRestore(ts, filepath.Join(ts, "login.keychain"))
+			_, err := planDarwinAdminTrustRestore(ts, filepath.Join(ts, "login.keychain"), nil)
 			if err == nil {
 				t.Fatal("expected an error")
 			}
@@ -170,7 +170,7 @@ func TestPlanDarwinAdminTrustRestore_UnreadableExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(plist, 0o600) })
-	if _, err := planDarwinAdminTrustRestore(ts, filepath.Join(ts, "login.keychain")); err == nil {
+	if _, err := planDarwinAdminTrustRestore(ts, filepath.Join(ts, "login.keychain"), nil); err == nil {
 		t.Fatal("expected an error for an unreadable export")
 	}
 }
@@ -292,7 +292,7 @@ func TestPlanDarwinAdminTrustRestore_SymlinkedLoginKeychain(t *testing.T) {
 			tc.setup(t, ts)
 			alias := filepath.Join(t.TempDir(), "alias")
 			darwinRestoreSymlink(t, filepath.Join(ts, "login.keychain"), alias)
-			plan, err := planDarwinAdminTrustRestore(alias, alias)
+			plan, err := planDarwinAdminTrustRestore(alias, alias, nil)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err=%v, want error mentioning %q", err, tc.wantErr)
@@ -466,7 +466,7 @@ func TestPlanDarwinAdminTrustRestore_LoginKeychainSymlink(t *testing.T) {
 			darwinRestoreSymlink(t, dest, link)
 
 			plan := func() (darwinAdminTrustRestore, error) {
-				return planDarwinAdminTrustRestore(link, link)
+				return planDarwinAdminTrustRestore(link, link, nil)
 			}
 			got, err := plan()
 			if err != nil || got.state != darwinAdminTrustNotRecorded {
@@ -533,7 +533,7 @@ func TestPlanDarwinAdminTrustRestore_SymlinkThenDotDot(t *testing.T) {
 		{"alternate name after symlink and ..", root + sep + "alias" + sep + ".." + sep + "other"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			plan, err := planDarwinAdminTrustRestore(tc.path, tc.path)
+			plan, err := planDarwinAdminTrustRestore(tc.path, tc.path, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -566,7 +566,7 @@ func TestDarwinAdminTrustRestoreApply_RecordedUsesValidatedBytes(t *testing.T) {
 			ts := darwinRestoreFixtureBackup(t)
 			plist := filepath.Join(ts, darwinAdminTrustBackupName)
 			writeDarwinRestoreFixture(t, plist, darwinAdminTrustFixture)
-			plan, err := planDarwinAdminTrustRestore(ts, filepath.Join(ts, "login.keychain"))
+			plan, err := planDarwinAdminTrustRestore(ts, filepath.Join(ts, "login.keychain"), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
