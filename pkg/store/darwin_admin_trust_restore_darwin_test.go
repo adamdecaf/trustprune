@@ -126,7 +126,7 @@ func TestDarwinRestore_AdminTrustStates(t *testing.T) {
 				if len(st.imports.paths) != tc.wantImports || st.legacy != tc.wantLegacy {
 					t.Fatalf("imports=%v legacy=%d, want %d imports and legacy=%d", st.imports.paths, st.legacy, tc.wantImports, tc.wantLegacy)
 				}
-				if len(st.loginDirs) != 1 || st.loginDirs[0] != filepath.Join(ts, "login.keychain") {
+				if len(st.loginDirs) != 1 || st.loginDirs[0] != darwinRestoreRealPath(t, filepath.Join(ts, "login.keychain")) {
 					t.Fatalf("login restore dirs=%v", st.loginDirs)
 				}
 				switch tc.name {
@@ -413,5 +413,51 @@ func TestDarwinRestore_LoginExportsUsePreflightSnapshot(t *testing.T) {
 				t.Fatalf("added %v, want only the export %s read during preflight", added, kept)
 			}
 		})
+	}
+}
+
+// TestDarwinRestore_ParentAliasRetargetedDuringPreflight checks that the
+// login keychain exports and the admin trust settings record come from the
+// same backup when the restore path is <alias>/login.keychain and alias is
+// retargeted from backup A to backup B after the login exports are read and
+// before the admin trust record is planned.
+func TestDarwinRestore_ParentAliasRetargetedDuringPreflight(t *testing.T) {
+	setDarwinHome(t)
+	root := t.TempDir()
+	a := filepath.Join(root, "a", "trustprune-backup-20261226T000000Z")
+	b := filepath.Join(root, "b", "trustprune-backup-20261225T000000Z")
+	for _, ts := range []string{a, b} {
+		if err := os.MkdirAll(filepath.Join(ts, "login.keychain"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	certA := writeDarwinBackupCert(t, filepath.Join(a, "login.keychain"))
+	writeDarwinBackupCert(t, filepath.Join(b, "login.keychain"))
+	writeDarwinRestoreFixture(t, filepath.Join(a, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+	writeDarwinRestoreFixture(t, filepath.Join(b, darwinAdminTrustAbsentName), "")
+	alias := filepath.Join(root, "alias")
+	darwinRestoreSymlink(t, filepath.Dir(a), alias)
+
+	where := filepath.Join(alias, filepath.Base(a), "login.keychain")
+	loginBackup, exports, err := resolveDarwinLoginBackup(where)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(exports) != 1 || strings.TrimSuffix(exports[0].name, ".crt") != certA {
+		t.Fatalf("exports=%v, want the export from backup A", exports)
+	}
+
+	// Retarget the alias to backup B before admin trust planning.
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	darwinRestoreSymlink(t, filepath.Dir(b), alias)
+
+	plan, err := planDarwinAdminTrustRestore(where, loginBackup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.state != darwinAdminTrustRecorded || string(plan.data) != darwinAdminTrustFixture {
+		t.Fatalf("state=%d, want the recorded export from backup A", plan.state)
 	}
 }

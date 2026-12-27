@@ -884,9 +884,41 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, error)
 		return "", nil, err
 	}
 	if ok {
-		return where, exports, nil
+		// Return a path that no longer depends on a symlink in where, so
+		// the admin trust record lookup that follows reads the backup the
+		// login exports came from even if such a symlink is retargeted
+		// between the two preflight steps.
+		pinned, err := pinDarwinLoginBackupDir(where)
+		if err != nil {
+			return "", nil, err
+		}
+		return pinned, exports, nil
 	}
 	return "", nil, fmt.Errorf("restore: no certificate backups found in %s", where)
+}
+
+// pinDarwinLoginBackupDir returns the login keychain export directory where
+// with symlinks resolved, except that a directory named login.keychain is
+// not resolved itself: its parent is resolved instead, so the admin trust
+// record stays in <timestamp> even when <timestamp>/login.keychain is a
+// symlink to a directory with another name or to another backup.
+func pinDarwinLoginBackupDir(where string) (string, error) {
+	parent, base := darwinRawSplit(where)
+	if base == "login.keychain" {
+		if parent == "" {
+			parent = "."
+		}
+		real, err := filepath.EvalSymlinks(parent)
+		if err != nil {
+			return "", fmt.Errorf("restore: error resolving backup path %s, err=%w", parent, err)
+		}
+		return filepath.Join(real, "login.keychain"), nil
+	}
+	real, err := filepath.EvalSymlinks(where)
+	if err != nil {
+		return "", fmt.Errorf("restore: error resolving backup path %s, err=%w", where, err)
+	}
+	return real, nil
 }
 
 // darwinBackupCertFingerprint maps a backup export filename to the SHA-256
