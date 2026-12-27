@@ -17,6 +17,7 @@ package store
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -41,12 +42,18 @@ type darwinAdminTrustRestore struct {
 // found for it. The record sits in the backup timestamp directory, next to
 // login.keychain/. When the restore path is the login.keychain directory
 // itself, the record is in its parent.
-func darwinAdminTrustRecordDir(where, loginBackup string) string {
-	loginBackup = filepath.Clean(loginBackup)
-	if filepath.Base(loginBackup) == "login.keychain" {
-		return filepath.Dir(loginBackup)
+func darwinAdminTrustRecordDir(where, loginBackup string) (string, error) {
+	// Resolve symlinks first, so a restore path that is a symlink under
+	// another name to a timestamp directory's login.keychain still finds
+	// the record in the real timestamp directory.
+	real, err := filepath.EvalSymlinks(loginBackup)
+	if err != nil {
+		return "", fmt.Errorf("restore: resolve login keychain backup %s: %w", loginBackup, err)
 	}
-	return filepath.Clean(where)
+	if filepath.Base(real) == "login.keychain" {
+		return filepath.Dir(real), nil
+	}
+	return filepath.Clean(where), nil
 }
 
 // planDarwinAdminTrustRestore reads and checks the admin trust settings
@@ -59,7 +66,10 @@ func darwinAdminTrustRecordDir(where, loginBackup string) string {
 // backup holding both record files, or a recorded export that fails these
 // checks, is an error.
 func planDarwinAdminTrustRestore(where, loginBackup string) (darwinAdminTrustRestore, error) {
-	dir := darwinAdminTrustRecordDir(where, loginBackup)
+	dir, err := darwinAdminTrustRecordDir(where, loginBackup)
+	if err != nil {
+		return darwinAdminTrustRestore{}, err
+	}
 	state, plist, err := readDarwinAdminTrustBackup(dir)
 	if err != nil {
 		return darwinAdminTrustRestore{}, fmt.Errorf("restore: %w", err)
@@ -88,37 +98,250 @@ func checkDarwinAdminTrustExport(path string) error {
 	return nil
 }
 
-// checkDarwinTrustSettingsPlist checks that data is a binary property list,
-// or an XML property list whose root element is a dictionary with matching
-// opening and closing tags. security checks the contents on import.
+// checkDarwinTrustSettingsPlist checks that data is a binary or XML property
+// list whose top-level object is a dictionary, the form security
+// trust-settings-export writes. security checks the contents on import.
 func checkDarwinTrustSettingsPlist(data []byte) error {
 	if bytes.HasPrefix(data, []byte("bplist00")) {
-		return nil
+		return checkDarwinBinaryPlistDict(data)
 	}
-	text := string(data)
-	i := strings.Index(text, "<plist")
-	if i < 0 {
-		return errors.New("no <plist> element")
+	return checkDarwinXMLPlistDict(data)
+}
+
+// Binary property list layout, from Apple's CFBinaryPList.c: an 8-byte
+// header "bplist00", the objects, an offset table with one entry per
+// object, and a 32-byte trailer.
+const (
+	darwinBinaryPlistHeaderLen  = 8
+	darwinBinaryPlistTrailerLen = 32
+)
+
+// checkDarwinBinaryPlistDict checks the trailer of a binary property list,
+// the bounds of its offset table, and that its top object is a dictionary.
+func checkDarwinBinaryPlistDict(data []byte) error {
+	if len(data) < darwinBinaryPlistHeaderLen+darwinBinaryPlistTrailerLen {
+		return errors.New("truncated binary property list")
 	}
-	rest := text[i:]
-	j := strings.Index(rest, ">")
-	if j < 0 {
-		return errors.New("unterminated <plist> tag")
+	trailer := data[len(data)-darwinBinaryPlistTrailerLen:]
+	offsetIntSize := int(trailer[6])
+	objectRefSize := int(trailer[7])
+	numObjects := binary.BigEndian.Uint64(trailer[8:16])
+	topObject := binary.BigEndian.Uint64(trailer[16:24])
+	tableOffset := binary.BigEndian.Uint64(trailer[24:32])
+	if offsetIntSize < 1 || offsetIntSize > 8 || objectRefSize < 1 || objectRefSize > 8 {
+		return errors.New("invalid binary property list trailer")
 	}
-	rest = strings.TrimSpace(rest[j+1:])
-	if !strings.HasPrefix(rest, "<dict") {
-		return errors.New("root element is not <dict>")
+	if numObjects == 0 || topObject >= numObjects {
+		return errors.New("invalid binary property list object count")
 	}
-	if strings.Count(text, "<dict>")+strings.Count(text, "<dict/>") != strings.Count(text, "</dict>")+strings.Count(text, "<dict/>") {
-		return errors.New("unbalanced <dict> tags")
+	tableLen := uint64(len(data)) - darwinBinaryPlistTrailerLen
+	if tableOffset < darwinBinaryPlistHeaderLen || tableOffset >= tableLen {
+		return errors.New("binary property list offset table is out of bounds")
 	}
-	if !strings.Contains(rest, "</dict>") && !strings.Contains(rest, "<dict/>") {
-		return errors.New("missing </dict>")
+	if numObjects > (tableLen-tableOffset)/uint64(offsetIntSize) ||
+		tableOffset+numObjects*uint64(offsetIntSize) != tableLen {
+		return errors.New("binary property list offset table does not match its trailer")
 	}
-	if !strings.Contains(rest, "</plist>") {
-		return errors.New("missing </plist>")
+	entry := tableOffset + topObject*uint64(offsetIntSize)
+	top := darwinBinaryPlistUint(data[entry : entry+uint64(offsetIntSize)])
+	if top < darwinBinaryPlistHeaderLen || top >= tableOffset {
+		return errors.New("binary property list top object is out of bounds")
+	}
+	// The high nibble of an object marker is its type; 0xd is a dictionary.
+	if data[top]>>4 != 0x0d {
+		return errors.New("binary property list top object is not a dictionary")
 	}
 	return nil
+}
+
+// darwinBinaryPlistUint reads a big-endian unsigned integer of 1 to 8 bytes.
+func darwinBinaryPlistUint(b []byte) uint64 {
+	var v uint64
+	for _, c := range b {
+		v = v<<8 | uint64(c)
+	}
+	return v
+}
+
+// checkDarwinXMLPlistDict checks that data is a well-formed XML document
+// whose root element is <plist> containing exactly one element, a <dict>.
+// It scans tags directly rather than decoding the document.
+func checkDarwinXMLPlistDict(data []byte) error {
+	text := string(bytes.TrimPrefix(data, []byte("ï»¿")))
+	var stack []string
+	plistClosed := false
+	plistChildren := 0
+	i := 0
+	for i < len(text) {
+		lt := strings.IndexByte(text[i:], '<')
+		if lt < 0 {
+			if err := checkDarwinXMLText(text[i:], len(stack) == 0); err != nil {
+				return err
+			}
+			break
+		}
+		if err := checkDarwinXMLText(text[i:i+lt], len(stack) == 0); err != nil {
+			return err
+		}
+		i += lt
+		rest := text[i:]
+		switch {
+		case strings.HasPrefix(rest, "<!--"):
+			end := strings.Index(rest[4:], "-->")
+			if end < 0 {
+				return errors.New("unterminated XML comment")
+			}
+			i += 4 + end + 3
+			continue
+		case strings.HasPrefix(rest, "<![CDATA["):
+			if len(stack) == 0 {
+				return errors.New("CDATA outside the root element")
+			}
+			end := strings.Index(rest[9:], "]]>")
+			if end < 0 {
+				return errors.New("unterminated CDATA section")
+			}
+			i += 9 + end + 3
+			continue
+		case strings.HasPrefix(rest, "<?"):
+			end := strings.Index(rest[2:], "?>")
+			if end < 0 {
+				return errors.New("unterminated XML processing instruction")
+			}
+			i += 2 + end + 2
+			continue
+		case strings.HasPrefix(rest, "<!"):
+			end, err := darwinXMLDeclEnd(rest)
+			if err != nil {
+				return err
+			}
+			i += end
+			continue
+		}
+
+		end, err := darwinXMLTagEnd(rest)
+		if err != nil {
+			return err
+		}
+		tag := rest[1:end]
+		i += end + 1
+		if strings.HasPrefix(tag, "/") {
+			name := strings.TrimSpace(tag[1:])
+			if len(stack) == 0 || stack[len(stack)-1] != name {
+				return fmt.Errorf("unexpected closing tag </%s>", name)
+			}
+			stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
+				plistClosed = true
+			}
+			continue
+		}
+		selfClosing := strings.HasSuffix(strings.TrimSpace(tag), "/")
+		name := darwinXMLTagName(tag)
+		if name == "" {
+			return errors.New("XML tag without a name")
+		}
+		if len(stack) == 0 {
+			if plistClosed || name != "plist" {
+				return errors.New("root element is not a single <plist>")
+			}
+			if selfClosing {
+				return errors.New("empty <plist> element")
+			}
+		} else if len(stack) == 1 {
+			plistChildren++
+			if plistChildren > 1 {
+				return errors.New("<plist> has more than one element")
+			}
+			if name != "dict" {
+				return fmt.Errorf("root element is <%s>, not <dict>", name)
+			}
+		}
+		if !selfClosing {
+			stack = append(stack, name)
+		}
+	}
+	if len(stack) != 0 {
+		return fmt.Errorf("unclosed <%s> element", stack[len(stack)-1])
+	}
+	if !plistClosed {
+		return errors.New("no <plist> element")
+	}
+	if plistChildren == 0 {
+		return errors.New("empty <plist> element")
+	}
+	return nil
+}
+
+// checkDarwinXMLText rejects text outside the root element, other than
+// whitespace.
+func checkDarwinXMLText(text string, outside bool) error {
+	if outside && strings.TrimSpace(text) != "" {
+		return errors.New("text outside the root element")
+	}
+	return nil
+}
+
+// darwinXMLTagEnd returns the index of the > that ends the tag at the start
+// of s, skipping > inside quoted attribute values.
+func darwinXMLTagEnd(s string) (int, error) {
+	var quote byte
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '<':
+			return 0, errors.New("unexpected < in XML tag")
+		case c == '>':
+			return i, nil
+		}
+	}
+	return 0, errors.New("unterminated XML tag")
+}
+
+// darwinXMLDeclEnd returns the length of the <!DOCTYPE ...> declaration at
+// the start of s, skipping an internal subset in brackets.
+func darwinXMLDeclEnd(s string) (int, error) {
+	var quote byte
+	depth := 0
+	for i := 2; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '[':
+			depth++
+		case c == ']':
+			if depth > 0 {
+				depth--
+			}
+		case c == '>' && depth == 0:
+			return i + 1, nil
+		}
+	}
+	return 0, errors.New("unterminated XML declaration")
+}
+
+// darwinXMLTagName returns the element name at the start of a tag's
+// contents.
+func darwinXMLTagName(tag string) string {
+	tag = strings.TrimSpace(tag)
+	end := strings.IndexFunc(tag, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '\r' || r == '\n' || r == '/'
+	})
+	if end < 0 {
+		return tag
+	}
+	return tag[:end]
 }
 
 // dryRunDetail describes the admin trust settings step of a restore dry-run.

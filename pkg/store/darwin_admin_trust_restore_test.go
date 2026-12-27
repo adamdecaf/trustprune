@@ -16,6 +16,7 @@
 package store
 
 import (
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -234,4 +235,112 @@ func TestDarwinAdminTrustRestoreApply(t *testing.T) {
 			t.Fatalf("err=%v, want import failure with security output", err)
 		}
 	})
+}
+
+func darwinRestoreSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create a symlink on Windows: %v", err)
+		}
+		t.Fatal(err)
+	}
+}
+
+// TestPlanDarwinAdminTrustRestore_SymlinkedLoginKeychain checks that a
+// restore path that is a symlink under another name to a timestamp
+// backup's login.keychain directory finds the admin trust settings record
+// in the real timestamp directory.
+func TestPlanDarwinAdminTrustRestore_SymlinkedLoginKeychain(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		setup   func(t *testing.T, ts string)
+		want    darwinAdminTrustState
+		wantErr string
+	}{
+		{"recorded", func(t *testing.T, ts string) {
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+		}, darwinAdminTrustRecorded, ""},
+		{"absent", func(t *testing.T, ts string) {
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustAbsentName), "")
+		}, darwinAdminTrustAbsent, ""},
+		{"both files", func(t *testing.T, ts string) {
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustAbsentName), "")
+		}, 0, "both"},
+		{"invalid export", func(t *testing.T, ts string) {
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), "not a property list")
+		}, 0, "not a valid trust settings property list"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := darwinRestoreFixtureBackup(t)
+			tc.setup(t, ts)
+			alias := filepath.Join(t.TempDir(), "alias")
+			darwinRestoreSymlink(t, filepath.Join(ts, "login.keychain"), alias)
+			plan, err := planDarwinAdminTrustRestore(alias, alias)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err=%v, want error mentioning %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.state != tc.want {
+				t.Fatalf("state=%d, want %d", plan.state, tc.want)
+			}
+			if tc.want == darwinAdminTrustRecorded && plan.plist != filepath.Join(ts, darwinAdminTrustBackupName) {
+				t.Fatalf("plist=%q, want the record in %s", plan.plist, ts)
+			}
+		})
+	}
+}
+
+func darwinBinaryPlistFixture(t *testing.T, hexData string) []byte {
+	t.Helper()
+	data, err := hex.DecodeString(hexData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestCheckDarwinTrustSettingsPlist(t *testing.T) {
+	// Written by Python plistlib in binary format.
+	binaryDict := "62706c6973743030d20102030b5974727573744c6973745c747275737456657273696f6ed104055f102830313233343536373839414243444546303132333435363738394142434445463031323334353637d106075d747275737453657474696e6773a108d1090a5f10176b536563547275737453657474696e6773526573756c7410031001080d172427525563656882840000000000000101000000000000000c00000000000000000000000000000086"
+	binaryEmptyDict := "62706c6973743030d2010203045974727573744c6973745c747275737456657273696f6ed01001080d1724250000000000000101000000000000000500000000000000000000000000000027"
+	binaryArray := "62706c6973743030a2010210011002080b0d000000000000010100000000000000030000000000000000000000000000000f"
+	full := darwinBinaryPlistFixture(t, binaryDict)
+
+	for _, tc := range []struct {
+		name string
+		data []byte
+		ok   bool
+	}{
+		{"xml fixture", []byte(darwinAdminTrustFixture), true},
+		{"empty xml dict", []byte(`<?xml version="1.0"?><plist version="1.0"><dict/></plist>`), true},
+		{"xml with comment", []byte(`<plist version="1.0"><!-- c --><dict><key>a</key><string>x > y</string></dict></plist>`), true},
+		{"binary dict", full, true},
+		{"binary empty dict", darwinBinaryPlistFixture(t, binaryEmptyDict), true},
+		{"bare bplist00", []byte("bplist00"), false},
+		{"truncated binary", full[:len(full)-10], false},
+		{"binary without trailer", full[:len(full)-32], false},
+		{"binary array root", darwinBinaryPlistFixture(t, binaryArray), false},
+		{"mismatched xml", []byte(`<plist><dict><array></dict></plist>`), false},
+		{"truncated xml", []byte(darwinAdminTrustFixture[:len(darwinAdminTrustFixture)/2]), false},
+		{"xml array root", []byte(`<plist version="1.0"><array/></plist>`), false},
+		{"xml two roots", []byte(`<plist><dict/></plist><plist><dict/></plist>`), false},
+		{"text", []byte("not a property list"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkDarwinTrustSettingsPlist(tc.data)
+			if tc.ok && err != nil {
+				t.Fatalf("rejected valid property list: %v", err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatal("accepted invalid property list")
+			}
+		})
+	}
 }
