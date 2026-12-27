@@ -375,6 +375,19 @@ func TestCheckDarwinTrustSettingsPlist(t *testing.T) {
 		{"xml attribute without value", []byte(`<plist foo><dict/></plist>`), false},
 		{"xml attribute without leading whitespace", []byte(`<plist version="1.0"foo="x"><dict/></plist>`), false},
 		{"xml trailing garbage in tag", []byte(`<plist version="1.0" x><dict/></plist>`), false},
+		{"xml unpaired key", []byte(`<plist><dict><key>a</key></dict></plist>`), false},
+		{"xml value without key", []byte(`<plist><dict><string>a</string></dict></plist>`), false},
+		{"xml unknown element in dict", []byte(`<plist><dict><key>a</key><foo/></dict></plist>`), false},
+		{"xml unknown element in array", []byte(`<plist><dict><key>a</key><array><foo/></array></dict></plist>`), false},
+		{"xml stray text in dict", []byte(`<plist><dict>stray</dict></plist>`), false},
+		{"xml stray text in array", []byte(`<plist><dict><key>a</key><array>stray</array></dict></plist>`), false},
+		{"xml key in array", []byte(`<plist><dict><key>a</key><array><key>b</key></array></dict></plist>`), false},
+		{"xml nested dict with unpaired key", []byte(`<plist><dict><key>a</key><dict><key>b</key></dict></dict></plist>`), false},
+		{"xml nested array with unknown element", []byte(`<plist><dict><key>a</key><array><array><foo/></array></array></dict></plist>`), false},
+		{"xml element inside string", []byte(`<plist><dict><key>a</key><string><b/></string></dict></plist>`), false},
+		{"xml text inside true", []byte(`<plist><dict><key>a</key><true>x</true></dict></plist>`), false},
+		{"xml repeated attribute", []byte(`<plist version="1" version="2"><dict/></plist>`), false},
+		{"xml nested containers", []byte(`<plist version="1.0"><dict><key>a</key><array><dict><key>b</key><true/><key>f</key><false></false><key>i</key><integer>3</integer></dict><string>x</string></array><key>c</key><data>AAAA</data></dict></plist>`), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := checkDarwinTrustSettingsPlist(tc.data)
@@ -477,6 +490,52 @@ func TestPlanDarwinAdminTrustRestore_LoginKeychainSymlink(t *testing.T) {
 			got, err = plan()
 			if err != nil || got.state != darwinAdminTrustAbsent {
 				t.Fatalf("absent: state=%d err=%v, want absent", got.state, err)
+			}
+		})
+	}
+}
+
+// TestPlanDarwinAdminTrustRestore_SymlinkThenDotDot checks that a restore
+// path with ".." after a symlink is resolved by the filesystem, so the
+// admin trust settings record is read from the directory the path really
+// names.
+func TestPlanDarwinAdminTrustRestore_SymlinkThenDotDot(t *testing.T) {
+	// root/
+	//   admin-trust-settings.absent      (must not be read)
+	//   alias -> real/inner
+	//   real/
+	//     admin-trust-settings.plist
+	//     inner/
+	//     login.keychain/
+	//     other -> real/login.keychain
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	for _, d := range []string{filepath.Join(real, "inner"), filepath.Join(real, "login.keychain")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plist := filepath.Join(real, darwinAdminTrustBackupName)
+	writeDarwinRestoreFixture(t, plist, darwinAdminTrustFixture)
+	writeDarwinRestoreFixture(t, filepath.Join(root, darwinAdminTrustAbsentName), "")
+	darwinRestoreSymlink(t, filepath.Join("real", "inner"), filepath.Join(root, "alias"))
+	darwinRestoreSymlink(t, "login.keychain", filepath.Join(real, "other"))
+
+	sep := string(filepath.Separator)
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"login.keychain after symlink and ..", root + sep + "alias" + sep + ".." + sep + "login.keychain"},
+		{"alternate name after symlink and ..", root + sep + "alias" + sep + ".." + sep + "other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan, err := planDarwinAdminTrustRestore(tc.path, tc.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.state != darwinAdminTrustRecorded || plan.plist != darwinRestoreRealPath(t, plist) {
+				t.Fatalf("state=%d plist=%q, want recorded %q", plan.state, plan.plist, plist)
 			}
 		})
 	}

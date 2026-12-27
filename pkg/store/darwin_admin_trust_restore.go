@@ -44,13 +44,18 @@ type darwinAdminTrustRestore struct {
 // login.keychain/. When the restore path is the login.keychain directory
 // itself, the record is in its parent.
 func darwinAdminTrustRecordDir(where, loginBackup string) (string, error) {
-	cleaned := filepath.Clean(loginBackup)
-	if filepath.Base(cleaned) == "login.keychain" {
+	// Split the raw path, without filepath.Clean, so a ".." after a
+	// symlink is resolved by the filesystem rather than collapsed
+	// lexically.
+	parent, base := darwinRawSplit(loginBackup)
+	if base == "login.keychain" {
 		// The supplied path is named login.keychain, so the record is in
 		// its parent, even when login.keychain itself is a symlink to a
 		// directory with another name or to another backup's
 		// login.keychain. Resolve the parent, not the symlink.
-		parent := filepath.Dir(cleaned)
+		if parent == "" {
+			parent = "."
+		}
 		real, err := filepath.EvalSymlinks(parent)
 		if err != nil {
 			return "", fmt.Errorf("restore: resolve backup directory %s: %w", parent, err)
@@ -60,7 +65,7 @@ func darwinAdminTrustRecordDir(where, loginBackup string) (string, error) {
 	// A restore path with another name may be a symlink to a timestamp
 	// directory's login.keychain. Resolve it so the record is read from
 	// the real timestamp directory.
-	real, err := filepath.EvalSymlinks(cleaned)
+	real, err := filepath.EvalSymlinks(loginBackup)
 	if err != nil {
 		return "", fmt.Errorf("restore: resolve login keychain backup %s: %w", loginBackup, err)
 	}
@@ -68,6 +73,40 @@ func darwinAdminTrustRecordDir(where, loginBackup string) (string, error) {
 		return filepath.Dir(real), nil
 	}
 	return filepath.Clean(where), nil
+}
+
+// darwinRawSplit splits a path into its parent and final component without
+// cleaning it, so a ".." after a symlink is left for the filesystem to
+// resolve. Trailing separators are ignored, except on a root such as "/" or
+// "C:\". Both "/" and the OS separator split components. An empty parent
+// means the current directory.
+func darwinRawSplit(path string) (parent, base string) {
+	isSep := func(i int) bool {
+		return path[i] == '/' || path[i] == filepath.Separator
+	}
+	end := len(path)
+	for end > 0 && isSep(end-1) {
+		trimmed := path[:end-1]
+		if trimmed == "" || (len(trimmed) == 2 && trimmed[1] == ':') {
+			break
+		}
+		end--
+	}
+	path = path[:end]
+	last := -1
+	for i := 0; i < len(path); i++ {
+		if isSep(i) {
+			last = i
+		}
+	}
+	if last < 0 {
+		return "", path
+	}
+	parent = path[:last]
+	if parent == "" || (len(parent) == 2 && parent[1] == ':') {
+		parent = path[:last+1]
+	}
+	return parent, path[last+1:]
 }
 
 // planDarwinAdminTrustRestore reads and checks the admin trust settings
@@ -361,23 +400,24 @@ func darwinBinaryPlistUint(b []byte) uint64 {
 }
 
 // checkDarwinXMLPlistDict checks that data is a well-formed XML document
-// whose root element is <plist> containing exactly one element, a <dict>.
-// It scans tags directly rather than decoding the document.
+// whose root element is <plist> containing exactly one element, a <dict>,
+// and that the plist containers are well formed. It scans tags directly
+// rather than decoding the document.
 func checkDarwinXMLPlistDict(data []byte) error {
 	text := string(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
-	var stack []string
+	var stack []*darwinXMLFrame
 	plistClosed := false
 	plistChildren := 0
 	i := 0
 	for i < len(text) {
 		lt := strings.IndexByte(text[i:], '<')
 		if lt < 0 {
-			if err := checkDarwinXMLText(text[i:], len(stack) == 0); err != nil {
+			if err := checkDarwinXMLText(text[i:], stack); err != nil {
 				return err
 			}
 			break
 		}
-		if err := checkDarwinXMLText(text[i:i+lt], len(stack) == 0); err != nil {
+		if err := checkDarwinXMLText(text[i:i+lt], stack); err != nil {
 			return err
 		}
 		i += lt
@@ -397,6 +437,9 @@ func checkDarwinXMLPlistDict(data []byte) error {
 			end := strings.Index(rest[9:], "]]>")
 			if end < 0 {
 				return errors.New("unterminated CDATA section")
+			}
+			if err := checkDarwinXMLContent(rest[9:9+end], stack[len(stack)-1]); err != nil {
+				return err
 			}
 			i += 9 + end + 3
 			continue
@@ -429,8 +472,11 @@ func checkDarwinXMLPlistDict(data []byte) error {
 		}
 		if strings.HasPrefix(tag, "/") {
 			name := strings.TrimSpace(tag[1:])
-			if len(stack) == 0 || stack[len(stack)-1] != name {
+			if len(stack) == 0 || stack[len(stack)-1].name != name {
 				return fmt.Errorf("unexpected closing tag </%s>", name)
+			}
+			if err := stack[len(stack)-1].close(); err != nil {
+				return err
 			}
 			stack = stack[:len(stack)-1]
 			if len(stack) == 0 {
@@ -450,21 +496,34 @@ func checkDarwinXMLPlistDict(data []byte) error {
 			if selfClosing {
 				return errors.New("empty <plist> element")
 			}
-		} else if len(stack) == 1 {
-			plistChildren++
-			if plistChildren > 1 {
-				return errors.New("<plist> has more than one element")
+		} else {
+			parent := stack[len(stack)-1]
+			if len(stack) == 1 {
+				plistChildren++
+				if plistChildren > 1 {
+					return errors.New("<plist> has more than one element")
+				}
+				if name != "dict" {
+					return fmt.Errorf("root element is <%s>, not <dict>", name)
+				}
+			} else if err := parent.addChild(name); err != nil {
+				return err
 			}
-			if name != "dict" {
-				return fmt.Errorf("root element is <%s>, not <dict>", name)
+			if len(stack) >= maxDarwinXMLPlistDepth {
+				return errors.New("XML property list is nested too deeply")
 			}
 		}
-		if !selfClosing {
-			stack = append(stack, name)
+		frame := &darwinXMLFrame{name: name, expectKey: true}
+		if selfClosing {
+			if err := frame.close(); err != nil {
+				return err
+			}
+		} else {
+			stack = append(stack, frame)
 		}
 	}
 	if len(stack) != 0 {
-		return fmt.Errorf("unclosed <%s> element", stack[len(stack)-1])
+		return fmt.Errorf("unclosed <%s> element", stack[len(stack)-1].name)
 	}
 	if !plistClosed {
 		return errors.New("no <plist> element")
@@ -475,16 +534,92 @@ func checkDarwinXMLPlistDict(data []byte) error {
 	return nil
 }
 
-// checkDarwinXMLText rejects text outside the root element, other than
-// whitespace.
-func checkDarwinXMLText(text string, outside bool) error {
-	if outside && strings.TrimSpace(text) != "" {
-		return errors.New("text outside the root element")
+// maxDarwinXMLPlistDepth bounds element nesting in an XML property list.
+const maxDarwinXMLPlistDepth = 128
+
+// darwinXMLFrame is an open element in an XML property list.
+type darwinXMLFrame struct {
+	name string
+	// expectKey is true when a <dict> expects a <key> next, and false when
+	// it expects a value.
+	expectKey bool
+}
+
+func darwinXMLPlistValueElement(name string) bool {
+	switch name {
+	case "dict", "array", "string", "data", "date", "integer", "real", "true", "false":
+		return true
 	}
-	if outside {
+	return false
+}
+
+// addChild checks that a child element named name may appear in the open
+// element f, and updates a <dict>'s key/value alternation.
+func (f *darwinXMLFrame) addChild(name string) error {
+	switch f.name {
+	case "plist":
+		return nil
+	case "dict":
+		if f.expectKey {
+			if name != "key" {
+				return fmt.Errorf("<%s> in <dict> without a preceding <key>", name)
+			}
+			f.expectKey = false
+			return nil
+		}
+		if name == "key" {
+			return errors.New("<key> in <dict> where a value was expected")
+		}
+		if !darwinXMLPlistValueElement(name) {
+			return fmt.Errorf("unknown element <%s> in <dict>", name)
+		}
+		f.expectKey = true
+		return nil
+	case "array":
+		if name == "key" {
+			return errors.New("<key> in <array>")
+		}
+		if !darwinXMLPlistValueElement(name) {
+			return fmt.Errorf("unknown element <%s> in <array>", name)
+		}
 		return nil
 	}
-	return checkDarwinXMLEntities(text)
+	return fmt.Errorf("element <%s> inside <%s>", name, f.name)
+}
+
+// close checks that a container ends in a complete state.
+func (f *darwinXMLFrame) close() error {
+	if f.name == "dict" && !f.expectKey {
+		return errors.New("unpaired <key> in <dict>")
+	}
+	return nil
+}
+
+// checkDarwinXMLContent checks text or CDATA inside the open element f.
+func checkDarwinXMLContent(text string, f *darwinXMLFrame) error {
+	switch f.name {
+	case "plist", "dict", "array", "true", "false":
+		if strings.TrimSpace(text) != "" {
+			return fmt.Errorf("unexpected text inside <%s>", f.name)
+		}
+	}
+	return nil
+}
+
+// checkDarwinXMLText checks text between tags. Outside the root element
+// only whitespace is allowed. Inside, entities must be valid and the text
+// must be allowed in the open element.
+func checkDarwinXMLText(text string, stack []*darwinXMLFrame) error {
+	if len(stack) == 0 {
+		if strings.TrimSpace(text) != "" {
+			return errors.New("text outside the root element")
+		}
+		return nil
+	}
+	if err := checkDarwinXMLEntities(text); err != nil {
+		return err
+	}
+	return checkDarwinXMLContent(text, stack[len(stack)-1])
 }
 
 // checkDarwinXMLEntities checks that every & in s starts &amp;, &lt;,
@@ -551,6 +686,7 @@ func darwinXMLEntityValid(ent string) bool {
 // use valid entity references. Nothing else may appear before the end of
 // the tag, except the / of a self-closing tag.
 func checkDarwinXMLAttributes(tag string) error {
+	seen := make(map[string]struct{})
 	i := 0
 	for i < len(tag) && !darwinXMLSpace(tag[i]) {
 		i++
@@ -581,6 +717,10 @@ func checkDarwinXMLAttributes(tag string) error {
 		if !darwinXMLNameValid(tag[start:i]) {
 			return fmt.Errorf("invalid XML attribute name %q", tag[start:i])
 		}
+		if _, dup := seen[tag[start:i]]; dup {
+			return fmt.Errorf("repeated XML attribute %q", tag[start:i])
+		}
+		seen[tag[start:i]] = struct{}{}
 		for i < len(tag) && darwinXMLSpace(tag[i]) {
 			i++
 		}
