@@ -130,6 +130,11 @@ func darwinRawSplit(path string) (parent, base string) {
 // directory in that window.
 var darwinAdminTrustBeforeRecordRead = func(string) {}
 
+// darwinAdminTrustBeforeExportRead runs just before the recorded admin trust
+// settings export is read. Tests replace it to change the backup directory
+// in that window.
+var darwinAdminTrustBeforeExportRead = func(string) {}
+
 // planDarwinAdminTrustRestore plans the admin trust step. backupDirID is the
 // identity of the backup directory recorded when the login exports were
 // read, or nil to skip the identity check.
@@ -151,9 +156,18 @@ func planDarwinAdminTrustRestore(where, loginBackup string, backupDirID os.FileI
 	if err != nil {
 		return darwinAdminTrustRestore{}, fmt.Errorf("restore: %w", err)
 	}
-	// Check again after the record read: if the directory disappeared
-	// after the first check, both missing record files look like a legacy
-	// backup. If it was replaced, the record may come from another backup.
+	var data []byte
+	if state == darwinAdminTrustRecorded {
+		darwinAdminTrustBeforeExportRead(plist)
+		data, err = readDarwinAdminTrustExport(plist)
+		if err != nil {
+			return darwinAdminTrustRestore{}, fmt.Errorf("restore: %w", err)
+		}
+	}
+	// Check again after every read from the backup directory: if the
+	// directory disappeared after the first check, both missing record
+	// files look like a legacy backup. If it was replaced, the record or
+	// the recorded export may come from another backup.
 	st, err := os.Stat(dir)
 	if err != nil {
 		return darwinAdminTrustRestore{}, fmt.Errorf("restore: check backup directory %s: %w", dir, err)
@@ -163,13 +177,6 @@ func planDarwinAdminTrustRestore(where, loginBackup string, backupDirID os.FileI
 	}
 	if backupDirID != nil && !os.SameFile(backupDirID, st) {
 		return darwinAdminTrustRestore{}, fmt.Errorf("restore: backup directory %s was replaced while restore was reading it", dir)
-	}
-	var data []byte
-	if state == darwinAdminTrustRecorded {
-		data, err = readDarwinAdminTrustExport(plist)
-		if err != nil {
-			return darwinAdminTrustRestore{}, fmt.Errorf("restore: %w", err)
-		}
 	}
 	return darwinAdminTrustRestore{state: state, plist: plist, data: data}, nil
 }

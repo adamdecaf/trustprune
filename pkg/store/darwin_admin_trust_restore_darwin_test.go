@@ -595,3 +595,37 @@ func TestPlanDarwinAdminTrustRestore_BackupDirReplaced(t *testing.T) {
 		})
 	}
 }
+
+// TestPlanDarwinAdminTrustRestore_BackupDirReplacedBeforeExportRead checks
+// that admin trust planning fails when the resolved backup directory is
+// replaced by another backup with a valid recorded export after the record
+// lookup and just before the recorded export bytes are read.
+func TestPlanDarwinAdminTrustRestore_BackupDirReplacedBeforeExportRead(t *testing.T) {
+	root := t.TempDir()
+	ts := filepath.Join(root, "trustprune-backup-20261226T000000Z")
+	if err := os.MkdirAll(filepath.Join(ts, "login.keychain"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+	loginBackup, _, id, err := resolveDarwinLoginBackup(ts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	orig := darwinAdminTrustBeforeExportRead
+	darwinAdminTrustBeforeExportRead = func(string) {
+		if err := os.Rename(ts, filepath.Join(root, "moved")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(ts, "login.keychain"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), darwinEmptyAdminTrustSettings)
+	}
+	t.Cleanup(func() { darwinAdminTrustBeforeExportRead = orig })
+
+	plan, err := planDarwinAdminTrustRestore(ts, loginBackup, id)
+	if err == nil || !strings.Contains(err.Error(), "was replaced") {
+		t.Fatalf("plan state=%d err=%v, want an error that the backup directory was replaced", plan.state, err)
+	}
+}
