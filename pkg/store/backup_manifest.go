@@ -941,6 +941,13 @@ func sourceRecordFor(backup string, id BackupIdentity) sourceRecord {
 	return recordDisagrees
 }
 
+// backupReuseChecker is implemented by stores that need more than a matching
+// manifest before an existing backup is reused. The darwin store requires
+// the backup to have recorded the admin trust settings.
+type backupReuseChecker interface {
+	backupReusable(backup string) bool
+}
+
 // LatestBackupMatches reports whether the newest backup of the store id names
 // has a manifest for id with hash. Backups known to belong to another store
 // (another NSS profile, another certifi bundle) are passed over, so
@@ -965,7 +972,13 @@ func LatestBackupMatches(s Saver, id BackupIdentity, hash string) (latest string
 		// source record, if any, agrees. A manifest naming id on a copy
 		// whose record names another store is a conflict, so the backup
 		// decides with no match, like one of unknown origin.
-		return e.path, e.owned(id) && e.manifest.ContentHash == hash, nil
+		match := e.owned(id) && e.manifest.ContentHash == hash
+		if match {
+			if rc, ok := s.(backupReuseChecker); ok && !rc.backupReusable(e.path) {
+				match = false
+			}
+		}
+		return e.path, match, nil
 	}
 	return "", false, nil
 }

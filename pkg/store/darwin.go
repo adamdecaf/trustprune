@@ -82,6 +82,20 @@ func platform() Store {
 	return darwinStore{}
 }
 
+// darwinAdminTrustExport runs security trust-settings-export -d to write the
+// admin trust settings to path. Tests replace this so they do not read the
+// live admin trust settings.
+var darwinAdminTrustExport = runDarwinAdminTrustExport
+
+func runDarwinAdminTrustExport(path string) ([]byte, error) {
+	return exec.Command("/usr/bin/security", "trust-settings-export", "-d", path).CombinedOutput()
+}
+
+// darwinReadLoginCerts reads the certificates stored in the login keychain
+// at the given path. Tests replace this to make the login keychain export
+// fail without depending on how security treats a given file.
+var darwinReadLoginCerts = readInstalledCerts
+
 // darwinAddTrustedCert runs security add-trusted-cert for one certificate
 // file. Tests replace this so they do not touch the login keychain.
 var darwinAddTrustedCert = runDarwinAddTrustedCert
@@ -151,43 +165,73 @@ func (s darwinStore) Backup() error {
 	if err != nil {
 		return fmt.Errorf("backup: error getting backup dir, err=%w", err)
 	}
-	parent, err := mkdirExclusiveTimestamp(root)
+	// Write the backup into a hidden staging directory in the backup
+	// directory, and publish it under its timestamp name only once every
+	// write has succeeded. A backup that fails partway, such as during the
+	// admin trust export, then leaves no timestamp directory that restore
+	// could pick as the newest backup.
+	staging, err := os.MkdirTemp(root, darwinBackupStagingPrefix+"*")
 	if err != nil {
-		return fmt.Errorf("backup: error getting backup dir, err=%w", err)
+		return fmt.Errorf("backup: error creating staging dir, err=%w", err)
+	}
+	published := false
+	defer func() {
+		if !published {
+			os.RemoveAll(staging)
+		}
+	}()
+
+	// Record the admin trust settings, which hold the device-wide
+	// overrides such as the Never Trust settings allowlist writes, next to
+	// the login keychain exports. An admin domain with no settings is
+	// recorded as absent. This happens before the login keychain check, so
+	// a missing login keychain still leaves the settings recorded.
+	if err := saveDarwinAdminTrustBackup(staging, darwinAdminTrustExport); err != nil {
+		return fmt.Errorf("backup: error saving admin trust settings, err=%w", err)
 	}
 
 	// Backup the certificates from the login keychain and export each into a separate file
 	// The backup format looks like this: darwin/$time/$keychain-name/$fingerprint.crt
 	// Files are PEM encoded x509 certificates.
+	_, fname := filepath.Split(loginKeychain)
 	login := loginKeychainFile()
 	if _, err := os.Stat(login); os.IsNotExist(err) {
 		if debug {
 			fmt.Printf("store/darwin: Backup: skipping login keychain as it's missing")
 		}
-		return nil
-	}
-
-	_, fname := filepath.Split(loginKeychain)
-	certs, err := readInstalledCerts(login)
-	if err != nil {
-		return fmt.Errorf("backup: error reading installed certs from %s, err=%w", login, err)
-	}
-	dir, err := getBackupDir(filepath.Join(parent, fname))
-	if err != nil {
-		return fmt.Errorf("backup: error getting backup dir, err=%w", err)
-	}
-
-	// Write each certificate to the underlying fs
-	for i := range certs {
-		fp := certutil.GetHexSHA256Fingerprint(*certs[i])
-		where := filepath.Join(dir, fmt.Sprintf("%s.crt", fp))
-
-		err = certutil.ToFile(where, certs[i:i+1]) // avoid creating a new slice
+		// Keep an empty login.keychain/ directory, which restore accepts as
+		// a backup of zero login certificates. Without it, restore rejects
+		// the backup, and --if-changed --keep 1 could replace a usable
+		// backup with one that cannot be restored.
+		if err := os.Mkdir(filepath.Join(staging, fname), os.ModeDir|backupDirPerms); err != nil {
+			return fmt.Errorf("backup: error creating empty login keychain backup dir, err=%w", err)
+		}
+	} else {
+		certs, err := darwinReadLoginCerts(login)
 		if err != nil {
-			return fmt.Errorf("backup: error writing cert %s to temp file %s, err=%w", certs[i].Subject, where, err)
+			return fmt.Errorf("backup: error reading installed certs from %s, err=%w", login, err)
+		}
+		dir, err := getBackupDir(filepath.Join(staging, fname))
+		if err != nil {
+			return fmt.Errorf("backup: error getting backup dir, err=%w", err)
+		}
+
+		// Write each certificate to the underlying fs
+		for i := range certs {
+			fp := certutil.GetHexSHA256Fingerprint(*certs[i])
+			where := filepath.Join(dir, fmt.Sprintf("%s.crt", fp))
+
+			err = certutil.ToFile(where, certs[i:i+1]) // avoid creating a new slice
+			if err != nil {
+				return fmt.Errorf("backup: error writing cert %s to temp file %s, err=%w", certs[i].Subject, where, err)
+			}
 		}
 	}
 
+	if _, err := publishDarwinBackupDir(root, staging); err != nil {
+		return fmt.Errorf("backup: error publishing backup dir, err=%w", err)
+	}
+	published = true
 	return nil
 }
 
@@ -947,4 +991,13 @@ func darwinPrivilegeError(cmd *exec.Cmd, err error, out []byte) error {
 	}
 	ranSudo := len(cmd.Args) > 0 && filepath.Base(cmd.Args[0]) == "sudo"
 	return file.PrivilegeFailure(file.PrivilegeTarget(systemKeychain), ranSudo, err, string(out))
+}
+
+// backupReusable reports whether an existing darwin backup may be reused by
+// --if-changed and allowlist --backup. A backup that did not record the
+// admin trust settings, such as one written before they were recorded, is
+// not reused, so a fresh backup records them. A backup whose recorded admin
+// trust settings differ from the live ones is not reused either.
+func (s darwinStore) backupReusable(backup string) bool {
+	return darwinAdminTrustBackupReusable(backup, darwinAdminTrustExport)
 }
