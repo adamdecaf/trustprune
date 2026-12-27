@@ -868,6 +868,18 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, os.Fil
 	// login exports, so a replacement between the export read and the
 	// identity capture is detected.
 	selectorID, selectorErr := os.Stat(selector)
+	// A login.keychain child that is a symlink can point into another
+	// backup, so the exports would come from that backup while the admin
+	// trust record comes from this one. Reject it. A login.keychain path
+	// passed directly is still followed, and its parent stays the record
+	// directory.
+	var childID os.FileInfo
+	if lst, err := os.Lstat(login); err == nil {
+		if lst.Mode()&os.ModeSymlink != 0 {
+			return "", nil, nil, fmt.Errorf("restore: login keychain backup %s is a symlink", login)
+		}
+		childID = lst
+	}
 	exports, ok, err := hasCrt(login, true)
 	if err != nil {
 		return "", nil, nil, err
@@ -881,6 +893,16 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, os.Fil
 		// that other backup.
 		if selectorErr != nil {
 			return "", nil, nil, fmt.Errorf("restore: check backup directory %s: %w", selector, selectorErr)
+		}
+		darwinLoginBackupAfterExportRead(login)
+		if childID != nil {
+			lst, err := os.Lstat(login)
+			if err != nil {
+				return "", nil, nil, fmt.Errorf("restore: check login keychain backup %s: %w", login, err)
+			}
+			if lst.Mode()&os.ModeSymlink != 0 || !os.SameFile(childID, lst) {
+				return "", nil, nil, fmt.Errorf("restore: login keychain backup %s was replaced while restore was reading it", login)
+			}
 		}
 		return withDarwinBackupDirIdentity(where, login, exports, selectorID)
 	}
@@ -904,6 +926,7 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, os.Fil
 		return "", nil, nil, err
 	}
 	if ok {
+		darwinLoginBackupAfterExportRead(pinned)
 		return withDarwinBackupDirIdentity(where, pinned, exports, pinnedID)
 	}
 	return "", nil, nil, fmt.Errorf("restore: no certificate backups found in %s", where)
@@ -914,7 +937,6 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, os.Fil
 // exports have just been read. Admin trust planning checks that the
 // directory is still the same one after reading the record.
 func withDarwinBackupDirIdentity(where, loginBackup string, exports []darwinLoginExport, before os.FileInfo) (string, []darwinLoginExport, os.FileInfo, error) {
-	darwinLoginBackupAfterExportRead(loginBackup)
 	id, err := statDarwinBackupRecordDir(where, loginBackup)
 	if err != nil {
 		return "", nil, nil, err

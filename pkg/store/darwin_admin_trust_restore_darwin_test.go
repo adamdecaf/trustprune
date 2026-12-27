@@ -677,3 +677,75 @@ func TestResolveDarwinLoginBackup_BackupDirReplacedAfterExportRead(t *testing.T)
 		})
 	}
 }
+
+// TestResolveDarwinLoginBackup_SymlinkedChildRejected checks that a timestamp
+// backup whose login.keychain child is a symlink to another backup's
+// login.keychain is rejected, while passing that symlinked login.keychain
+// path directly still resolves it and keeps its parent as the record
+// directory.
+func TestResolveDarwinLoginBackup_SymlinkedChildRejected(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "trustprune-backup-20261226T000000Z")
+	b := filepath.Join(root, "trustprune-backup-20261225T000000Z")
+	for _, ts := range []string{a, b} {
+		if err := os.MkdirAll(ts, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(b, "login.keychain"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeDarwinBackupCert(t, filepath.Join(b, "login.keychain"))
+	child := filepath.Join(a, "login.keychain")
+	darwinRestoreSymlink(t, filepath.Join(b, "login.keychain"), child)
+
+	_, _, _, err := resolveDarwinLoginBackup(a)
+	if err == nil || !strings.Contains(err.Error(), child) || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("err=%v, want an error naming the symlinked child %s", err, child)
+	}
+
+	loginBackup, exports, _, err := resolveDarwinLoginBackup(child)
+	if err != nil {
+		t.Fatalf("direct login.keychain symlink: %v", err)
+	}
+	if len(exports) != 1 || loginBackup != child {
+		t.Fatalf("direct login.keychain symlink: loginBackup=%s exports=%d, want %s with one export", loginBackup, len(exports), child)
+	}
+	dir, err := darwinAdminTrustRecordDir(child, loginBackup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != darwinRestoreRealPath(t, a) {
+		t.Fatalf("record dir=%s, want %s", dir, a)
+	}
+}
+
+// TestResolveDarwinLoginBackup_ChildReplacedAfterExportRead checks that
+// reading a timestamp backup fails when its login.keychain child is replaced
+// after the login exports are read and before the backup directory identity
+// is checked again.
+func TestResolveDarwinLoginBackup_ChildReplacedAfterExportRead(t *testing.T) {
+	root := t.TempDir()
+	ts := filepath.Join(root, "trustprune-backup-20261226T000000Z")
+	login := filepath.Join(ts, "login.keychain")
+	if err := os.MkdirAll(login, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeDarwinBackupCert(t, login)
+
+	orig := darwinLoginBackupAfterExportRead
+	darwinLoginBackupAfterExportRead = func(string) {
+		if err := os.Rename(login, filepath.Join(root, "moved-login")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(login, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { darwinLoginBackupAfterExportRead = orig })
+
+	_, _, _, err := resolveDarwinLoginBackup(ts)
+	if err == nil || !strings.Contains(err.Error(), "was replaced") {
+		t.Fatalf("err=%v, want an error that the login keychain backup was replaced", err)
+	}
+}
