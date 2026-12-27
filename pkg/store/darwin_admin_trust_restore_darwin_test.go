@@ -23,6 +23,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -212,6 +213,86 @@ func TestDarwinRestore_NoBackupFailsBeforeWrites(t *testing.T) {
 		}
 		if _, err := os.Lstat(filepath.Join(home, "Library", "trustprune")); !os.IsNotExist(err) {
 			t.Fatalf("dry=%v: backup directory created with no backup: %v", dry, err)
+		}
+	}
+}
+
+// TestDarwinRestore_TimestampDirSymlinkThenDotDot checks that restoring from
+// a timestamp directory path with a symlink followed by "..", such as
+// <root>/alias/.. where alias points to <root>/real/inner, selects the
+// backup in <root>/real for both the login keychain certificates and the
+// admin trust settings, not the backup in <root>.
+func TestDarwinRestore_TimestampDirSymlinkThenDotDot(t *testing.T) {
+	setDarwinHome(t)
+	st := stubDarwinRestoreCalls(t)
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	for _, dir := range []string{filepath.Join(real, "inner"), filepath.Join(real, "login.keychain"), filepath.Join(root, "login.keychain")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeDarwinRestoreFixture(t, filepath.Join(real, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+	writeDarwinRestoreFixture(t, filepath.Join(root, darwinAdminTrustAbsentName), "")
+	if err := os.Symlink(filepath.Join("real", "inner"), filepath.Join(root, "alias")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create a symlink on Windows: %v", err)
+		}
+		t.Fatal(err)
+	}
+
+	for _, where := range []string{root + "/alias/..", root + "/alias/../login.keychain"} {
+		st.imports = recordingAdminTrustImport{}
+		st.loginDirs = nil
+		if err := (darwinStore{}).Restore(where); err != nil {
+			t.Fatalf("%s: %v", where, err)
+		}
+		if len(st.loginDirs) != 1 || darwinRestoreRealPath(t, st.loginDirs[0]) != darwinRestoreRealPath(t, filepath.Join(real, "login.keychain")) {
+			t.Fatalf("%s: login restore dirs=%v, want %s", where, st.loginDirs, filepath.Join(real, "login.keychain"))
+		}
+		if len(st.imports.contents) != 1 || st.imports.contents[0] != darwinAdminTrustFixture || st.legacy != 0 {
+			t.Fatalf("%s: imported %q legacy=%d, want the recorded export from %s", where, st.imports.contents, st.legacy, real)
+		}
+	}
+}
+
+// TestDarwinRestore_DryRunCreatesNoTempFiles checks that a dry-run restore of
+// a backup with recorded or absent admin trust settings creates no temporary
+// files and writes nothing.
+func TestDarwinRestore_DryRunCreatesNoTempFiles(t *testing.T) {
+	for _, setup := range []func(t *testing.T, ts string){
+		func(t *testing.T, ts string) {
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+		},
+		func(t *testing.T, ts string) {
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustAbsentName), "")
+		},
+	} {
+		setDarwinHome(t)
+		st := stubDarwinRestoreCalls(t)
+		ts := darwinRestoreFixtureBackup(t)
+		setup(t, ts)
+		tmp := t.TempDir()
+		t.Setenv("TMPDIR", tmp)
+		var buf bytes.Buffer
+		SetDryRunOutput(&buf)
+		SetDryRun(true)
+		t.Cleanup(func() {
+			SetDryRun(false)
+			SetDryRunOutput(nil)
+		})
+		if err := (darwinStore{}).Restore(ts); err != nil {
+			t.Fatal(err)
+		}
+		entries, err := os.ReadDir(tmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("dry-run created %d entries in the temp directory", len(entries))
+		}
+		if len(st.imports.paths) != 0 || st.legacy != 0 || len(st.loginDirs) != 0 {
+			t.Fatalf("dry-run changed state: imports=%v legacy=%d login=%v", st.imports.paths, st.legacy, st.loginDirs)
 		}
 	}
 }

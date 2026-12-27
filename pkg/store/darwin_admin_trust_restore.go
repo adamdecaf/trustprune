@@ -35,6 +35,11 @@ type darwinAdminTrustRestore struct {
 	state darwinAdminTrustState
 	// plist is the recorded export when state is darwinAdminTrustRecorded.
 	plist string
+	// data is the recorded export's bytes, read and validated during
+	// planning. The import uses these bytes, not a second read of plist,
+	// so a change to the backup after planning cannot change what is
+	// imported.
+	data []byte
 }
 
 // darwinAdminTrustRecordDir returns the directory that holds the admin trust
@@ -127,28 +132,31 @@ func planDarwinAdminTrustRestore(where, loginBackup string) (darwinAdminTrustRes
 	if err != nil {
 		return darwinAdminTrustRestore{}, fmt.Errorf("restore: %w", err)
 	}
+	var data []byte
 	if state == darwinAdminTrustRecorded {
-		if err := checkDarwinAdminTrustExport(plist); err != nil {
+		data, err = readDarwinAdminTrustExport(plist)
+		if err != nil {
 			return darwinAdminTrustRestore{}, fmt.Errorf("restore: %w", err)
 		}
 	}
-	return darwinAdminTrustRestore{state: state, plist: plist}, nil
+	return darwinAdminTrustRestore{state: state, plist: plist, data: data}, nil
 }
 
-// checkDarwinAdminTrustExport checks that the recorded admin trust settings
-// export at path can be read and is a property list with a dictionary root.
-func checkDarwinAdminTrustExport(path string) error {
+// readDarwinAdminTrustExport reads the recorded admin trust settings
+// export at path, checks that it is a property list with a dictionary root,
+// and returns its bytes.
+func readDarwinAdminTrustExport(path string) ([]byte, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // a file inside a trustprune backup directory
 	if err != nil {
-		return fmt.Errorf("read admin trust settings export %s: %w", path, err)
+		return nil, fmt.Errorf("read admin trust settings export %s: %w", path, err)
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
-		return fmt.Errorf("admin trust settings export %s is empty", path)
+		return nil, fmt.Errorf("admin trust settings export %s is empty", path)
 	}
 	if err := checkDarwinTrustSettingsPlist(data); err != nil {
-		return fmt.Errorf("admin trust settings export %s is not a valid trust settings property list: %w", path, err)
+		return nil, fmt.Errorf("admin trust settings export %s is not a valid trust settings property list: %w", path, err)
 	}
-	return nil
+	return data, nil
 }
 
 // checkDarwinTrustSettingsPlist checks that data is a binary or XML property
@@ -856,7 +864,19 @@ func (p darwinAdminTrustRestore) dryRunDetail() string {
 func (p darwinAdminTrustRestore) apply(importSettings func(path string) ([]byte, error)) error {
 	switch p.state {
 	case darwinAdminTrustRecorded:
-		return importDarwinAdminTrust(p.plist, importSettings)
+		// Import a private copy of the bytes validated during planning,
+		// so the privileged import reads exactly what was checked even if
+		// the backup file or a directory on its path changes meanwhile.
+		dir, err := os.MkdirTemp("", "trustprune-admin-trust-*")
+		if err != nil {
+			return fmt.Errorf("restore: create temp dir for admin trust settings: %w", err)
+		}
+		defer func() { _ = os.RemoveAll(dir) }()
+		copied := filepath.Join(dir, darwinAdminTrustBackupName)
+		if err := os.WriteFile(copied, p.data, file.TempFilePermissions); err != nil {
+			return fmt.Errorf("restore: copy admin trust settings export %s: %w", p.plist, err)
+		}
+		return importDarwinAdminTrust(copied, importSettings)
 	case darwinAdminTrustAbsent:
 		dir, err := os.MkdirTemp("", "trustprune-admin-trust-empty-*")
 		if err != nil {

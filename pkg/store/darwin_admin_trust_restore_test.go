@@ -202,12 +202,15 @@ func TestDarwinAdminTrustRestoreApply(t *testing.T) {
 		plist := filepath.Join(ts, darwinAdminTrustBackupName)
 		writeDarwinRestoreFixture(t, plist, darwinAdminTrustFixture)
 		rec := &recordingAdminTrustImport{}
-		plan := darwinAdminTrustRestore{state: darwinAdminTrustRecorded, plist: plist}
+		plan := darwinAdminTrustRestore{state: darwinAdminTrustRecorded, plist: plist, data: []byte(darwinAdminTrustFixture)}
 		if err := plan.apply(rec.run); err != nil {
 			t.Fatal(err)
 		}
-		if len(rec.paths) != 1 || rec.paths[0] != plist || rec.contents[0] != darwinAdminTrustFixture {
-			t.Fatalf("imports=%v, want one import of %s", rec.paths, plist)
+		if len(rec.paths) != 1 || rec.paths[0] == plist || filepath.Base(rec.paths[0]) != darwinAdminTrustBackupName || rec.contents[0] != darwinAdminTrustFixture {
+			t.Fatalf("imports=%v, want one import of a private copy of %s", rec.paths, plist)
+		}
+		if _, err := os.Lstat(rec.paths[0]); !os.IsNotExist(err) {
+			t.Fatalf("temporary copy %s was not removed: %v", rec.paths[0], err)
 		}
 	})
 	t.Run("absent imports an empty record", func(t *testing.T) {
@@ -241,7 +244,7 @@ func TestDarwinAdminTrustRestoreApply(t *testing.T) {
 		plist := filepath.Join(ts, darwinAdminTrustBackupName)
 		writeDarwinRestoreFixture(t, plist, darwinAdminTrustFixture)
 		rec := &recordingAdminTrustImport{err: errors.New("exit status 1")}
-		plan := darwinAdminTrustRestore{state: darwinAdminTrustRecorded, plist: plist}
+		plan := darwinAdminTrustRestore{state: darwinAdminTrustRecorded, plist: plist, data: []byte(darwinAdminTrustFixture)}
 		err := plan.apply(rec.run)
 		if err == nil || !strings.Contains(err.Error(), "trust-settings-import -d") || !strings.Contains(err.Error(), "invalid trust settings") {
 			t.Fatalf("err=%v, want import failure with security output", err)
@@ -536,6 +539,74 @@ func TestPlanDarwinAdminTrustRestore_SymlinkThenDotDot(t *testing.T) {
 			}
 			if plan.state != darwinAdminTrustRecorded || plan.plist != darwinRestoreRealPath(t, plist) {
 				t.Fatalf("state=%d plist=%q, want recorded %q", plan.state, plan.plist, plist)
+			}
+		})
+	}
+}
+
+// TestDarwinAdminTrustRestoreApply_RecordedUsesValidatedBytes checks that a
+// recorded admin trust settings export is imported from the bytes read and
+// validated during planning, through a private temporary copy, even when the
+// backup's export is changed or removed after planning.
+func TestDarwinAdminTrustRestoreApply_RecordedUsesValidatedBytes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(t *testing.T, plist string)
+	}{
+		{"changed after planning", func(t *testing.T, plist string) {
+			writeDarwinRestoreFixture(t, plist, darwinEmptyAdminTrustSettings)
+		}},
+		{"removed after planning", func(t *testing.T, plist string) {
+			if err := os.Remove(plist); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := darwinRestoreFixtureBackup(t)
+			plist := filepath.Join(ts, darwinAdminTrustBackupName)
+			writeDarwinRestoreFixture(t, plist, darwinAdminTrustFixture)
+			plan, err := planDarwinAdminTrustRestore(ts, filepath.Join(ts, "login.keychain"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.state != darwinAdminTrustRecorded || string(plan.data) != darwinAdminTrustFixture {
+				t.Fatalf("state=%d data=%q, want the recorded export bytes", plan.state, plan.data)
+			}
+			tc.mutate(t, plist)
+
+			var dirMode, fileMode os.FileMode
+			rec := &recordingAdminTrustImport{}
+			err = plan.apply(func(path string) ([]byte, error) {
+				if fi, err := os.Stat(filepath.Dir(path)); err == nil {
+					dirMode = fi.Mode().Perm()
+				}
+				if fi, err := os.Stat(path); err == nil {
+					fileMode = fi.Mode().Perm()
+				}
+				return rec.run(path)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rec.paths) != 1 {
+				t.Fatalf("imports=%v, want one import", rec.paths)
+			}
+			if rec.contents[0] != darwinAdminTrustFixture {
+				t.Fatalf("imported %q, want the bytes validated during planning", rec.contents[0])
+			}
+			got := rec.paths[0]
+			if darwinRestoreRealPath(t, filepath.Dir(filepath.Dir(got))) == darwinRestoreRealPath(t, ts) || filepath.Base(got) != darwinAdminTrustBackupName {
+				t.Fatalf("imported %s, want a copy outside the backup directory", got)
+			}
+			if !strings.HasPrefix(filepath.Base(filepath.Dir(got)), "trustprune-admin-trust-") {
+				t.Fatalf("imported %s, want a copy in a trustprune-admin-trust-* temp directory", got)
+			}
+			if runtime.GOOS != "windows" && (dirMode != 0o700 || fileMode != 0o600) {
+				t.Fatalf("temp dir mode %#o file mode %#o, want 0700 and 0600", dirMode, fileMode)
+			}
+			if _, err := os.Lstat(filepath.Dir(got)); !os.IsNotExist(err) {
+				t.Fatalf("temporary directory %s was not removed: %v", filepath.Dir(got), err)
 			}
 		})
 	}

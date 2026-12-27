@@ -826,12 +826,37 @@ func resolveDarwinLoginBackupDir(where string) (string, error) {
 
 	// Empty login.keychain/ is a valid backup (zero login certs exported);
 	// Restore's re-add loop is then a no-op. Bad .crt files still error.
-	login := filepath.Join(where, "login.keychain")
+	//
+	// Resolve the supplied directory before looking for its login.keychain
+	// child, without cleaning it first. filepath.Join cleans the path, so
+	// for a path such as alias/.. where alias is a symlink, joining
+	// login.keychain would collapse alias/.. lexically and could select a
+	// different backup. A path whose own name is login.keychain is not
+	// resolved here, so restoring from <timestamp>/login.keychain keeps
+	// <timestamp> as the directory that holds the admin trust record.
+	selector := where
+	if _, base := darwinRawSplit(where); base != "login.keychain" {
+		resolved, err := filepath.EvalSymlinks(where)
+		if err != nil {
+			return "", fmt.Errorf("restore: error resolving backup path %s, err=%w", where, err)
+		}
+		selector = resolved
+	}
+	login := filepath.Join(selector, "login.keychain")
 	ok, err := hasCrt(login, true)
 	if err != nil {
 		return "", err
 	}
 	if ok {
+		// Keep the supplied spelling when it names the same directory,
+		// such as when only a symlinked temp directory prefix differs.
+		if supplied := filepath.Join(where, "login.keychain"); supplied != login {
+			if a, errA := os.Stat(supplied); errA == nil {
+				if b, errB := os.Stat(login); errB == nil && os.SameFile(a, b) {
+					return supplied, nil
+				}
+			}
+		}
 		return login, nil
 	}
 	// where itself may be the login.keychain export dir (including empty).
