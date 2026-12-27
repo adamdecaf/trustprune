@@ -37,6 +37,18 @@ func darwinRestoreFixtureBackup(t *testing.T) string {
 	return ts
 }
 
+// darwinRestoreRealPath returns path with symlinks resolved, as the admin
+// trust settings record lookup does. On macOS the temp directory is under
+// /var, a symlink to /private/var, and on Windows it can use a short name.
+func darwinRestoreRealPath(t *testing.T, path string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
+}
+
 func writeDarwinRestoreFixture(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -54,10 +66,10 @@ func TestPlanDarwinAdminTrustRestore_States(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", where, err)
 			}
-			if plan.state != darwinAdminTrustRecorded || plan.plist != plist {
+			if plan.state != darwinAdminTrustRecorded || plan.plist != darwinRestoreRealPath(t, plist) {
 				t.Fatalf("%s: state=%d plist=%q, want recorded %q", where, plan.state, plan.plist, plist)
 			}
-			if d := plan.dryRunDetail(); !strings.Contains(d, plist) || !strings.Contains(d, "trust-settings-import -d") {
+			if d := plan.dryRunDetail(); !strings.Contains(d, darwinRestoreRealPath(t, plist)) || !strings.Contains(d, "trust-settings-import -d") {
 				t.Fatalf("dry-run detail %q", d)
 			}
 		}
@@ -290,7 +302,7 @@ func TestPlanDarwinAdminTrustRestore_SymlinkedLoginKeychain(t *testing.T) {
 			if plan.state != tc.want {
 				t.Fatalf("state=%d, want %d", plan.state, tc.want)
 			}
-			if tc.want == darwinAdminTrustRecorded && plan.plist != filepath.Join(ts, darwinAdminTrustBackupName) {
+			if tc.want == darwinAdminTrustRecorded && plan.plist != darwinRestoreRealPath(t, filepath.Join(ts, darwinAdminTrustBackupName)) {
 				t.Fatalf("plist=%q, want the record in %s", plan.plist, ts)
 			}
 		})
