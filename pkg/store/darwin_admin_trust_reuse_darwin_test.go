@@ -232,7 +232,7 @@ func TestDarwinBackupMissingLoginKeychainIsRestorable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore rejected backup taken without a login keychain: %v", err)
 	}
-	if got != filepath.Join(created, "login.keychain") {
-		t.Fatalf("resolved login backup=%s, want %s", got, filepath.Join(created, "login.keychain"))
+	if want := resolvedDarwinTestPath(t, filepath.Join(created, "login.keychain")); got != want {
+		t.Fatalf("resolved login backup=%s, want %s", got, want)
 	}
 }

@@ -217,6 +217,19 @@ func writeDarwinBackupCert(t *testing.T, dir string) string {
 	return fp
 }
 
+// resolvedDarwinTestPath returns path with symlinks resolved. A timestamp
+// directory resolves to its login.keychain child under the resolved
+// directory, which on macOS differs from the temp directory spelling
+// because /var is a symlink to /private/var.
+func resolvedDarwinTestPath(t *testing.T, path string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
+}
+
 func TestResolveDarwinLoginBackupDir(t *testing.T) {
 	// Temp dirs only — never touch the live login/system keychain.
 	root := t.TempDir()
@@ -231,8 +244,8 @@ func TestResolveDarwinLoginBackupDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("timestamp dir: %v", err)
 	}
-	if got != login {
-		t.Fatalf("timestamp dir: got %s want %s", got, login)
+	if want := resolvedDarwinTestPath(t, login); got != want {
+		t.Fatalf("timestamp dir: got %s want %s", got, want)
 	}
 
 	got, err = resolveDarwinLoginBackupDir(login)
@@ -269,8 +282,8 @@ func TestResolveDarwinLoginBackupDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("empty login.keychain dir: %v", err)
 	}
-	if got != emptyLogin {
-		t.Fatalf("empty login.keychain dir: got %s want %s", got, emptyLogin)
+	if want := resolvedDarwinTestPath(t, emptyLogin); got != want {
+		t.Fatalf("empty login.keychain dir: got %s want %s", got, want)
 	}
 	got, err = resolveDarwinLoginBackupDir(emptyLogin)
 	if err != nil {

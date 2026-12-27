@@ -296,3 +296,53 @@ func TestDarwinRestore_DryRunCreatesNoTempFiles(t *testing.T) {
 		}
 	}
 }
+
+// TestDarwinRestore_TimestampDirSymlinkThenDotDotWithSymlinkedChild checks
+// that restoring from <root>/alias/.., where alias points to
+// <root>/real/inner, uses the backup in <root>/real even when
+// <root>/login.keychain is a symlink to <root>/real/login.keychain. The
+// lexically cleaned <root>/login.keychain then names the same directory as
+// the resolved child, but its parent <root> holds a different admin trust
+// record (an absent marker) than <root>/real (a recorded export).
+func TestDarwinRestore_TimestampDirSymlinkThenDotDotWithSymlinkedChild(t *testing.T) {
+	setDarwinHome(t)
+	st := stubDarwinRestoreCalls(t)
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	for _, dir := range []string{filepath.Join(real, "inner"), filepath.Join(real, "login.keychain")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeDarwinRestoreFixture(t, filepath.Join(real, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+	writeDarwinRestoreFixture(t, filepath.Join(root, darwinAdminTrustAbsentName), "")
+	for _, link := range []struct{ target, name string }{
+		{filepath.Join("real", "inner"), filepath.Join(root, "alias")},
+		{filepath.Join("real", "login.keychain"), filepath.Join(root, "login.keychain")},
+	} {
+		if err := os.Symlink(link.target, link.name); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("cannot create a symlink on Windows: %v", err)
+			}
+			t.Fatal(err)
+		}
+	}
+
+	where := root + "/alias/.."
+	got, err := resolveDarwinLoginBackupDir(where)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := darwinRestoreRealPath(t, filepath.Join(real, "login.keychain")); got != want {
+		t.Fatalf("resolveDarwinLoginBackupDir(%s) = %s, want %s", where, got, want)
+	}
+	if err := (darwinStore{}).Restore(where); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.loginDirs) != 1 || darwinRestoreRealPath(t, st.loginDirs[0]) != darwinRestoreRealPath(t, filepath.Join(real, "login.keychain")) {
+		t.Fatalf("login restore dirs=%v, want %s", st.loginDirs, filepath.Join(real, "login.keychain"))
+	}
+	if len(st.imports.contents) != 1 || st.imports.contents[0] != darwinAdminTrustFixture || st.legacy != 0 {
+		t.Fatalf("imported %q legacy=%d, want the recorded export from %s", st.imports.contents, st.legacy, real)
+	}
+}
