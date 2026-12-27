@@ -874,15 +874,28 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, os.Fil
 	// passed directly is still followed, and its parent stays the record
 	// directory.
 	var childID os.FileInfo
-	if lst, err := os.Lstat(login); err == nil {
-		if lst.Mode()&os.ModeSymlink != 0 {
-			return "", nil, nil, fmt.Errorf("restore: login keychain backup %s is a symlink", login)
-		}
+	childAbsent := false
+	lst, err := os.Lstat(login)
+	switch {
+	case err == nil && lst.Mode()&os.ModeSymlink != 0:
+		return "", nil, nil, fmt.Errorf("restore: login keychain backup %s is a symlink", login)
+	case err == nil:
 		childID = lst
+	case os.IsNotExist(err):
+		// Do not read through the child path: a symlink created there
+		// after this check could point into another backup.
+		childAbsent = true
+	default:
+		return "", nil, nil, fmt.Errorf("restore: error reading %s, err=%w", login, err)
 	}
-	exports, ok, err := hasCrt(login, true)
-	if err != nil {
-		return "", nil, nil, err
+	darwinLoginBackupBeforeExportRead(login)
+	var exports []darwinLoginExport
+	ok := false
+	if !childAbsent {
+		exports, ok, err = hasCrt(login, true)
+		if err != nil {
+			return "", nil, nil, err
+		}
 	}
 	if ok {
 		// Return the child of the resolved directory. A path built from
@@ -965,6 +978,11 @@ func statDarwinBackupRecordDir(where, loginBackup string) (os.FileInfo, error) {
 // before the backup directory identity is checked again. Tests replace it to
 // change the backup directory in that window.
 var darwinLoginBackupAfterExportRead = func(string) {}
+
+// darwinLoginBackupBeforeExportRead runs after the login.keychain child is
+// checked and before its exports are read. Tests replace it to change the
+// child in that window.
+var darwinLoginBackupBeforeExportRead = func(string) {}
 
 // pinDarwinLoginBackupDir returns the login keychain export directory where
 // with symlinks resolved, except that a directory named login.keychain is

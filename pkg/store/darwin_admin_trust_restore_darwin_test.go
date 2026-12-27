@@ -752,3 +752,36 @@ func TestResolveDarwinLoginBackup_ChildReplacedAfterExportRead(t *testing.T) {
 		t.Fatalf("err=%v, want an error that the login keychain backup was replaced", err)
 	}
 }
+
+// TestResolveDarwinLoginBackup_SymlinkedChildCreatedAfterCheck checks that a
+// timestamp backup whose login.keychain child is absent when it is checked
+// does not read that child if a symlink to another backup's login.keychain
+// is created there before the exports would be read.
+func TestResolveDarwinLoginBackup_SymlinkedChildCreatedAfterCheck(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "trustprune-backup-20261226T000000Z")
+	b := filepath.Join(root, "trustprune-backup-20261225T000000Z")
+	if err := os.MkdirAll(a, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(b, "login.keychain"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeDarwinBackupCert(t, filepath.Join(b, "login.keychain"))
+
+	orig := darwinLoginBackupBeforeExportRead
+	darwinLoginBackupBeforeExportRead = func(login string) {
+		if err := os.Symlink(filepath.Join(b, "login.keychain"), login); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("cannot create a symlink on Windows: %v", err)
+			}
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { darwinLoginBackupBeforeExportRead = orig })
+
+	loginBackup, exports, _, err := resolveDarwinLoginBackup(a)
+	if err == nil {
+		t.Fatalf("loginBackup=%s exports=%d, want an error instead of reading the symlinked child", loginBackup, len(exports))
+	}
+}
