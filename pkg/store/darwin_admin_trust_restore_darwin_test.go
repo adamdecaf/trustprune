@@ -708,8 +708,11 @@ func TestResolveDarwinLoginBackup_SymlinkedChildRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("direct login.keychain symlink: %v", err)
 	}
-	if len(exports) != 1 || loginBackup != child {
-		t.Fatalf("direct login.keychain symlink: loginBackup=%s exports=%d, want %s with one export", loginBackup, len(exports), child)
+	// The parent of a login.keychain path is resolved, which on macOS
+	// rewrites /var to /private/var.
+	wantLogin := filepath.Join(darwinRestoreRealPath(t, a), "login.keychain")
+	if len(exports) != 1 || loginBackup != wantLogin {
+		t.Fatalf("direct login.keychain symlink: loginBackup=%s exports=%d, want %s with one export", loginBackup, len(exports), wantLogin)
 	}
 	dir, err := darwinAdminTrustRecordDir(child, loginBackup)
 	if err != nil {
