@@ -118,9 +118,16 @@ func runDarwinAdminTrustImport(path string) ([]byte, error) {
 var darwinRestoreLegacyAdminTrust = restoreDarwinLegacyAdminTrust
 
 // darwinRestoreLoginKeychain re-adds login keychain certificates missing
-// from the login keychain export directory dir. Tests replace this so they
-// do not read or change the login keychain.
+// from the login keychain exports read during preflight from dir. Tests
+// replace this so they do not read or change the login keychain.
 var darwinRestoreLoginKeychain = restoreDarwinLoginKeychainCerts
+
+// darwinLoginExport is one login keychain export from a backup, read once
+// during restore preflight.
+type darwinLoginExport struct {
+	name string
+	data []byte
+}
 
 // darwinReadLoginCerts reads the certificates stored in the login keychain
 // at the given path. Tests replace this to make the login keychain export
@@ -760,32 +767,41 @@ func getAppleRootCertificates() []*appleRoot {
 // directory of .crt files. Empty where is rejected; Restore fills it from
 // GetLatestBackup first.
 func resolveDarwinLoginBackupDir(where string) (string, error) {
+	dir, _, err := resolveDarwinLoginBackup(where)
+	return dir, err
+}
+
+// resolveDarwinLoginBackup is resolveDarwinLoginBackupDir plus the login
+// keychain exports it read and checked, so restore can re-add exactly the
+// exports that preflight validated.
+func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, error) {
 	if where == "" {
-		return "", fmt.Errorf("restore: empty backup path")
+		return "", nil, fmt.Errorf("restore: empty backup path")
 	}
 	st, err := os.Stat(where)
 	if err != nil {
-		return "", fmt.Errorf("restore: error stating backup path %s, err=%w", where, err)
+		return "", nil, fmt.Errorf("restore: error stating backup path %s, err=%w", where, err)
 	}
 	if !st.IsDir() {
-		return "", fmt.Errorf("restore: backup path %s is not a directory", where)
+		return "", nil, fmt.Errorf("restore: backup path %s is not a directory", where)
 	}
 
-	hasCrt := func(dir string, allowEmpty bool) (bool, error) {
+	hasCrt := func(dir string, allowEmpty bool) ([]darwinLoginExport, bool, error) {
 		st, err := os.Stat(dir)
 		if err != nil {
 			if os.IsNotExist(err) {
-				return false, nil
+				return nil, false, nil
 			}
-			return false, fmt.Errorf("restore: error reading %s, err=%w", dir, err)
+			return nil, false, fmt.Errorf("restore: error reading %s, err=%w", dir, err)
 		}
 		if !st.IsDir() {
-			return false, nil
+			return nil, false, nil
 		}
 		ents, err := os.ReadDir(dir)
 		if err != nil {
-			return false, fmt.Errorf("restore: error reading %s, err=%w", dir, err)
+			return nil, false, fmt.Errorf("restore: error reading %s, err=%w", dir, err)
 		}
+		var exports []darwinLoginExport
 		found := false
 		for _, e := range ents {
 			if e.IsDir() {
@@ -796,12 +812,16 @@ func resolveDarwinLoginBackupDir(where string) (string, error) {
 				continue
 			}
 			path := filepath.Join(dir, e.Name())
-			certs, err := certutil.FromFile(path)
+			data, err := os.ReadFile(path) //nolint:gosec // a file inside a trustprune backup directory
 			if err != nil {
-				return false, fmt.Errorf("restore: error reading certs from %s, err=%w", path, err)
+				return nil, false, fmt.Errorf("restore: error reading certs from %s, err=%w", path, err)
+			}
+			certs, err := certutil.ParsePEM(data)
+			if err != nil {
+				return nil, false, fmt.Errorf("restore: error reading certs from %s, err=%w", path, err)
 			}
 			if len(certs) == 0 {
-				return false, fmt.Errorf("restore: backup export %s contains no certificates", path)
+				return nil, false, fmt.Errorf("restore: backup export %s contains no certificates", path)
 			}
 			matched := false
 			for i := range certs {
@@ -814,14 +834,15 @@ func resolveDarwinLoginBackupDir(where string) (string, error) {
 				}
 			}
 			if !matched {
-				return false, fmt.Errorf("restore: backup export %s fingerprint does not match filename", path)
+				return nil, false, fmt.Errorf("restore: backup export %s fingerprint does not match filename", path)
 			}
+			exports = append(exports, darwinLoginExport{name: e.Name(), data: data})
 			found = true
 		}
 		if found || allowEmpty {
-			return true, nil
+			return exports, true, nil
 		}
-		return false, nil
+		return nil, false, nil
 	}
 
 	// Empty login.keychain/ is a valid backup (zero login certs exported);
@@ -838,14 +859,14 @@ func resolveDarwinLoginBackupDir(where string) (string, error) {
 	if _, base := darwinRawSplit(where); base != "login.keychain" {
 		resolved, err := filepath.EvalSymlinks(where)
 		if err != nil {
-			return "", fmt.Errorf("restore: error resolving backup path %s, err=%w", where, err)
+			return "", nil, fmt.Errorf("restore: error resolving backup path %s, err=%w", where, err)
 		}
 		selector = resolved
 	}
 	login := filepath.Join(selector, "login.keychain")
-	ok, err := hasCrt(login, true)
+	exports, ok, err := hasCrt(login, true)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if ok {
 		// Return the child of the resolved directory. A path built from
@@ -854,18 +875,18 @@ func resolveDarwinLoginBackupDir(where string) (string, error) {
 		// child is itself a symlink, it can name another backup's
 		// login.keychain, and the admin trust record would be read from
 		// that other backup.
-		return login, nil
+		return login, exports, nil
 	}
 	// where itself may be the login.keychain export dir (including empty).
 	allowEmptyWhere := filepath.Base(where) == "login.keychain"
-	ok, err = hasCrt(where, allowEmptyWhere)
+	exports, ok, err = hasCrt(where, allowEmptyWhere)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if ok {
-		return where, nil
+		return where, exports, nil
 	}
-	return "", fmt.Errorf("restore: no certificate backups found in %s", where)
+	return "", nil, fmt.Errorf("restore: no certificate backups found in %s", where)
 }
 
 // darwinBackupCertFingerprint maps a backup export filename to the SHA-256
@@ -910,7 +931,7 @@ func (s darwinStore) Restore(where string) error {
 			return errNoBackup("darwin", darwinBackupDir)
 		}
 	}
-	loginBackup, err := resolveDarwinLoginBackupDir(where)
+	loginBackup, loginExports, err := resolveDarwinLoginBackup(where)
 	if err != nil {
 		return err
 	}
@@ -933,7 +954,7 @@ func (s darwinStore) Restore(where string) error {
 		return err
 	}
 
-	return darwinRestoreLoginKeychain(loginBackup)
+	return darwinRestoreLoginKeychain(loginBackup, loginExports)
 }
 
 // restoreDarwinLegacyAdminTrust removes "Never Trust" from Apple system
@@ -1004,12 +1025,12 @@ func restoreDarwinLegacyAdminTrust() error {
 // restoreDarwinLoginKeychainCerts re-adds certificates from the login
 // keychain export directory dir (login.keychain/$sha256.crt exports) that
 // are not already in the login keychain.
-func restoreDarwinLoginKeychainCerts(dir string) error {
+func restoreDarwinLoginKeychainCerts(dir string, exports []darwinLoginExport) error {
 	if debug {
 		fmt.Printf("store/darwin: Found backup dir at %s\n", dir)
 	}
 
-	alreadyInstalled, err := readInstalledCerts(loginKeychainFile())
+	alreadyInstalled, err := darwinReadLoginCerts(loginKeychainFile())
 	if err != nil {
 		return fmt.Errorf("restore: error getting login keychain certs, err=%w", err)
 	}
@@ -1018,28 +1039,24 @@ func restoreDarwinLoginKeychainCerts(dir string) error {
 		alreadyInstalledFingerprints = append(alreadyInstalledFingerprints, certutil.GetHexSHA256Fingerprint(*alreadyInstalled[i]))
 	}
 
-	// read each file from our backup
-	certfiles, err := os.ReadDir(dir)
-	if err != nil {
-		return fmt.Errorf("restore: error reading backup dir contents, err=%w", err)
-	}
+	// Use the exports read during preflight rather than listing and
+	// opening the backup directory again, so an export removed after
+	// preflight is not skipped and one added after preflight is not
+	// restored.
 	s := darwinStore{}
-	for i := range certfiles {
-		if certfiles[i].IsDir() {
-			continue
-		}
-		fp, ok := darwinBackupCertFingerprint(certfiles[i].Name())
+	for i := range exports {
+		fp, ok := darwinBackupCertFingerprint(exports[i].name)
 		if !ok {
 			continue
 		}
-		// For each cert file, grab the certs and find the one that matches the filename hash
-		certs, err := certutil.FromFile(filepath.Join(dir, certfiles[i].Name()))
-		if err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("restore: error reading certs from %s, err=%v", certfiles[i].Name(), err)
+		// For each export, grab the certs and find the one that matches the filename hash
+		certs, err := certutil.ParsePEM(exports[i].data)
+		if err != nil {
+			return fmt.Errorf("restore: error reading certs from %s, err=%v", exports[i].name, err)
 		}
 		if len(certs) == 0 {
 			if debug {
-				fmt.Printf("store/darwin: no certificates found in backup file: %s\n", certfiles[i].Name())
+				fmt.Printf("store/darwin: no certificates found in backup file: %s\n", exports[i].name)
 			}
 			continue
 		}

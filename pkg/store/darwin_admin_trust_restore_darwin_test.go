@@ -20,9 +20,12 @@ package store
 
 import (
 	"bytes"
+	"crypto/x509"
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/adamdecaf/trustprune/pkg/certutil"
 	"runtime"
 	"strings"
 	"testing"
@@ -43,7 +46,7 @@ func stubDarwinRestoreCalls(t *testing.T) *stubDarwinRestore {
 	origImport, origLegacy, origLogin := darwinAdminTrustImport, darwinRestoreLegacyAdminTrust, darwinRestoreLoginKeychain
 	darwinAdminTrustImport = st.imports.run
 	darwinRestoreLegacyAdminTrust = func() error { st.legacy++; return nil }
-	darwinRestoreLoginKeychain = func(dir string) error { st.loginDirs = append(st.loginDirs, dir); return nil }
+	darwinRestoreLoginKeychain = func(dir string, _ []darwinLoginExport) error { st.loginDirs = append(st.loginDirs, dir); return nil }
 	t.Cleanup(func() {
 		darwinAdminTrustImport, darwinRestoreLegacyAdminTrust, darwinRestoreLoginKeychain = origImport, origLegacy, origLogin
 	})
@@ -344,5 +347,71 @@ func TestDarwinRestore_TimestampDirSymlinkThenDotDotWithSymlinkedChild(t *testin
 	}
 	if len(st.imports.contents) != 1 || st.imports.contents[0] != darwinAdminTrustFixture || st.legacy != 0 {
 		t.Fatalf("imported %q legacy=%d, want the recorded export from %s", st.imports.contents, st.legacy, real)
+	}
+}
+
+// TestDarwinRestore_LoginExportsUsePreflightSnapshot checks that the login
+// keychain phase restores the login keychain exports read during preflight,
+// even when an export is removed or another is added after preflight, while
+// the admin trust settings are being restored.
+func TestDarwinRestore_LoginExportsUsePreflightSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(t *testing.T, login string)
+	}{
+		{"export removed after preflight", func(t *testing.T, login string) {
+			ents, err := os.ReadDir(login)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range ents {
+				if err := os.Remove(filepath.Join(login, e.Name())); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+		{"export added after preflight", func(t *testing.T, login string) {
+			writeDarwinBackupCert(t, login)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setDarwinHome(t)
+			ts := darwinRestoreFixtureBackup(t)
+			login := filepath.Join(ts, "login.keychain")
+			kept := writeDarwinBackupCert(t, login)
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+
+			origImport, origLegacy, origLogin := darwinAdminTrustImport, darwinRestoreLegacyAdminTrust, darwinRestoreLoginKeychain
+			origRead, origAdd := darwinReadLoginCerts, darwinAddTrustedCert
+			t.Cleanup(func() {
+				darwinAdminTrustImport, darwinRestoreLegacyAdminTrust, darwinRestoreLoginKeychain = origImport, origLegacy, origLogin
+				darwinReadLoginCerts, darwinAddTrustedCert = origRead, origAdd
+			})
+			darwinRestoreLoginKeychain = restoreDarwinLoginKeychainCerts
+			darwinRestoreLegacyAdminTrust = func() error { return nil }
+			darwinAdminTrustImport = func(string) ([]byte, error) {
+				tc.mutate(t, login)
+				return nil, nil
+			}
+			darwinReadLoginCerts = func(...string) ([]*x509.Certificate, error) { return nil, nil }
+			var added []string
+			darwinAddTrustedCert = func(_, _, certPath string) ([]byte, error) {
+				certs, err := certutil.FromFile(certPath)
+				if err != nil {
+					return nil, err
+				}
+				for _, c := range certs {
+					added = append(added, certutil.GetHexSHA256Fingerprint(*c))
+				}
+				return nil, nil
+			}
+
+			if err := (darwinStore{}).Restore(ts); err != nil {
+				t.Fatal(err)
+			}
+			if len(added) != 1 || added[0] != kept {
+				t.Fatalf("added %v, want only the export %s read during preflight", added, kept)
+			}
+		})
 	}
 }
