@@ -1,0 +1,217 @@
+// Copyright 2026 Adam Shannon
+//
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
+// You may obtain a copy of the License at
+//
+//     https://www.gnu.org/licenses/gpl-3.0.html
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//go:build darwin
+// +build darwin
+
+package store
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// stubDarwinRestore replaces the admin trust import, the legacy admin trust
+// reset, and the login keychain restore with recorders, so Restore tests
+// never read or change a live keychain.
+type stubDarwinRestore struct {
+	imports   recordingAdminTrustImport
+	legacy    int
+	loginDirs []string
+}
+
+func stubDarwinRestoreCalls(t *testing.T) *stubDarwinRestore {
+	t.Helper()
+	st := &stubDarwinRestore{}
+	origImport, origLegacy, origLogin := darwinAdminTrustImport, darwinRestoreLegacyAdminTrust, darwinRestoreLoginKeychain
+	darwinAdminTrustImport = st.imports.run
+	darwinRestoreLegacyAdminTrust = func() error { st.legacy++; return nil }
+	darwinRestoreLoginKeychain = func(dir string) error { st.loginDirs = append(st.loginDirs, dir); return nil }
+	t.Cleanup(func() {
+		darwinAdminTrustImport, darwinRestoreLegacyAdminTrust, darwinRestoreLoginKeychain = origImport, origLegacy, origLogin
+	})
+	return st
+}
+
+func setDarwinHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	return home
+}
+
+func TestDarwinRestore_AdminTrustStates(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		setup       func(t *testing.T, ts string)
+		wantImports int
+		wantLegacy  int
+	}{
+		{"recorded", func(t *testing.T, ts string) {
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+		}, 1, 0},
+		{"absent", func(t *testing.T, ts string) {
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustAbsentName), "")
+		}, 1, 0},
+		{"legacy", func(t *testing.T, ts string) {}, 0, 1},
+	} {
+		for _, dry := range []bool{false, true} {
+			name := tc.name
+			if dry {
+				name += " dry-run"
+			}
+			t.Run(name, func(t *testing.T) {
+				setDarwinHome(t)
+				st := stubDarwinRestoreCalls(t)
+				ts := darwinRestoreFixtureBackup(t)
+				tc.setup(t, ts)
+				var buf bytes.Buffer
+				if dry {
+					SetDryRunOutput(&buf)
+					SetDryRun(true)
+					t.Cleanup(func() {
+						SetDryRun(false)
+						SetDryRunOutput(nil)
+					})
+				}
+				// Restore from the login.keychain directory, which must
+				// still find the record in its parent.
+				if err := (darwinStore{}).Restore(filepath.Join(ts, "login.keychain")); err != nil {
+					t.Fatal(err)
+				}
+				out := buf.String()
+				if dry {
+					if len(st.imports.paths) != 0 || st.legacy != 0 || len(st.loginDirs) != 0 {
+						t.Fatalf("dry-run changed state: imports=%v legacy=%d login=%v", st.imports.paths, st.legacy, st.loginDirs)
+					}
+					if !strings.Contains(out, filepath.Join(ts, "login.keychain")) {
+						t.Fatalf("dry-run output %q does not name the login keychain backup", out)
+					}
+					switch tc.name {
+					case "recorded":
+						if !strings.Contains(out, filepath.Join(ts, darwinAdminTrustBackupName)) {
+							t.Fatalf("dry-run output %q does not name the recorded export", out)
+						}
+					case "absent":
+						if !strings.Contains(out, "clear admin trust settings") {
+							t.Fatalf("dry-run output %q does not plan clearing admin trust settings", out)
+						}
+					case "legacy":
+						if !strings.Contains(out, "no admin trust settings recorded") || !strings.Contains(out, "reset trust settings toward Apple system roots") {
+							t.Fatalf("dry-run output %q does not describe the legacy behavior", out)
+						}
+					}
+					return
+				}
+				if len(st.imports.paths) != tc.wantImports || st.legacy != tc.wantLegacy {
+					t.Fatalf("imports=%v legacy=%d, want %d imports and legacy=%d", st.imports.paths, st.legacy, tc.wantImports, tc.wantLegacy)
+				}
+				if len(st.loginDirs) != 1 || st.loginDirs[0] != filepath.Join(ts, "login.keychain") {
+					t.Fatalf("login restore dirs=%v", st.loginDirs)
+				}
+				switch tc.name {
+				case "recorded":
+					if st.imports.contents[0] != darwinAdminTrustFixture {
+						t.Fatalf("imported %q, want the recorded export", st.imports.contents[0])
+					}
+				case "absent":
+					if st.imports.contents[0] != darwinEmptyAdminTrustSettings {
+						t.Fatalf("imported %q, want the empty record", st.imports.contents[0])
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestDarwinRestore_BadAdminTrustRecordFailsBeforeWrites(t *testing.T) {
+	for _, setup := range []func(t *testing.T, ts string){
+		func(t *testing.T, ts string) {
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustAbsentName), "")
+		},
+		func(t *testing.T, ts string) {
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), "")
+		},
+		func(t *testing.T, ts string) {
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), "garbage")
+		},
+	} {
+		for _, dry := range []bool{false, true} {
+			setDarwinHome(t)
+			st := stubDarwinRestoreCalls(t)
+			ts := darwinRestoreFixtureBackup(t)
+			setup(t, ts)
+			if dry {
+				SetDryRun(true)
+				SetDryRunOutput(&bytes.Buffer{})
+			}
+			err := (darwinStore{}).Restore(ts)
+			SetDryRun(false)
+			SetDryRunOutput(nil)
+			if err == nil {
+				t.Fatalf("dry=%v: expected an error", dry)
+			}
+			if len(st.imports.paths) != 0 || st.legacy != 0 || len(st.loginDirs) != 0 {
+				t.Fatalf("dry=%v: restore wrote after a bad record: imports=%v legacy=%d login=%v", dry, st.imports.paths, st.legacy, st.loginDirs)
+			}
+		}
+	}
+}
+
+func TestDarwinRestore_ImportFailureStopsBeforeLoginKeychain(t *testing.T) {
+	setDarwinHome(t)
+	st := stubDarwinRestoreCalls(t)
+	st.imports.err = errors.New("exit status 1")
+	ts := darwinRestoreFixtureBackup(t)
+	writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+	if err := (darwinStore{}).Restore(ts); err == nil {
+		t.Fatal("expected the import failure to be returned")
+	}
+	if len(st.loginDirs) != 0 {
+		t.Fatalf("login keychain restored after a failed import: %v", st.loginDirs)
+	}
+}
+
+func TestDarwinRestore_NoBackupFailsBeforeWrites(t *testing.T) {
+	for _, dry := range []bool{false, true} {
+		home := setDarwinHome(t)
+		st := stubDarwinRestoreCalls(t)
+		var buf bytes.Buffer
+		if dry {
+			SetDryRun(true)
+			SetDryRunOutput(&buf)
+		}
+		err := (darwinStore{}).Restore("")
+		SetDryRun(false)
+		SetDryRunOutput(nil)
+		if err == nil || !strings.Contains(err.Error(), "no backup for darwin") {
+			t.Fatalf("dry=%v: err=%v, want no backup error", dry, err)
+		}
+		if len(st.imports.paths) != 0 || st.legacy != 0 || len(st.loginDirs) != 0 {
+			t.Fatalf("dry=%v: restore wrote with no backup", dry)
+		}
+		if buf.Len() != 0 {
+			t.Fatalf("dry-run printed a plan with no backup: %q", buf.String())
+		}
+		if _, err := os.Lstat(filepath.Join(home, "Library", "trustprune")); !os.IsNotExist(err) {
+			t.Fatalf("dry=%v: backup directory created with no backup: %v", dry, err)
+		}
+	}
+}

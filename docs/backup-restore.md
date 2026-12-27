@@ -40,7 +40,7 @@ Parent directory (created as needed):
 | Store | Layout under the parent |
 |-------|-------------------------|
 | Linux platform | `linux/trustprune-backup-<time>/` — mirror of the live CA **directory** (`/usr/share/ca-certificates`, Fedora/RHEL/Rocky `/etc/pki/ca-trust/source`, or Arch `/etc/ca-certificates/trust-source`) |
-| Darwin platform | `darwin/trustprune-backup-<time>/login.keychain/<sha256>.crt` — PEM exports of login-keychain certs |
+| Darwin platform | `darwin/trustprune-backup-<time>/login.keychain/<sha256>.crt` — PEM exports of login-keychain certs, plus `admin-trust-settings.plist` (admin trust settings export) or `admin-trust-settings.absent` (no admin trust settings) beside `login.keychain/` |
 | FreeBSD platform | `freebsd/trustprune-backup-<time>/` — mirrors of trustprune's managed FreeBSD add and distrust directories only (see [Platforms](platforms.md#freebsd)) |
 | Java | `java/cacerts-<unix-timestamp>.bck` plus a `.source` sidecar recording the keystore path |
 | Chrome / Firefox / poppler / okular (NSS) | `chrome/trustprune-backup-<time>/`, `firefox/trustprune-backup-<time>/`, `poppler/trustprune-backup-<time>/`, or `okular/trustprune-backup-<time>/` — full profile file set plus a `source` file recording the profile directory (see below) |
@@ -156,8 +156,13 @@ Backup copies the live `cacerts` file into `~/.trustprune/java/` (or `~/Library/
 ## Darwin notes
 
 - System root keychain is SIP-protected and is not rewritten.
-- Backup exports certificates from the **login** keychain only under `darwin/trustprune-backup-<time>/login.keychain/<sha256>.crt`.
-- Restore clears “Never Trust” overrides for Apple system roots where applicable, then re-adds missing login-keychain certs from the chosen backup. Empty `where` uses the latest backup; `--backup` may be the timestamp directory or the `login.keychain` directory itself.
+- Backup exports certificates from the **login** keychain under `darwin/trustprune-backup-<time>/login.keychain/<sha256>.crt`. It also records the admin trust settings, which hold the device-wide overrides such as the “Never Trust” settings `allowlist` writes for `/Library/Keychains/System.keychain`, next to `login.keychain/`: `admin-trust-settings.plist` is the output of `security trust-settings-export -d`, kept byte for byte, or the empty marker `admin-trust-settings.absent` is written when the admin domain has no trust settings. Any other export failure fails the backup. The backup is written to a hidden staging directory and published under its timestamp name only after every step succeeds. Per-user trust settings are not exported separately; the login keychain certificates are.
+- Restore checks the login keychain exports and the admin trust settings record before changing anything, and fails before any change when the record is invalid: both files present, or an `admin-trust-settings.plist` that is empty, unreadable, or not a property list.
+  - With `admin-trust-settings.plist`, restore replaces the admin trust settings with the recorded export (`sudo security trust-settings-import -d <plist>`). Importing needs root or admin authentication.
+  - With `admin-trust-settings.absent`, the admin domain had no trust settings when the backup was taken, so restore clears the admin trust settings by importing an empty trust settings record.
+  - With neither file, the backup was written before admin trust settings were recorded. Restore keeps its earlier behavior for it: it clears “Never Trust” overrides for Apple system roots where applicable.
+- Restore then re-adds missing login-keychain certs from the chosen backup. Empty `where` uses the latest backup; `--backup` may be the timestamp directory or the `login.keychain` directory itself. With no backup, restore fails before writing anything, including under `--dry-run`.
+- `restore --dry-run` prints the admin trust settings step (import the recorded export, clear the settings, or the earlier behavior for a backup with no record) and the login keychain step, and writes and imports nothing.
 
 ## Darwin `--app ssl` (`/etc/ssl/cert.pem`)
 

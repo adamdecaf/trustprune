@@ -37,7 +37,8 @@ import (
 //     domain has no trust settings.
 //
 // A backup with neither file was written before admin trust settings were
-// recorded. Restore ignores both files until it learns to reapply them.
+// recorded. Restore leaves the admin trust settings to its older behavior
+// for such a backup.
 const (
 	darwinAdminTrustBackupName = "admin-trust-settings.plist"
 	darwinAdminTrustAbsentName = "admin-trust-settings.absent"
@@ -253,3 +254,19 @@ func regularFileExists(path string) (bool, error) {
 	}
 	return true, nil
 }
+
+// darwinEmptyAdminTrustSettings is an admin trust settings record with no
+// entries. Apple documents resetting a trust settings domain to empty by
+// importing such a record with security trust-settings-import: importing
+// replaces the domain's settings, and a record with no entries removes them.
+const darwinEmptyAdminTrustSettings = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>trustList</key>
+	<dict/>
+	<key>trustVersion</key>
+	<integer>1</integer>
+</dict>
+</plist>
+`
