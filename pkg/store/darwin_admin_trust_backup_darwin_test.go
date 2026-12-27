@@ -42,8 +42,8 @@ func TestResolveDarwinLoginBackupDir_AdminTrustFilesIgnored(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if got != login {
-			t.Fatalf("%s: got %s want %s", name, got, login)
+		if want := resolvedDarwinTestPath(t, login); got != want {
+			t.Fatalf("%s: got %s want %s", name, got, want)
 		}
 	}
 }

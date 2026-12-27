@@ -848,15 +848,12 @@ func resolveDarwinLoginBackupDir(where string) (string, error) {
 		return "", err
 	}
 	if ok {
-		// Keep the supplied spelling when it names the same directory,
-		// such as when only a symlinked temp directory prefix differs.
-		if supplied := filepath.Join(where, "login.keychain"); supplied != login {
-			if a, errA := os.Stat(supplied); errA == nil {
-				if b, errB := os.Stat(login); errB == nil && os.SameFile(a, b) {
-					return supplied, nil
-				}
-			}
-		}
+		// Return the child of the resolved directory. A path built from
+		// the supplied spelling with filepath.Join is cleaned lexically,
+		// so when where contains a symlink followed by ".." and that
+		// child is itself a symlink, it can name another backup's
+		// login.keychain, and the admin trust record would be read from
+		// that other backup.
 		return login, nil
 	}
 	// where itself may be the login.keychain export dir (including empty).
