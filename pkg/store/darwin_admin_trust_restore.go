@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/adamdecaf/trustprune/pkg/file"
@@ -151,7 +152,190 @@ func checkDarwinBinaryPlistDict(data []byte) error {
 	if data[top]>>4 != 0x0d {
 		return errors.New("binary property list top object is not a dictionary")
 	}
+	offsets := make([]uint64, numObjects)
+	for i := range offsets {
+		start := tableOffset + uint64(i)*uint64(offsetIntSize)
+		offsets[i] = darwinBinaryPlistUint(data[start : start+uint64(offsetIntSize)])
+	}
+	p := &darwinBinaryPlist{
+		data:          data,
+		offsets:       offsets,
+		objectRefSize: uint64(objectRefSize),
+		tableOffset:   tableOffset,
+		state:         make([]byte, numObjects),
+	}
+	return p.checkObjects(topObject, 0)
+}
+
+// darwinBinaryPlist is a binary property list being checked.
+type darwinBinaryPlist struct {
+	data          []byte
+	offsets       []uint64
+	objectRefSize uint64
+	tableOffset   uint64
+	// state of each object: 0 not visited, 1 being walked, 2 walked.
+	state []byte
+}
+
+// maxDarwinBinaryPlistDepth bounds container nesting while walking, so a
+// deeply nested or crafted file cannot exhaust the stack.
+const maxDarwinBinaryPlistDepth = 128
+
+// checkObjects walks every object reachable from the top object and checks
+// that each is well formed and inside the object area.
+func (p *darwinBinaryPlist) checkObjects(ref uint64, depth int) error {
+	if depth > maxDarwinBinaryPlistDepth {
+		return errors.New("binary property list is nested too deeply")
+	}
+	if ref >= uint64(len(p.offsets)) {
+		return errors.New("binary property list object reference is out of range")
+	}
+	switch p.state[ref] {
+	case 1:
+		return errors.New("binary property list objects contain a cycle")
+	case 2:
+		return nil
+	}
+	p.state[ref] = 1
+	if err := p.checkObject(ref, depth); err != nil {
+		return err
+	}
+	p.state[ref] = 2
 	return nil
+}
+
+// objectArea returns the bytes from off up to the offset table, or an error
+// if off is outside the object area.
+func (p *darwinBinaryPlist) inObjectArea(off, n uint64) bool {
+	return off >= darwinBinaryPlistHeaderLen && off <= p.tableOffset && n <= p.tableOffset-off
+}
+
+// readCount reads the element count or length of the object at off, whose
+// marker has low nibble info. A low nibble of 0xf means an integer object
+// follows the marker. It returns the count and the offset after it.
+func (p *darwinBinaryPlist) readCount(off uint64, info byte) (uint64, uint64, error) {
+	if info != 0x0f {
+		return uint64(info), off + 1, nil
+	}
+	pos := off + 1
+	if !p.inObjectArea(pos, 1) {
+		return 0, 0, errors.New("truncated binary property list length")
+	}
+	marker := p.data[pos]
+	if marker>>4 != 0x01 {
+		return 0, 0, errors.New("binary property list length is not an integer")
+	}
+	size, err := darwinBinaryPlistIntSize(marker & 0x0f)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !p.inObjectArea(pos+1, size) {
+		return 0, 0, errors.New("truncated binary property list length")
+	}
+	v := p.data[pos+1 : pos+1+size]
+	if size == 16 && darwinBinaryPlistUint(v[:8]) != 0 {
+		return 0, 0, errors.New("binary property list length is too large")
+	}
+	if size == 16 {
+		v = v[8:]
+	}
+	return darwinBinaryPlistUint(v), pos + 1 + size, nil
+}
+
+// darwinBinaryPlistIntSize returns the byte size of an integer whose marker
+// has low nibble info.
+func darwinBinaryPlistIntSize(info byte) (uint64, error) {
+	if info > 4 {
+		return 0, errors.New("invalid binary property list integer size")
+	}
+	return 1 << info, nil
+}
+
+func (p *darwinBinaryPlist) checkRefs(pos, n uint64, depth int) error {
+	if n > (p.tableOffset-min(pos, p.tableOffset))/p.objectRefSize || !p.inObjectArea(pos, n*p.objectRefSize) {
+		return errors.New("truncated binary property list object references")
+	}
+	for i := uint64(0); i < n; i++ {
+		start := pos + i*p.objectRefSize
+		ref := darwinBinaryPlistUint(p.data[start : start+p.objectRefSize])
+		if err := p.checkObjects(ref, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *darwinBinaryPlist) checkObject(ref uint64, depth int) error {
+	off := p.offsets[ref]
+	if !p.inObjectArea(off, 1) {
+		return errors.New("binary property list object is out of bounds")
+	}
+	marker := p.data[off]
+	kind, info := marker>>4, marker&0x0f
+	switch kind {
+	case 0x00:
+		switch info {
+		case 0x00, 0x08, 0x09:
+			return nil
+		}
+		return errors.New("invalid binary property list singleton")
+	case 0x01, 0x02:
+		size, err := darwinBinaryPlistIntSize(info)
+		if err != nil {
+			return err
+		}
+		if kind == 0x02 && (info < 2 || info > 3) {
+			return errors.New("invalid binary property list real size")
+		}
+		if !p.inObjectArea(off+1, size) {
+			return errors.New("truncated binary property list number")
+		}
+		return nil
+	case 0x03:
+		if info != 0x03 {
+			return errors.New("invalid binary property list date")
+		}
+		if !p.inObjectArea(off+1, 8) {
+			return errors.New("truncated binary property list date")
+		}
+		return nil
+	case 0x04, 0x05, 0x06:
+		n, pos, err := p.readCount(off, info)
+		if err != nil {
+			return err
+		}
+		if kind == 0x06 {
+			if n > (p.tableOffset-min(pos, p.tableOffset))/2 {
+				return errors.New("truncated binary property list string")
+			}
+			n *= 2
+		}
+		if !p.inObjectArea(pos, n) {
+			return errors.New("truncated binary property list data or string")
+		}
+		return nil
+	case 0x08:
+		if !p.inObjectArea(off+1, uint64(info)+1) {
+			return errors.New("truncated binary property list UID")
+		}
+		return nil
+	case 0x0a, 0x0c:
+		n, pos, err := p.readCount(off, info)
+		if err != nil {
+			return err
+		}
+		return p.checkRefs(pos, n, depth)
+	case 0x0d:
+		n, pos, err := p.readCount(off, info)
+		if err != nil {
+			return err
+		}
+		if n > (^uint64(0))/2 {
+			return errors.New("binary property list dictionary is too large")
+		}
+		return p.checkRefs(pos, 2*n, depth)
+	}
+	return fmt.Errorf("unknown binary property list object type 0x%x", kind)
 }
 
 // darwinBinaryPlistUint reads a big-endian unsigned integer of 1 to 8 bytes.
@@ -225,6 +409,11 @@ func checkDarwinXMLPlistDict(data []byte) error {
 		}
 		tag := rest[1:end]
 		i += end + 1
+		if !strings.HasPrefix(tag, "/") {
+			if err := checkDarwinXMLAttributes(tag); err != nil {
+				return err
+			}
+		}
 		if strings.HasPrefix(tag, "/") {
 			name := strings.TrimSpace(tag[1:])
 			if len(stack) == 0 || stack[len(stack)-1] != name {
@@ -278,6 +467,90 @@ func checkDarwinXMLPlistDict(data []byte) error {
 func checkDarwinXMLText(text string, outside bool) error {
 	if outside && strings.TrimSpace(text) != "" {
 		return errors.New("text outside the root element")
+	}
+	if outside {
+		return nil
+	}
+	return checkDarwinXMLEntities(text)
+}
+
+// checkDarwinXMLEntities checks that every & in s starts &amp;, &lt;,
+// &gt;, &quot;, &apos;, or a numeric character reference (&#...; or
+// &#x...;).
+func checkDarwinXMLEntities(s string) error {
+	for {
+		i := strings.IndexByte(s, '&')
+		if i < 0 {
+			return nil
+		}
+		rest := s[i+1:]
+		end := strings.IndexByte(rest, ';')
+		if end < 0 {
+			return errors.New("unterminated XML entity reference")
+		}
+		ent := rest[:end]
+		if !darwinXMLEntityValid(ent) {
+			return fmt.Errorf("invalid XML entity reference &%s;", ent)
+		}
+		s = rest[end+1:]
+	}
+}
+
+func darwinXMLEntityValid(ent string) bool {
+	switch ent {
+	case "amp", "lt", "gt", "quot", "apos":
+		return true
+	}
+	if !strings.HasPrefix(ent, "#") {
+		return false
+	}
+	digits := ent[1:]
+	base := 10
+	if strings.HasPrefix(digits, "x") {
+		digits = digits[1:]
+		base = 16
+	}
+	if digits == "" {
+		return false
+	}
+	v, err := strconv.ParseUint(digits, base, 32)
+	if err != nil {
+		return false
+	}
+	// XML characters: #x9, #xA, #xD, #x20-#xD7FF, #xE000-#xFFFD, #x10000-#x10FFFF.
+	switch {
+	case v == 0x9 || v == 0xA || v == 0xD:
+		return true
+	case v >= 0x20 && v <= 0xD7FF:
+		return true
+	case v >= 0xE000 && v <= 0xFFFD:
+		return true
+	case v >= 0x10000 && v <= 0x10FFFF:
+		return true
+	}
+	return false
+}
+
+// checkDarwinXMLAttributes checks the quoted attribute values in the
+// contents of a start tag.
+func checkDarwinXMLAttributes(tag string) error {
+	for i := 0; i < len(tag); i++ {
+		q := tag[i]
+		if q != '"' && q != '\'' {
+			continue
+		}
+		end := strings.IndexByte(tag[i+1:], q)
+		if end < 0 {
+			return errors.New("unterminated XML attribute value")
+		}
+		value := tag[i+1 : i+1+end]
+		if strings.Contains(value, "<") {
+			return errors.New("< in XML attribute value")
+		}
+		if err := checkDarwinXMLEntities(value); err != nil {
+			return err
+		}
+		i += end + 1
 	}
 	return nil
 }
