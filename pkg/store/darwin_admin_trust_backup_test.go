@@ -355,6 +355,8 @@ func TestReadDarwinAdminTrustBackup_BothFilesIsError(t *testing.T) {
 func TestGetLatestStoreBackupIgnoresDarwinStagingDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// Windows resolves the home directory from USERPROFILE, not HOME.
+	t.Setenv("USERPROFILE", home)
 	root, err := getBackupDir("darwin")
 	if err != nil {
 		t.Fatal(err)
