@@ -767,23 +767,23 @@ func getAppleRootCertificates() []*appleRoot {
 // directory of .crt files. Empty where is rejected; Restore fills it from
 // GetLatestBackup first.
 func resolveDarwinLoginBackupDir(where string) (string, error) {
-	dir, _, err := resolveDarwinLoginBackup(where)
+	dir, _, _, err := resolveDarwinLoginBackup(where)
 	return dir, err
 }
 
 // resolveDarwinLoginBackup is resolveDarwinLoginBackupDir plus the login
 // keychain exports it read and checked, so restore can re-add exactly the
 // exports that preflight validated.
-func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, error) {
+func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, os.FileInfo, error) {
 	if where == "" {
-		return "", nil, fmt.Errorf("restore: empty backup path")
+		return "", nil, nil, fmt.Errorf("restore: empty backup path")
 	}
 	st, err := os.Stat(where)
 	if err != nil {
-		return "", nil, fmt.Errorf("restore: error stating backup path %s, err=%w", where, err)
+		return "", nil, nil, fmt.Errorf("restore: error stating backup path %s, err=%w", where, err)
 	}
 	if !st.IsDir() {
-		return "", nil, fmt.Errorf("restore: backup path %s is not a directory", where)
+		return "", nil, nil, fmt.Errorf("restore: backup path %s is not a directory", where)
 	}
 
 	hasCrt := func(dir string, allowEmpty bool) ([]darwinLoginExport, bool, error) {
@@ -859,14 +859,14 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, error)
 	if _, base := darwinRawSplit(where); base != "login.keychain" {
 		resolved, err := filepath.EvalSymlinks(where)
 		if err != nil {
-			return "", nil, fmt.Errorf("restore: error resolving backup path %s, err=%w", where, err)
+			return "", nil, nil, fmt.Errorf("restore: error resolving backup path %s, err=%w", where, err)
 		}
 		selector = resolved
 	}
 	login := filepath.Join(selector, "login.keychain")
 	exports, ok, err := hasCrt(login, true)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	if ok {
 		// Return the child of the resolved directory. A path built from
@@ -875,7 +875,7 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, error)
 		// child is itself a symlink, it can name another backup's
 		// login.keychain, and the admin trust record would be read from
 		// that other backup.
-		return login, exports, nil
+		return withDarwinBackupDirIdentity(where, login, exports)
 	}
 	// where itself may be the login.keychain export dir (including empty).
 	allowEmptyWhere := filepath.Base(where) == "login.keychain"
@@ -884,16 +884,32 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, error)
 	// a symlink in where is retargeted between the two.
 	pinned, err := pinDarwinLoginBackupDir(where)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	exports, ok, err = hasCrt(pinned, allowEmptyWhere)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	if ok {
-		return pinned, exports, nil
+		return withDarwinBackupDirIdentity(where, pinned, exports)
 	}
-	return "", nil, fmt.Errorf("restore: no certificate backups found in %s", where)
+	return "", nil, nil, fmt.Errorf("restore: no certificate backups found in %s", where)
+}
+
+// withDarwinBackupDirIdentity records the identity of the backup directory
+// that holds the admin trust record for loginBackup, as it is when the login
+// exports have just been read. Admin trust planning checks that the
+// directory is still the same one after reading the record.
+func withDarwinBackupDirIdentity(where, loginBackup string, exports []darwinLoginExport) (string, []darwinLoginExport, os.FileInfo, error) {
+	dir, err := darwinAdminTrustRecordDir(where, loginBackup)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	id, err := os.Stat(dir)
+	if err != nil {
+		return "", nil, nil, fmt.Errorf("restore: check backup directory %s: %w", dir, err)
+	}
+	return loginBackup, exports, id, nil
 }
 
 // pinDarwinLoginBackupDir returns the login keychain export directory where
@@ -962,11 +978,11 @@ func (s darwinStore) Restore(where string) error {
 			return errNoBackup("darwin", darwinBackupDir)
 		}
 	}
-	loginBackup, loginExports, err := resolveDarwinLoginBackup(where)
+	loginBackup, loginExports, backupDirID, err := resolveDarwinLoginBackup(where)
 	if err != nil {
 		return err
 	}
-	adminTrust, err := planDarwinAdminTrustRestore(where, loginBackup)
+	adminTrust, err := planDarwinAdminTrustRestore(where, loginBackup, backupDirID)
 	if err != nil {
 		return err
 	}

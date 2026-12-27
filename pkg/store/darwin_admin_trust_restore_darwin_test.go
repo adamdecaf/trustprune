@@ -439,7 +439,7 @@ func TestDarwinRestore_ParentAliasRetargetedDuringPreflight(t *testing.T) {
 	darwinRestoreSymlink(t, filepath.Dir(a), alias)
 
 	where := filepath.Join(alias, filepath.Base(a), "login.keychain")
-	loginBackup, exports, err := resolveDarwinLoginBackup(where)
+	loginBackup, exports, _, err := resolveDarwinLoginBackup(where)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,7 +453,7 @@ func TestDarwinRestore_ParentAliasRetargetedDuringPreflight(t *testing.T) {
 	}
 	darwinRestoreSymlink(t, filepath.Dir(b), alias)
 
-	plan, err := planDarwinAdminTrustRestore(where, loginBackup)
+	plan, err := planDarwinAdminTrustRestore(where, loginBackup, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +481,7 @@ func TestPlanDarwinAdminTrustRestore_FlatDirAliasRetargeted(t *testing.T) {
 	alias := filepath.Join(root, "alias")
 	darwinRestoreSymlink(t, a, alias)
 
-	loginBackup, exports, err := resolveDarwinLoginBackup(alias)
+	loginBackup, exports, _, err := resolveDarwinLoginBackup(alias)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +493,7 @@ func TestPlanDarwinAdminTrustRestore_FlatDirAliasRetargeted(t *testing.T) {
 	}
 	darwinRestoreSymlink(t, b, alias)
 
-	plan, err := planDarwinAdminTrustRestore(alias, loginBackup)
+	plan, err := planDarwinAdminTrustRestore(alias, loginBackup, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,15 +508,90 @@ func TestPlanDarwinAdminTrustRestore_FlatDirAliasRetargeted(t *testing.T) {
 func TestPlanDarwinAdminTrustRestore_MissingBackupDirFails(t *testing.T) {
 	ts := darwinRestoreFixtureBackup(t)
 	writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), darwinAdminTrustFixture)
-	loginBackup, _, err := resolveDarwinLoginBackup(ts)
+	loginBackup, _, _, err := resolveDarwinLoginBackup(ts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(ts); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := planDarwinAdminTrustRestore(ts, loginBackup)
+	plan, err := planDarwinAdminTrustRestore(ts, loginBackup, nil)
 	if err == nil {
 		t.Fatalf("plan state=%d, want an error for a missing backup directory", plan.state)
+	}
+}
+
+// TestPlanDarwinAdminTrustRestore_BackupDirRemovedBeforeRecordRead checks
+// that admin trust planning fails, rather than treating the backup as
+// legacy, when the backup directory disappears after the initial directory
+// check and before the admin trust record is read.
+func TestPlanDarwinAdminTrustRestore_BackupDirRemovedBeforeRecordRead(t *testing.T) {
+	ts := darwinRestoreFixtureBackup(t)
+	writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+	loginBackup, _, id, err := resolveDarwinLoginBackup(ts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := darwinAdminTrustBeforeRecordRead
+	darwinAdminTrustBeforeRecordRead = func(string) {
+		if err := os.RemoveAll(ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { darwinAdminTrustBeforeRecordRead = orig })
+
+	plan, err := planDarwinAdminTrustRestore(ts, loginBackup, id)
+	if err == nil {
+		t.Fatalf("plan state=%d, want an error for a backup directory removed before the record read", plan.state)
+	}
+}
+
+// TestPlanDarwinAdminTrustRestore_BackupDirReplaced checks that admin trust
+// planning fails when the resolved backup directory is replaced by another
+// backup directory between reading the login exports and planning the admin
+// trust step, for both a timestamp backup and a flat backup.
+func TestPlanDarwinAdminTrustRestore_BackupDirReplaced(t *testing.T) {
+	for _, flat := range []bool{false, true} {
+		name := "timestamp backup"
+		if flat {
+			name = "flat backup"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			selected := filepath.Join(root, "selected")
+			login := selected
+			if !flat {
+				login = filepath.Join(selected, "login.keychain")
+			}
+			if err := os.MkdirAll(login, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeDarwinBackupCert(t, login)
+			writeDarwinRestoreFixture(t, filepath.Join(selected, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+
+			loginBackup, _, id, err := resolveDarwinLoginBackup(selected)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Replace the selected directory with another backup that has
+			// the absent marker.
+			if err := os.Rename(selected, filepath.Join(root, "moved")); err != nil {
+				t.Fatal(err)
+			}
+			replacementLogin := selected
+			if !flat {
+				replacementLogin = filepath.Join(selected, "login.keychain")
+			}
+			if err := os.MkdirAll(replacementLogin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeDarwinRestoreFixture(t, filepath.Join(selected, darwinAdminTrustAbsentName), "")
+
+			plan, err := planDarwinAdminTrustRestore(selected, loginBackup, id)
+			if err == nil || !strings.Contains(err.Error(), "was replaced") {
+				t.Fatalf("plan state=%d err=%v, want an error that the backup directory was replaced", plan.state, err)
+			}
+		})
 	}
 }

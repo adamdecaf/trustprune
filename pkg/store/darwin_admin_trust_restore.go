@@ -125,7 +125,15 @@ func darwinRawSplit(path string) (parent, base string) {
 // root is a dictionary, the form security trust-settings-export writes. A
 // backup holding both record files, or a recorded export that fails these
 // checks, is an error.
-func planDarwinAdminTrustRestore(where, loginBackup string) (darwinAdminTrustRestore, error) {
+// darwinAdminTrustBeforeRecordRead runs between the backup directory check
+// and the admin trust record read. Tests replace it to change the backup
+// directory in that window.
+var darwinAdminTrustBeforeRecordRead = func(string) {}
+
+// planDarwinAdminTrustRestore plans the admin trust step. backupDirID is the
+// identity of the backup directory recorded when the login exports were
+// read, or nil to skip the identity check.
+func planDarwinAdminTrustRestore(where, loginBackup string, backupDirID os.FileInfo) (darwinAdminTrustRestore, error) {
 	dir, err := darwinAdminTrustRecordDir(where, loginBackup)
 	if err != nil {
 		return darwinAdminTrustRestore{}, err
@@ -138,9 +146,23 @@ func planDarwinAdminTrustRestore(where, loginBackup string) (darwinAdminTrustRes
 	} else if !st.IsDir() {
 		return darwinAdminTrustRestore{}, fmt.Errorf("restore: backup directory %s is not a directory", dir)
 	}
+	darwinAdminTrustBeforeRecordRead(dir)
 	state, plist, err := readDarwinAdminTrustBackup(dir)
 	if err != nil {
 		return darwinAdminTrustRestore{}, fmt.Errorf("restore: %w", err)
+	}
+	// Check again after the record read: if the directory disappeared
+	// after the first check, both missing record files look like a legacy
+	// backup. If it was replaced, the record may come from another backup.
+	st, err := os.Stat(dir)
+	if err != nil {
+		return darwinAdminTrustRestore{}, fmt.Errorf("restore: check backup directory %s: %w", dir, err)
+	}
+	if !st.IsDir() {
+		return darwinAdminTrustRestore{}, fmt.Errorf("restore: backup directory %s is not a directory", dir)
+	}
+	if backupDirID != nil && !os.SameFile(backupDirID, st) {
+		return darwinAdminTrustRestore{}, fmt.Errorf("restore: backup directory %s was replaced while restore was reading it", dir)
 	}
 	var data []byte
 	if state == darwinAdminTrustRecorded {
