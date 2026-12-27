@@ -44,10 +44,23 @@ type darwinAdminTrustRestore struct {
 // login.keychain/. When the restore path is the login.keychain directory
 // itself, the record is in its parent.
 func darwinAdminTrustRecordDir(where, loginBackup string) (string, error) {
-	// Resolve symlinks first, so a restore path that is a symlink under
-	// another name to a timestamp directory's login.keychain still finds
-	// the record in the real timestamp directory.
-	real, err := filepath.EvalSymlinks(loginBackup)
+	cleaned := filepath.Clean(loginBackup)
+	if filepath.Base(cleaned) == "login.keychain" {
+		// The supplied path is named login.keychain, so the record is in
+		// its parent, even when login.keychain itself is a symlink to a
+		// directory with another name or to another backup's
+		// login.keychain. Resolve the parent, not the symlink.
+		parent := filepath.Dir(cleaned)
+		real, err := filepath.EvalSymlinks(parent)
+		if err != nil {
+			return "", fmt.Errorf("restore: resolve backup directory %s: %w", parent, err)
+		}
+		return real, nil
+	}
+	// A restore path with another name may be a symlink to a timestamp
+	// directory's login.keychain. Resolve it so the record is read from
+	// the real timestamp directory.
+	real, err := filepath.EvalSymlinks(cleaned)
 	if err != nil {
 		return "", fmt.Errorf("restore: resolve login keychain backup %s: %w", loginBackup, err)
 	}
@@ -351,7 +364,7 @@ func darwinBinaryPlistUint(b []byte) uint64 {
 // whose root element is <plist> containing exactly one element, a <dict>.
 // It scans tags directly rather than decoding the document.
 func checkDarwinXMLPlistDict(data []byte) error {
-	text := string(bytes.TrimPrefix(data, []byte("ï»¿")))
+	text := string(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
 	var stack []string
 	plistClosed := false
 	plistChildren := 0
@@ -531,14 +544,57 @@ func darwinXMLEntityValid(ent string) bool {
 	return false
 }
 
-// checkDarwinXMLAttributes checks the quoted attribute values in the
-// contents of a start tag.
+// checkDarwinXMLAttributes checks the attributes in the contents of a start
+// tag, after the element name. Each attribute must be preceded by XML
+// whitespace and be a name, optional whitespace, "=", optional whitespace,
+// and a single- or double-quoted value. Values must not contain < and must
+// use valid entity references. Nothing else may appear before the end of
+// the tag, except the / of a self-closing tag.
 func checkDarwinXMLAttributes(tag string) error {
-	for i := 0; i < len(tag); i++ {
-		q := tag[i]
-		if q != '"' && q != '\'' {
-			continue
+	i := 0
+	for i < len(tag) && !darwinXMLSpace(tag[i]) {
+		i++
+	}
+	for {
+		if i >= len(tag) {
+			return nil
 		}
+		if tag[i] == '/' && i == len(tag)-1 {
+			return nil
+		}
+		if !darwinXMLSpace(tag[i]) {
+			return errors.New("XML attribute must be preceded by whitespace")
+		}
+		for i < len(tag) && darwinXMLSpace(tag[i]) {
+			i++
+		}
+		if i >= len(tag) {
+			return nil
+		}
+		if tag[i] == '/' && i == len(tag)-1 {
+			return nil
+		}
+		start := i
+		for i < len(tag) && !darwinXMLSpace(tag[i]) && tag[i] != '=' && tag[i] != '/' {
+			i++
+		}
+		if !darwinXMLNameValid(tag[start:i]) {
+			return fmt.Errorf("invalid XML attribute name %q", tag[start:i])
+		}
+		for i < len(tag) && darwinXMLSpace(tag[i]) {
+			i++
+		}
+		if i >= len(tag) || tag[i] != '=' {
+			return fmt.Errorf("XML attribute %q has no value", tag[start:i])
+		}
+		i++
+		for i < len(tag) && darwinXMLSpace(tag[i]) {
+			i++
+		}
+		if i >= len(tag) || (tag[i] != '"' && tag[i] != '\'') {
+			return fmt.Errorf("XML attribute %q value is not quoted", tag[start:i])
+		}
+		q := tag[i]
 		end := strings.IndexByte(tag[i+1:], q)
 		if end < 0 {
 			return errors.New("unterminated XML attribute value")
@@ -550,9 +606,32 @@ func checkDarwinXMLAttributes(tag string) error {
 		if err := checkDarwinXMLEntities(value); err != nil {
 			return err
 		}
-		i += end + 1
+		i += end + 2
 	}
-	return nil
+}
+
+func darwinXMLSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+// darwinXMLNameValid reports whether name is an XML Name, checked for ASCII
+// letters, digits, "_", "-", ".", and ":", which covers the names plists use.
+func darwinXMLNameValid(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == ':'
+		if letter {
+			continue
+		}
+		if i > 0 && (c >= '0' && c <= '9' || c == '-' || c == '.') {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // darwinXMLTagEnd returns the index of the > that ends the tag at the start

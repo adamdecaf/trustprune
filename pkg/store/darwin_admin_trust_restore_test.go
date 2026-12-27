@@ -327,13 +327,13 @@ func TestCheckDarwinTrustSettingsPlist(t *testing.T) {
 	// The empty-dictionary fixture with its 0xd0 marker changed to 0xd1,
 	// which declares one key-value pair that is not present.
 	binaryMissingEntry := "62706c6973743030d1080000000000000101000000000000000100000000000000000000000000000009"
-	// A dictionary declaring one entry whose key and value refs are cut off
-	// before the offset table.
-	binaryTruncatedRefs := "62706c6973743030d101000000000000010100000000000000010000000000000000000000000000000a"
+	// A dictionary declaring one entry with only its key ref before the
+	// offset table, so the value ref is missing.
+	binaryTruncatedRefs := "62706c6973743030d10108000000000000010100000000000000010000000000000000000000000000000a"
 	// A dictionary with one entry whose value ref 0x7f is beyond the object count.
-	binaryBadRef := "62706c6973743030d1017f5c6b1001000000000000010100000000000000030000000000000000000000000000000d"
+	binaryBadRef := "62706c6973743030d1017f516b080b000000000000010100000000000000020000000000000000000000000000000d"
 	// A string declaring 5 characters with only 2 present.
-	binaryTruncatedString := "62706c6973743030d10102556162556b6579100102000000000000010100000000000000040000000000000000000000000000000f"
+	binaryTruncatedString := "62706c6973743030d10102516b556162080b0d0000000000000101000000000000000300000000000000000000000000000010"
 	binaryArray := "62706c6973743030a2010210011002080b0d000000000000010100000000000000030000000000000000000000000000000f"
 	full := darwinBinaryPlistFixture(t, binaryDict)
 
@@ -349,6 +349,10 @@ func TestCheckDarwinTrustSettingsPlist(t *testing.T) {
 		{"binary empty dict", darwinBinaryPlistFixture(t, binaryEmptyDict), true},
 		{"binary empty dict 0xd0", darwinBinaryPlistFixture(t, binaryOnlyEmptyDict), true},
 		{"binary with nested containers and extended counts", darwinBinaryPlistFixture(t, binaryBig), true},
+		{"xml without BOM", []byte(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>`), true},
+		{"xml with UTF-8 BOM", append([]byte{0xef, 0xbb, 0xbf}, []byte(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>`)...), true},
+		{"xml single-quoted attribute", []byte(`<plist version='1.0'><dict/></plist>`), true},
+		{"xml spaced attribute", []byte(`<plist version = "1.0" ><dict /></plist>`), true},
 		{"xml entities", []byte(`<plist version="1.0"><dict><key>a&amp;b</key><string>&lt;&#65;&#x1F600;&apos;&quot;&gt;</string></dict></plist>`), true},
 		{"bare bplist00", []byte("bplist00"), false},
 		{"truncated binary", full[:len(full)-10], false},
@@ -367,6 +371,10 @@ func TestCheckDarwinTrustSettingsPlist(t *testing.T) {
 		{"xml unterminated entity", []byte(`<plist><dict><key>a</key><string>&amp</string></dict></plist>`), false},
 		{"xml unknown entity", []byte(`<plist><dict><key>a</key><string>&nbsp;</string></dict></plist>`), false},
 		{"xml bare ampersand in attribute", []byte(`<plist version="1&"><dict/></plist>`), false},
+		{"xml unquoted attribute value", []byte(`<plist version=1.0><dict/></plist>`), false},
+		{"xml attribute without value", []byte(`<plist foo><dict/></plist>`), false},
+		{"xml attribute without leading whitespace", []byte(`<plist version="1.0"foo="x"><dict/></plist>`), false},
+		{"xml trailing garbage in tag", []byte(`<plist version="1.0" x><dict/></plist>`), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := checkDarwinTrustSettingsPlist(tc.data)
@@ -375,6 +383,100 @@ func TestCheckDarwinTrustSettingsPlist(t *testing.T) {
 			}
 			if !tc.ok && err == nil {
 				t.Fatal("accepted invalid property list")
+			}
+		})
+	}
+}
+
+// TestCheckDarwinTrustSettingsPlist_ErrorReasons checks that malformed binary
+// fixtures and XML attributes fail for the intended reason, not earlier at
+// trailer validation.
+func TestCheckDarwinTrustSettingsPlist_ErrorReasons(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		data    []byte
+		wantErr string
+	}{
+		{"binary dict with truncated refs", darwinBinaryPlistFixture(t, "62706c6973743030d10108000000000000010100000000000000010000000000000000000000000000000a"), "truncated binary property list object references"},
+		{"binary reference out of range", darwinBinaryPlistFixture(t, "62706c6973743030d1017f516b080b000000000000010100000000000000020000000000000000000000000000000d"), "object reference is out of range"},
+		{"binary truncated string", darwinBinaryPlistFixture(t, "62706c6973743030d10102516b556162080b0d0000000000000101000000000000000300000000000000000000000000000010"), "truncated binary property list data or string"},
+		{"xml unquoted attribute value", []byte(`<plist version=1.0><dict/></plist>`), "not quoted"},
+		{"xml attribute without value", []byte(`<plist foo><dict/></plist>`), "no value"},
+		{"xml attribute without leading whitespace", []byte(`<plist version="1.0"foo="x"><dict/></plist>`), "preceded by whitespace"},
+		{"xml trailing garbage in tag", []byte(`<plist version="1.0" x><dict/></plist>`), "no value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkDarwinTrustSettingsPlist(tc.data)
+			if err == nil {
+				t.Fatal("accepted invalid property list")
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error %q does not mention %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestPlanDarwinAdminTrustRestore_LoginKeychainSymlink checks that a restore
+// path named login.keychain that is itself a symlink still reads the admin
+// trust settings record from its own parent timestamp directory, whether the
+// symlink points to a differently named directory or to another backup's
+// login.keychain.
+func TestPlanDarwinAdminTrustRestore_LoginKeychainSymlink(t *testing.T) {
+	for _, target := range []string{"certs", "other login.keychain"} {
+		t.Run(target, func(t *testing.T) {
+			root := t.TempDir()
+			ts := filepath.Join(root, "darwin", "trustprune-backup-20261226T000000Z")
+			if err := os.MkdirAll(ts, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			var dest string
+			if target == "certs" {
+				dest = filepath.Join(root, "certs")
+			} else {
+				other := filepath.Join(root, "darwin", "trustprune-backup-20261225T000000Z")
+				dest = filepath.Join(other, "login.keychain")
+				// The other backup records the absent marker, which the
+				// selected backup must not pick up.
+				if err := os.MkdirAll(other, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				writeDarwinRestoreFixture(t, filepath.Join(other, darwinAdminTrustAbsentName), "")
+			}
+			if err := os.MkdirAll(dest, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(ts, "login.keychain")
+			darwinRestoreSymlink(t, dest, link)
+
+			plan := func() (darwinAdminTrustRestore, error) {
+				return planDarwinAdminTrustRestore(link, link)
+			}
+			got, err := plan()
+			if err != nil || got.state != darwinAdminTrustNotRecorded {
+				t.Fatalf("no record: state=%d err=%v, want not recorded", got.state, err)
+			}
+
+			plist := filepath.Join(ts, darwinAdminTrustBackupName)
+			writeDarwinRestoreFixture(t, plist, darwinAdminTrustFixture)
+			got, err = plan()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.state != darwinAdminTrustRecorded || got.plist != darwinRestoreRealPath(t, plist) {
+				t.Fatalf("recorded: state=%d plist=%q, want recorded %q", got.state, got.plist, plist)
+			}
+
+			writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustAbsentName), "")
+			if _, err := plan(); err == nil || !strings.Contains(err.Error(), "both") {
+				t.Fatalf("both files: err=%v, want both-files error", err)
+			}
+			if err := os.Remove(plist); err != nil {
+				t.Fatal(err)
+			}
+			got, err = plan()
+			if err != nil || got.state != darwinAdminTrustAbsent {
+				t.Fatalf("absent: state=%d err=%v, want absent", got.state, err)
 			}
 		})
 	}
