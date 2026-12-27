@@ -91,6 +91,37 @@ func runDarwinAdminTrustExport(path string) ([]byte, error) {
 	return exec.Command("/usr/bin/security", "trust-settings-export", "-d", path).CombinedOutput()
 }
 
+// darwinAdminTrustImport runs security trust-settings-import -d to replace
+// the admin trust settings with the record in the file at path. Importing
+// admin trust settings needs root or admin authentication, so it runs
+// through sudo like the other admin trust changes. Tests replace this so
+// they do not change the live admin trust settings.
+var darwinAdminTrustImport = runDarwinAdminTrustImport
+
+func runDarwinAdminTrustImport(path string) ([]byte, error) {
+	cmd, err := file.SudoCommand("/usr/bin/security", "trust-settings-import", "-d", path)
+	if err != nil {
+		return nil, err
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if perr := darwinPrivilegeError(cmd, err, out); perr != err {
+			return out, perr
+		}
+	}
+	return out, err
+}
+
+// darwinRestoreLegacyAdminTrust clears Never Trust on Apple system roots,
+// the admin trust behavior of restore for a backup with no admin trust
+// settings record. Tests replace this so they do not change live trust.
+var darwinRestoreLegacyAdminTrust = restoreDarwinLegacyAdminTrust
+
+// darwinRestoreLoginKeychain re-adds login keychain certificates missing
+// from the login keychain export directory dir. Tests replace this so they
+// do not read or change the login keychain.
+var darwinRestoreLoginKeychain = restoreDarwinLoginKeychainCerts
+
 // darwinReadLoginCerts reads the certificates stored in the login keychain
 // at the given path. Tests replace this to make the login keychain export
 // fail without depending on how security treats a given file.
@@ -795,12 +826,37 @@ func resolveDarwinLoginBackupDir(where string) (string, error) {
 
 	// Empty login.keychain/ is a valid backup (zero login certs exported);
 	// Restore's re-add loop is then a no-op. Bad .crt files still error.
-	login := filepath.Join(where, "login.keychain")
+	//
+	// Resolve the supplied directory before looking for its login.keychain
+	// child, without cleaning it first. filepath.Join cleans the path, so
+	// for a path such as alias/.. where alias is a symlink, joining
+	// login.keychain would collapse alias/.. lexically and could select a
+	// different backup. A path whose own name is login.keychain is not
+	// resolved here, so restoring from <timestamp>/login.keychain keeps
+	// <timestamp> as the directory that holds the admin trust record.
+	selector := where
+	if _, base := darwinRawSplit(where); base != "login.keychain" {
+		resolved, err := filepath.EvalSymlinks(where)
+		if err != nil {
+			return "", fmt.Errorf("restore: error resolving backup path %s, err=%w", where, err)
+		}
+		selector = resolved
+	}
+	login := filepath.Join(selector, "login.keychain")
 	ok, err := hasCrt(login, true)
 	if err != nil {
 		return "", err
 	}
 	if ok {
+		// Keep the supplied spelling when it names the same directory,
+		// such as when only a symlinked temp directory prefix differs.
+		if supplied := filepath.Join(where, "login.keychain"); supplied != login {
+			if a, errA := os.Stat(supplied); errA == nil {
+				if b, errB := os.Stat(login); errB == nil && os.SameFile(a, b) {
+					return supplied, nil
+				}
+			}
+		}
 		return login, nil
 	}
 	// where itself may be the login.keychain export dir (including empty).
@@ -830,13 +886,22 @@ func darwinBackupCertFingerprint(name string) (string, bool) {
 	return fp, true
 }
 
-// Restore operates mostly on the system keychain and removes certificates which we've
-// explicitly marked "Never Trust". This re-enables them for use by apps.
+// Restore puts back the admin trust settings recorded in the backup, then
+// restores the login keychain from where (CLI --backup), or from the latest
+// darwin backup when where is empty. where may be a backup timestamp
+// directory (…/darwin/trustprune-backup-<UTC time>/) or the login.keychain
+// directory that holds the exported PEM files.
 //
-// Afterwards, the login keychain is restored from where (CLI --backup), or from the
-// latest darwin backup when where is empty. where may be a backup timestamp
-// directory (…/darwin/trustprune-backup-<UTC time>/) or the login.keychain directory that holds the
-// exported PEM files.
+// A backup that recorded admin-trust-settings.plist has those settings
+// imported, which replaces the current admin trust settings. A backup that
+// recorded admin-trust-settings.absent had no admin trust settings, so the
+// admin trust settings are cleared. A backup with neither file was written
+// before admin trust settings were recorded; for it, Restore keeps its older
+// behavior and removes certificates marked "Never Trust" among the Apple
+// system roots, which re-enables them for use by apps.
+//
+// The backup's login keychain exports and admin trust settings record are
+// both checked before anything is changed.
 func (s darwinStore) Restore(where string) error {
 	if where == "" {
 		var err error
@@ -852,15 +917,31 @@ func (s darwinStore) Restore(where string) error {
 	if err != nil {
 		return err
 	}
+	adminTrust, err := planDarwinAdminTrustRestore(where, loginBackup)
+	if err != nil {
+		return err
+	}
 	if DryRun() {
-		details := []string{
-			"reset trust settings toward Apple system roots",
-			fmt.Sprintf("re-add missing login keychain certs from %s", loginBackup),
-		}
+		details := []string{adminTrust.dryRunDetail()}
+		details = append(details, fmt.Sprintf("re-add missing login keychain certs from %s", loginBackup))
 		reportDryRun("restore", "darwin", systemKeychain, details...)
 		return nil
 	}
 
+	if adminTrust.state == darwinAdminTrustNotRecorded {
+		if err := darwinRestoreLegacyAdminTrust(); err != nil {
+			return err
+		}
+	} else if err := adminTrust.apply(darwinAdminTrustImport); err != nil {
+		return err
+	}
+
+	return darwinRestoreLoginKeychain(loginBackup)
+}
+
+// restoreDarwinLegacyAdminTrust removes "Never Trust" from Apple system
+// roots, as restore did before admin trust settings were recorded.
+func restoreDarwinLegacyAdminTrust() error {
 	// Grab apple provided system root, this is our baseline
 	roots, err := readInstalledCerts(systemRootCertificates)
 	if err != nil {
@@ -920,10 +1001,13 @@ func (s darwinStore) Restore(where string) error {
 			return fmt.Errorf("restore: problem cleaning up apple root %s: %w", root.cert.Subject, err)
 		}
 	}
+	return nil
+}
 
-	// Restore the login.keychain from the resolved backup directory
-	// (login.keychain/$sha256.crt exports).
-	dir := loginBackup
+// restoreDarwinLoginKeychainCerts re-adds certificates from the login
+// keychain export directory dir (login.keychain/$sha256.crt exports) that
+// are not already in the login keychain.
+func restoreDarwinLoginKeychainCerts(dir string) error {
 	if debug {
 		fmt.Printf("store/darwin: Found backup dir at %s\n", dir)
 	}
@@ -942,6 +1026,7 @@ func (s darwinStore) Restore(where string) error {
 	if err != nil {
 		return fmt.Errorf("restore: error reading backup dir contents, err=%w", err)
 	}
+	s := darwinStore{}
 	for i := range certfiles {
 		if certfiles[i].IsDir() {
 			continue
