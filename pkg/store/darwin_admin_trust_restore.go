@@ -17,10 +17,8 @@ package store
 
 import (
 	"bytes"
-	"encoding/xml"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,55 +88,37 @@ func checkDarwinAdminTrustExport(path string) error {
 	return nil
 }
 
-// checkDarwinTrustSettingsPlist checks that data is an XML or binary property
-// list whose root element is a dictionary.
+// checkDarwinTrustSettingsPlist checks that data is a binary property list,
+// or an XML property list whose root element is a dictionary with matching
+// opening and closing tags. security checks the contents on import.
 func checkDarwinTrustSettingsPlist(data []byte) error {
 	if bytes.HasPrefix(data, []byte("bplist00")) {
-		// Binary property lists are not parsed here; security checks them
-		// on import.
 		return nil
 	}
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	for {
-		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			return errors.New("no <plist> element")
-		}
-		if err != nil {
-			return err
-		}
-		start, ok := tok.(xml.StartElement)
-		if !ok || start.Name.Local != "plist" {
-			continue
-		}
-		for {
-			tok, err := dec.Token()
-			if err != nil {
-				if errors.Is(err, io.EOF) {
-					return errors.New("empty <plist> element")
-				}
-				return err
-			}
-			switch t := tok.(type) {
-			case xml.StartElement:
-				if t.Name.Local != "dict" {
-					return fmt.Errorf("root element is <%s>, not <dict>", t.Name.Local)
-				}
-				// The rest must be well-formed XML.
-				for {
-					_, err := dec.Token()
-					if errors.Is(err, io.EOF) {
-						return nil
-					}
-					if err != nil {
-						return err
-					}
-				}
-			case xml.EndElement:
-				return errors.New("empty <plist> element")
-			}
-		}
+	text := string(data)
+	i := strings.Index(text, "<plist")
+	if i < 0 {
+		return errors.New("no <plist> element")
 	}
+	rest := text[i:]
+	j := strings.Index(rest, ">")
+	if j < 0 {
+		return errors.New("unterminated <plist> tag")
+	}
+	rest = strings.TrimSpace(rest[j+1:])
+	if !strings.HasPrefix(rest, "<dict") {
+		return errors.New("root element is not <dict>")
+	}
+	if strings.Count(text, "<dict>")+strings.Count(text, "<dict/>") != strings.Count(text, "</dict>")+strings.Count(text, "<dict/>") {
+		return errors.New("unbalanced <dict> tags")
+	}
+	if !strings.Contains(rest, "</dict>") && !strings.Contains(rest, "<dict/>") {
+		return errors.New("missing </dict>")
+	}
+	if !strings.Contains(rest, "</plist>") {
+		return errors.New("missing </plist>")
+	}
+	return nil
 }
 
 // dryRunDetail describes the admin trust settings step of a restore dry-run.
