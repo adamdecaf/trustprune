@@ -864,6 +864,10 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, os.Fil
 		selector = resolved
 	}
 	login := filepath.Join(selector, "login.keychain")
+	// Record the identity of the resolved directory before reading the
+	// login exports, so a replacement between the export read and the
+	// identity capture is detected.
+	selectorID, selectorErr := os.Stat(selector)
 	exports, ok, err := hasCrt(login, true)
 	if err != nil {
 		return "", nil, nil, err
@@ -875,7 +879,10 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, os.Fil
 		// child is itself a symlink, it can name another backup's
 		// login.keychain, and the admin trust record would be read from
 		// that other backup.
-		return withDarwinBackupDirIdentity(where, login, exports)
+		if selectorErr != nil {
+			return "", nil, nil, fmt.Errorf("restore: check backup directory %s: %w", selector, selectorErr)
+		}
+		return withDarwinBackupDirIdentity(where, login, exports, selectorID)
 	}
 	// where itself may be the login.keychain export dir (including empty).
 	allowEmptyWhere := filepath.Base(where) == "login.keychain"
@@ -886,12 +893,18 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, os.Fil
 	if err != nil {
 		return "", nil, nil, err
 	}
+	// Record the identity of the backup directory that holds the admin
+	// trust record before reading the login exports.
+	pinnedID, err := statDarwinBackupRecordDir(where, pinned)
+	if err != nil {
+		return "", nil, nil, err
+	}
 	exports, ok, err = hasCrt(pinned, allowEmptyWhere)
 	if err != nil {
 		return "", nil, nil, err
 	}
 	if ok {
-		return withDarwinBackupDirIdentity(where, pinned, exports)
+		return withDarwinBackupDirIdentity(where, pinned, exports, pinnedID)
 	}
 	return "", nil, nil, fmt.Errorf("restore: no certificate backups found in %s", where)
 }
@@ -900,17 +913,36 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, os.Fil
 // that holds the admin trust record for loginBackup, as it is when the login
 // exports have just been read. Admin trust planning checks that the
 // directory is still the same one after reading the record.
-func withDarwinBackupDirIdentity(where, loginBackup string, exports []darwinLoginExport) (string, []darwinLoginExport, os.FileInfo, error) {
-	dir, err := darwinAdminTrustRecordDir(where, loginBackup)
+func withDarwinBackupDirIdentity(where, loginBackup string, exports []darwinLoginExport, before os.FileInfo) (string, []darwinLoginExport, os.FileInfo, error) {
+	darwinLoginBackupAfterExportRead(loginBackup)
+	id, err := statDarwinBackupRecordDir(where, loginBackup)
 	if err != nil {
 		return "", nil, nil, err
 	}
+	if !os.SameFile(before, id) {
+		return "", nil, nil, fmt.Errorf("restore: backup directory for %s was replaced while restore was reading it", loginBackup)
+	}
+	return loginBackup, exports, before, nil
+}
+
+// statDarwinBackupRecordDir stats the backup directory that holds the admin
+// trust record for loginBackup.
+func statDarwinBackupRecordDir(where, loginBackup string) (os.FileInfo, error) {
+	dir, err := darwinAdminTrustRecordDir(where, loginBackup)
+	if err != nil {
+		return nil, err
+	}
 	id, err := os.Stat(dir)
 	if err != nil {
-		return "", nil, nil, fmt.Errorf("restore: check backup directory %s: %w", dir, err)
+		return nil, fmt.Errorf("restore: check backup directory %s: %w", dir, err)
 	}
-	return loginBackup, exports, id, nil
+	return id, nil
 }
+
+// darwinLoginBackupAfterExportRead runs after the login exports are read and
+// before the backup directory identity is checked again. Tests replace it to
+// change the backup directory in that window.
+var darwinLoginBackupAfterExportRead = func(string) {}
 
 // pinDarwinLoginBackupDir returns the login keychain export directory where
 // with symlinks resolved, except that a directory named login.keychain is

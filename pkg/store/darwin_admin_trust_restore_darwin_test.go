@@ -629,3 +629,51 @@ func TestPlanDarwinAdminTrustRestore_BackupDirReplacedBeforeExportRead(t *testin
 		t.Fatalf("plan state=%d err=%v, want an error that the backup directory was replaced", plan.state, err)
 	}
 }
+
+// TestResolveDarwinLoginBackup_BackupDirReplacedAfterExportRead checks that
+// reading the login backup fails when the resolved backup directory is
+// replaced by another backup after the login exports are read and before the
+// backup directory identity is recorded, for both a timestamp backup and a
+// flat backup.
+func TestResolveDarwinLoginBackup_BackupDirReplacedAfterExportRead(t *testing.T) {
+	for _, flat := range []bool{false, true} {
+		name := "timestamp backup"
+		if flat {
+			name = "flat backup"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			selected := filepath.Join(root, "selected")
+			login := selected
+			if !flat {
+				login = filepath.Join(selected, "login.keychain")
+			}
+			if err := os.MkdirAll(login, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeDarwinBackupCert(t, login)
+			writeDarwinRestoreFixture(t, filepath.Join(selected, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+
+			orig := darwinLoginBackupAfterExportRead
+			darwinLoginBackupAfterExportRead = func(string) {
+				if err := os.Rename(selected, filepath.Join(root, "moved")); err != nil {
+					t.Fatal(err)
+				}
+				replacementLogin := selected
+				if !flat {
+					replacementLogin = filepath.Join(selected, "login.keychain")
+				}
+				if err := os.MkdirAll(replacementLogin, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				writeDarwinRestoreFixture(t, filepath.Join(selected, darwinAdminTrustAbsentName), "")
+			}
+			t.Cleanup(func() { darwinLoginBackupAfterExportRead = orig })
+
+			_, _, _, err := resolveDarwinLoginBackup(selected)
+			if err == nil || !strings.Contains(err.Error(), "was replaced") {
+				t.Fatalf("err=%v, want an error that the backup directory was replaced", err)
+			}
+		})
+	}
+}
