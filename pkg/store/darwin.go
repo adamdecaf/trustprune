@@ -879,19 +879,18 @@ func resolveDarwinLoginBackup(where string) (string, []darwinLoginExport, error)
 	}
 	// where itself may be the login.keychain export dir (including empty).
 	allowEmptyWhere := filepath.Base(where) == "login.keychain"
-	exports, ok, err = hasCrt(where, allowEmptyWhere)
+	// Pin where before reading its exports, so the exports and the admin
+	// trust record lookup that follows come from the same backup even if
+	// a symlink in where is retargeted between the two.
+	pinned, err := pinDarwinLoginBackupDir(where)
+	if err != nil {
+		return "", nil, err
+	}
+	exports, ok, err = hasCrt(pinned, allowEmptyWhere)
 	if err != nil {
 		return "", nil, err
 	}
 	if ok {
-		// Return a path that no longer depends on a symlink in where, so
-		// the admin trust record lookup that follows reads the backup the
-		// login exports came from even if such a symlink is retargeted
-		// between the two preflight steps.
-		pinned, err := pinDarwinLoginBackupDir(where)
-		if err != nil {
-			return "", nil, err
-		}
 		return pinned, exports, nil
 	}
 	return "", nil, fmt.Errorf("restore: no certificate backups found in %s", where)

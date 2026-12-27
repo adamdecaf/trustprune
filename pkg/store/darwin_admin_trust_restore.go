@@ -77,7 +77,9 @@ func darwinAdminTrustRecordDir(where, loginBackup string) (string, error) {
 	if filepath.Base(real) == "login.keychain" {
 		return filepath.Dir(real), nil
 	}
-	return filepath.Clean(where), nil
+	// Neither path is named login.keychain, so loginBackup is a flat
+	// directory of exports, already resolved by the login backup lookup.
+	return filepath.Clean(loginBackup), nil
 }
 
 // darwinRawSplit splits a path into its parent and final component without
@@ -127,6 +129,14 @@ func planDarwinAdminTrustRestore(where, loginBackup string) (darwinAdminTrustRes
 	dir, err := darwinAdminTrustRecordDir(where, loginBackup)
 	if err != nil {
 		return darwinAdminTrustRestore{}, err
+	}
+	// A backup directory that disappeared after the login exports were
+	// read must not be mistaken for a legacy backup, which has neither
+	// record file.
+	if st, err := os.Stat(dir); err != nil {
+		return darwinAdminTrustRestore{}, fmt.Errorf("restore: check backup directory %s: %w", dir, err)
+	} else if !st.IsDir() {
+		return darwinAdminTrustRestore{}, fmt.Errorf("restore: backup directory %s is not a directory", dir)
 	}
 	state, plist, err := readDarwinAdminTrustBackup(dir)
 	if err != nil {
