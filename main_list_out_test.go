@@ -437,7 +437,7 @@ func TestListAllowlistRequiresWeb(t *testing.T) {
 	if res.stdout != "" {
 		t.Fatalf("stdout=%q, want empty", res.stdout)
 	}
-	if !strings.Contains(res.stderr, "--allowlist is only used with --ui web") {
+	if !strings.Contains(res.stderr, "--allowlist requires --ui web or --app android") {
 		t.Fatalf("stderr=%q", res.stderr)
 	}
 }
