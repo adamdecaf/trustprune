@@ -65,6 +65,7 @@ func testClientBundle(t *testing.T) []byte {
 }
 
 func TestDiscoverLockedPKCS12(t *testing.T) {
+	t.Setenv(javaStorePassEnv, "")
 	lockedTrust := opensslPKCS12(t, "-nokeys")
 	lockedClient := testClientBundle(t)
 
@@ -98,6 +99,7 @@ func TestDiscoverLockedPKCS12(t *testing.T) {
 }
 
 func TestLockedPKCS12MayBeTruststore(t *testing.T) {
+	t.Setenv(javaStorePassEnv, "")
 	if !lockedPKCS12MayBeTruststore(opensslPKCS12(t, "-nokeys")) {
 		t.Error("encrypted truststore: want possible truststore")
 	}
@@ -107,6 +109,7 @@ func TestLockedPKCS12MayBeTruststore(t *testing.T) {
 }
 
 func TestDiscoverLockedPKCS12Keytool(t *testing.T) {
+	t.Setenv(javaStorePassEnv, "")
 	if _, err := exec.LookPath("keytool"); err != nil {
 		t.Skip("keytool not installed")
 	}
@@ -137,5 +140,42 @@ func TestDiscoverLockedPKCS12Keytool(t *testing.T) {
 	}
 	if _, ok := found["/stores/java-client.p12"]; ok {
 		t.Errorf("java-client.p12: key store was listed")
+	}
+}
+
+// probePFX wraps authenticated-safe items in a minimal PKCS#12 file.
+func probePFX(items ...[]byte) []byte {
+	authSafe := derSeq(items...)
+	ci := derSeq(derOID(oidData), derExplicit0(derOctet(authSafe)))
+	return derSeq(derInt(3), ci)
+}
+
+func TestDiscoverLockedPKCS12MalformedReadableContent(t *testing.T) {
+	t.Setenv(javaStorePassEnv, "")
+	garbageSafe := derSeq(derOID(oidData), derExplicit0(derOctet([]byte{0x01})))
+	emptyEncrypted := derSeq(derOID(oidEncryptedData))
+	emptySafe := derSeq(derOID(oidData), derExplicit0(derOctet(derSeq())))
+
+	root := t.TempDir()
+	discoverWrite(t, root, "stores/garbage-safe.p12", probePFX(garbageSafe))
+	discoverWrite(t, root, "stores/empty-encrypted.p12", probePFX(emptyEncrypted))
+	discoverWrite(t, root, "stores/empty-safe.p12", probePFX(emptySafe))
+	discoverWrite(t, root, "stores/locked.p12", opensslPKCS12(t, "-nokeys"))
+
+	got, err := DiscoverStores(DiscoverOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, s := range got {
+		found[s.Path] = true
+	}
+	for _, p := range []string{"/stores/garbage-safe.p12", "/stores/empty-encrypted.p12", "/stores/empty-safe.p12"} {
+		if found[p] {
+			t.Errorf("%s: listed, want skipped", p)
+		}
+	}
+	if !found["/stores/locked.p12"] {
+		t.Error("/stores/locked.p12: locked truststore not listed")
 	}
 }
