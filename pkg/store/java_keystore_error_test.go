@@ -85,3 +85,27 @@ func TestOfflineJavaKeystoreCleanErrors(t *testing.T) {
 		t.Errorf("notks: err = %v, want clean format error", err)
 	}
 }
+
+func TestWrapKeytoolErrorJDK8InvalidFormat(t *testing.T) {
+	got := wrapKeytoolError("/ks/cacerts", errors.New("exit status 1"), "", "keytool error: java.io.IOException: Invalid keystore format", false, false)
+	want := "java keystore /ks/cacerts: not a JKS or PKCS#12 keystore"
+	if got.Error() != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestJavaKeystoreErrorsEscapeControlCharacters(t *testing.T) {
+	bad := "/ks/bad\nname.jks"
+	for name, err := range map[string]error{
+		"password": javaKeystorePasswordError(bad),
+		"format":   javaKeystoreFormatError(bad),
+	} {
+		if strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), `"/ks/bad\nname.jks"`) {
+			t.Errorf("%s: error %q is not a single line with a quoted path", name, err)
+		}
+	}
+	// Ordinary paths stay unquoted.
+	if got := javaKeystoreFormatError("/ks/my store.jks").Error(); !strings.HasPrefix(got, "java keystore /ks/my store.jks: ") {
+		t.Errorf("ordinary path changed: %q", got)
+	}
+}
