@@ -48,6 +48,12 @@
 
 ### Changed
 
+- `discover` now lists a `.p12` or `.pfx` file that it cannot open with `TRUSTPRUNE_JAVA_STOREPASS`, `changeit`, or an empty password with an unknown (`?`) count, unless the file's unencrypted contents show a private key or no trusted certificate. Before, such a file was listed only when it was named `cacerts`. A listed file is a candidate truststore, not a confirmed one: its encrypted contents cannot be classified without the password, so a client bundle whose private key is encrypted can be listed this way. Fixes #708.
+
+- `--app java` now reports a wrong keystore password, or a file that is not a JKS or PKCS#12 keystore, as one clean `ERROR:` line, such as `ERROR: java keystore <path>: wrong password; set TRUSTPRUNE_JAVA_STOREPASS to the keystore password` or `ERROR: java keystore <path>: not a JKS or PKCS#12 keystore`. The message no longer includes the `store/java:` wrapper or raw keytool text, and the PKCS#12 password and non-keystore errors, which previously had no `ERROR:` prefix, now have one. The raw keytool output is still printed with `DEBUG=1`. The same messages are used with `--root`. Fixes #710.
+
+- `allowlist --backup` now prints only the new backup path on stderr by default, like a plain `backup`, and prints nothing when it reuses an existing backup. The `Backup written to <path>` and `Backup up to date, <store> store unchanged since <path>` sentences are printed only with `-v`. Fixes #714.
+
 - The project license changed from the Apache License 2.0 to the GNU General Public License v3.0 only (`GPL-3.0-only`). `LICENSE` now holds the GPLv3 text, and source file headers, code-generator templates, `README.md`, and the documentation name GPLv3. (#669, #670)
 
 - When `gen-allowlist --from` finds no browser history URLs, the error now says what was checked. If no History file exists, the `unable to find <browser> History file` error (and the Firefox `places.sqlite` and Safari `History.db` errors) lists the paths searched. If History files were read but no URL is left, `no urls found to generate allowlist from` and `--from browsers`' `no browser history found` name the History files read, any found but unreadable, and how many URLs the 90-day cutoff dropped (including entries with no recorded visit). Closes #567.
