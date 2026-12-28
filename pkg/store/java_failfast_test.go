@@ -142,7 +142,7 @@ func TestJava_CacertsDirectoryFailsFast(t *testing.T) {
 	if strings.Contains(err.Error(), "no cacerts at") {
 		t.Fatalf("directory error must be distinct from missing cacerts: %v", err)
 	}
-	if strings.Contains(err.Error(), "wrong keystore password") {
+	if strings.Contains(err.Error(), javaStorePassEnv) {
 		t.Fatalf("directory error must be distinct from wrong password: %v", err)
 	}
 }
@@ -155,8 +155,8 @@ exit 1`)
 
 	started := time.Now()
 	_, err := javaStore{}.List(nil)
-	assertJavaFailsFast(t, err, keystoreTamperedMessage, started)
-	if !strings.Contains(err.Error(), "wrong keystore password") {
+	assertJavaFailsFast(t, err, "wrong password", started)
+	if !strings.Contains(err.Error(), javaStorePassEnv) {
 		t.Fatalf("expected distinct wrong-password error, got %v", err)
 	}
 	if strings.Contains(err.Error(), "is a directory") || strings.Contains(err.Error(), "no cacerts at") {

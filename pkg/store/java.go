@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -1294,7 +1295,7 @@ func (k keytool) runKeytool(kpath string, args []string, useSudo bool) ([]byte, 
 			}
 		}
 		rootMayStillRun := useSudo && !usedRootTimeout && timedOut
-		werr := wrapKeytoolError(err, stdout.String(), stderr.String(), timedOut, rootMayStillRun)
+		werr := wrapKeytoolError(kpath, err, stdout.String(), stderr.String(), timedOut, rootMayStillRun)
 		if useSudo && !timedOut && file.Unattended() && sudoRefused(stderr.String()) {
 			werr = fmt.Errorf("%s; %w", strings.Join(strings.Fields(werr.Error()), " "), file.PrivilegeFailure(file.PrivilegeTarget(kpath), true, err, ""))
 		}
@@ -1309,7 +1310,7 @@ func sudoRefused(stderr string) bool {
 	return file.SudoRefused(stderr)
 }
 
-func wrapKeytoolError(err error, stdout, stderr string, timedOut, rootMayStillRun bool) error {
+func wrapKeytoolError(kpath string, err error, stdout, stderr string, timedOut, rootMayStillRun bool) error {
 	detail := strings.TrimSpace(stderr)
 	if detail == "" {
 		detail = strings.TrimSpace(stdout)
@@ -1325,14 +1326,43 @@ func wrapKeytoolError(err error, stdout, stderr string, timedOut, rootMayStillRu
 		return errors.New(msg)
 	}
 	combined := stdout + "\n" + stderr
-	if strings.Contains(combined, keystoreTamperedMessage) {
-		if detail == "" {
-			detail = keystoreTamperedMessage
-		}
-		return fmt.Errorf("store/java: wrong keystore password: %s", detail)
+	if strings.Contains(combined, keystoreTamperedMessage) || strings.Contains(combined, errKeystorePassword.Error()) {
+		return javaKeystorePasswordError(kpath)
 	}
+	// Newer JDKs say "Unrecognized keystore format"; JDK 8 says
+	// "Invalid keystore format".
+	if strings.Contains(combined, "Unrecognized keystore format") || strings.Contains(combined, "Invalid keystore format") {
+		return javaKeystoreFormatError(kpath)
+	}
+	// Use %v, not %w: a wrapped *exec.ExitError satisfies cli.ExitCoder,
+	// which would print the message without the ERROR: prefix.
 	if detail != "" {
-		return fmt.Errorf("store/java: keytool: %w: %s", err, detail)
+		return fmt.Errorf("store/java: keytool: %v: %s", err, detail) //nolint:errorlint // %v on purpose: a wrapped *exec.ExitError satisfies cli.ExitCoder
 	}
-	return fmt.Errorf("store/java: keytool: %w", err)
+	return fmt.Errorf("store/java: keytool: %v", err) //nolint:errorlint // %v on purpose: a wrapped *exec.ExitError satisfies cli.ExitCoder
+}
+
+// javaKeystoreErrorPath returns path unchanged unless it contains a
+// non-printable character, such as a newline, which would break the
+// single-line ERROR: output. Such a path is returned in Go-quoted form.
+// Other Java keystore errors print paths unquoted, so ordinary paths stay
+// unquoted here too.
+func javaKeystoreErrorPath(path string) string {
+	for _, r := range path {
+		if !unicode.IsPrint(r) {
+			return strconv.Quote(path)
+		}
+	}
+	return path
+}
+
+// javaKeystorePasswordError reports that a Java keystore did not open with
+// the configured password.
+func javaKeystorePasswordError(path string) error {
+	return fmt.Errorf("java keystore %s: wrong password; set %s to the keystore password", javaKeystoreErrorPath(path), javaStorePassEnv)
+}
+
+// javaKeystoreFormatError reports that a file is not a Java keystore.
+func javaKeystoreFormatError(path string) error {
+	return fmt.Errorf("java keystore %s: not a JKS or PKCS#12 keystore", javaKeystoreErrorPath(path))
 }

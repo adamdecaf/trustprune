@@ -258,7 +258,14 @@ func (s offlineJavaStore) load() (*parsedKeystore, error) {
 	}
 	k, err := parseKeystore(data, keystorePassword())
 	if err != nil {
-		return nil, fmt.Errorf("store/java: keystore %s: %w", s.root.abs(s.path), err)
+		path := s.root.abs(s.path)
+		switch {
+		case errors.Is(err, errKeystorePassword):
+			return nil, javaKeystorePasswordError(path)
+		case errors.Is(err, errKeystoreFormat):
+			return nil, javaKeystoreFormatError(path)
+		}
+		return nil, fmt.Errorf("store/java: keystore %s: %w", path, err)
 	}
 	return k, nil
 }
