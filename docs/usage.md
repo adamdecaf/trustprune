@@ -76,7 +76,7 @@ An app that is not found is reported as `not-found`. Running `list`, `backup`, `
 |------|---------|
 | `--format json` | Emit a JSON array of `{name, found, path}` objects (default is a header row then one aligned line per store). An installed guide-only app adds `guide_only: true` (Foxit). A list-only store adds `read_only: true` (Chrome on macOS and Windows). |
 
-Default terse output looks like:
+Default short output looks like:
 
 ```text
 APP       STATUS     PATH
