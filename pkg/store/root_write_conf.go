@@ -645,7 +645,7 @@ func (s offlineLinuxStore) checkDebianConfBeforeWrite(added []*x509.Certificate)
 	if dropped == 0 {
 		return nil
 	}
-	return fmt.Errorf("refusing to change the linux store in the root: /%s %s, so rebuilding the bundle would drop %d of the %d certificates in /%s/%s; restore /%s (for example, reinstall the ca-certificates package in the root) before running add, allowlist, or remove",
+	return fmt.Errorf("refusing to change the linux store in the root: /%s %s, so rebuilding the bundle would drop %d of the %d certificates in /%s/%s; restore /%s (for example, reinstall the ca-certificates package in the root) before running add or allowlist",
 		debianCertsConf, st.problem(), dropped, len(bundle), debianEtcCertDir, debianBundleName, debianCertsConf)
 }
 
