@@ -15,6 +15,8 @@
 package store
 
 import (
+	"encoding/asn1"
+	"encoding/pem"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -175,6 +177,44 @@ func TestDiscoverLockedPKCS12MalformedReadableContent(t *testing.T) {
 	}
 }
 
+// testTrustedCertBag returns a certBag holding testdata/localcert.pem with
+// the trusted-usage attribute.
+func testTrustedCertBag(t *testing.T) []byte {
+	t.Helper()
+	block, _ := pem.Decode(discoverRead(t, "localcert.pem"))
+	if block == nil {
+		t.Fatal("localcert.pem: no PEM block")
+	}
+	certBag := derSeq(derOID(oidX509Cert), derExplicit0(derOctet(block.Bytes)))
+	return derSeq(derOID(oidCertBag), derExplicit0(certBag),
+		derSet([][]byte{derSeq(derOID(oidTrustedUsage), derSet(nil))}))
+}
+
+func TestLockedPKCS12MalformedTrustedCertBag(t *testing.T) {
+	t.Setenv(javaStorePassEnv, "")
+	attrs := derSet([][]byte{derSeq(derOID(oidTrustedUsage), derSet(nil))})
+	badCert := derSeq(derOID(oidCertBag), derExplicit0(derSeq(derOID(oidX509Cert), derExplicit0(derOctet([]byte{0x01})))), attrs)
+	notX509 := derSeq(derOID(oidCertBag), derExplicit0(derSeq(derOID(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 22, 2}), derExplicit0(derOctet([]byte("x"))))), attrs)
+	safe := func(bags ...[]byte) []byte {
+		return derSeq(derOID(oidData), derExplicit0(derOctet(derSeq(bags...))))
+	}
+	trailing := derSeq(append(derOID(oidSafeContentsBag), derExplicit0(append(derSeq(testTrustedCertBag(t)), 0x01))...))
+
+	if !lockedPKCS12MayBeTruststore(probePFX(safe(testTrustedCertBag(t)))) {
+		t.Error("valid trusted certBag: want possible truststore")
+	}
+	for name, data := range map[string][]byte{
+		"unparseable certificate":  probePFX(safe(badCert)),
+		"non-X.509 certBag":        probePFX(safe(notX509)),
+		"trailing nested bytes":    probePFX(safe(trailing)),
+		"empty authenticated safe": probePFX(),
+	} {
+		if lockedPKCS12MayBeTruststore(data) {
+			t.Errorf("%s: want not a truststore", name)
+		}
+	}
+}
+
 // nestedSafeContentsBag wraps bags in a safeContentsBag.
 func nestedSafeContentsBag(bags ...[]byte) []byte {
 	return derSeq(derOID(oidSafeContentsBag), derExplicit0(derSeq(bags...)))
@@ -182,8 +222,7 @@ func nestedSafeContentsBag(bags ...[]byte) []byte {
 
 func TestLockedPKCS12NestedKeyBag(t *testing.T) {
 	t.Setenv(javaStorePassEnv, "")
-	trustedCert := derSeq(derOID(oidCertBag), derExplicit0(derSeq()),
-		derSet([][]byte{derSeq(derOID(oidTrustedUsage), derSet(nil))}))
+	trustedCert := testTrustedCertBag(t)
 	keyBag := derSeq(derOID(oidShroudedKeyBag), derExplicit0(derSeq()))
 	safe := func(bags ...[]byte) []byte {
 		return derSeq(derOID(oidData), derExplicit0(derOctet(derSeq(bags...))))
@@ -198,11 +237,15 @@ func TestLockedPKCS12NestedKeyBag(t *testing.T) {
 	if lockedPKCS12MayBeTruststore(probePFX(safe(trustedCert, nestedSafeContentsBag(nestedSafeContentsBag(keyBag))))) {
 		t.Error("key bag nested two levels: want not a truststore")
 	}
-	deep := keyBag
-	for i := 0; i < lockedPKCS12MaxNesting+1; i++ {
-		deep = nestedSafeContentsBag(deep)
+	// Key-free fixtures, so only the depth guard decides the result.
+	atLimit := trustedCert
+	for i := 0; i < lockedPKCS12MaxNesting; i++ {
+		atLimit = nestedSafeContentsBag(atLimit)
 	}
-	if lockedPKCS12MayBeTruststore(probePFX(safe(trustedCert, deep))) {
-		t.Error("nesting past the depth limit: want not a truststore")
+	if !lockedPKCS12MayBeTruststore(probePFX(safe(atLimit))) {
+		t.Error("trusted certificate nested at the depth limit: want possible truststore")
+	}
+	if lockedPKCS12MayBeTruststore(probePFX(safe(nestedSafeContentsBag(atLimit)))) {
+		t.Error("trusted certificate nested past the depth limit: want not a truststore")
 	}
 }

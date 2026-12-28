@@ -1010,7 +1010,7 @@ func lockedPKCS12MayBeTruststore(data []byte) bool {
 	if _, err := asn1.Unmarshal(authSafe.Bytes, &items); err != nil {
 		return false
 	}
-	encrypted, plain, trusted := false, false, false
+	encrypted, trusted := false, false
 	for _, ci := range items {
 		if ci.Type.Equal(oidEncryptedData) {
 			inner, err := explicitContent(ci.Content)
@@ -1035,12 +1035,11 @@ func lockedPKCS12MayBeTruststore(data []byte) bool {
 		if rest, err := asn1.Unmarshal(inner.Bytes, &bags); err != nil || len(rest) != 0 {
 			return false
 		}
-		plain = true
 		if !scanLockedPKCS12Bags(bags, 0, &trusted) {
 			return false
 		}
 	}
-	if plain && !trusted && !encrypted {
+	if !trusted && !encrypted {
 		return false
 	}
 	return true
@@ -1071,12 +1070,8 @@ func scanLockedPKCS12Bags(bags []asn1.RawValue, depth int, trusted *bool) bool {
 			return false
 		}
 		if bag.ID.Equal(oidSafeContentsBag) {
-			inner, err := explicitContent(bag.Value)
-			if err != nil {
-				return false
-			}
 			var nested []asn1.RawValue
-			if rest, err := asn1.Unmarshal(inner.FullBytes, &nested); err != nil || len(rest) != 0 {
+			if rest, err := asn1.Unmarshal(bag.Value.Bytes, &nested); err != nil || len(rest) != 0 {
 				return false
 			}
 			if !scanLockedPKCS12Bags(nested, depth+1, trusted) {
@@ -1086,6 +1081,20 @@ func scanLockedPKCS12Bags(bags []asn1.RawValue, depth int, trusted *bool) bool {
 		}
 		if !bag.ID.Equal(oidCertBag) {
 			continue
+		}
+		var cb struct {
+			Type asn1.ObjectIdentifier
+			Data asn1.RawValue `asn1:"tag:0,explicit"`
+		}
+		if rest, err := asn1.Unmarshal(bag.Value.Bytes, &cb); err != nil || len(rest) != 0 || !cb.Type.Equal(oidX509Cert) {
+			return false
+		}
+		der, err := explicitContent(cb.Data)
+		if err != nil {
+			return false
+		}
+		if _, err := certutil.ParseCertificate(der.Bytes); err != nil {
+			return false
 		}
 		for _, a := range bag.Attributes {
 			if a.ID.Equal(oidTrustedUsage) {
