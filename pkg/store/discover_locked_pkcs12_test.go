@@ -156,26 +156,53 @@ func TestDiscoverLockedPKCS12MalformedReadableContent(t *testing.T) {
 	emptyEncrypted := derSeq(derOID(oidEncryptedData))
 	emptySafe := derSeq(derOID(oidData), derExplicit0(derOctet(derSeq())))
 
-	root := t.TempDir()
-	discoverWrite(t, root, "stores/garbage-safe.p12", probePFX(garbageSafe))
-	discoverWrite(t, root, "stores/empty-encrypted.p12", probePFX(emptyEncrypted))
-	discoverWrite(t, root, "stores/empty-safe.p12", probePFX(emptySafe))
-	discoverWrite(t, root, "stores/locked.p12", opensslPKCS12(t, "-nokeys"))
-
-	got, err := DiscoverStores(DiscoverOptions{Root: root})
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := map[string]bool{}
-	for _, s := range got {
-		found[s.Path] = true
-	}
-	for _, p := range []string{"/stores/garbage-safe.p12", "/stores/empty-encrypted.p12", "/stores/empty-safe.p12"} {
-		if found[p] {
-			t.Errorf("%s: listed, want skipped", p)
+	// Test the helper directly: these probes carry no MAC, so through
+	// DiscoverStores they would be rejected before the fallback runs.
+	for name, data := range map[string][]byte{
+		"garbage safe":    probePFX(garbageSafe),
+		"empty encrypted": probePFX(emptyEncrypted),
+		"empty safe":      probePFX(emptySafe),
+	} {
+		if !looksLikePKCS12(data) {
+			t.Fatalf("%s: probe is not structurally PKCS#12", name)
+		}
+		if lockedPKCS12MayBeTruststore(data) {
+			t.Errorf("%s: helper accepted malformed content", name)
 		}
 	}
-	if !found["/stores/locked.p12"] {
-		t.Error("/stores/locked.p12: locked truststore not listed")
+	if !lockedPKCS12MayBeTruststore(opensslPKCS12(t, "-nokeys")) {
+		t.Error("locked truststore: helper rejected it")
+	}
+}
+
+// nestedSafeContentsBag wraps bags in a safeContentsBag.
+func nestedSafeContentsBag(bags ...[]byte) []byte {
+	return derSeq(derOID(oidSafeContentsBag), derExplicit0(derSeq(bags...)))
+}
+
+func TestLockedPKCS12NestedKeyBag(t *testing.T) {
+	t.Setenv(javaStorePassEnv, "")
+	trustedCert := derSeq(derOID(oidCertBag), derExplicit0(derSeq()),
+		derSet([][]byte{derSeq(derOID(oidTrustedUsage), derSet(nil))}))
+	keyBag := derSeq(derOID(oidShroudedKeyBag), derExplicit0(derSeq()))
+	safe := func(bags ...[]byte) []byte {
+		return derSeq(derOID(oidData), derExplicit0(derOctet(derSeq(bags...))))
+	}
+
+	if !lockedPKCS12MayBeTruststore(probePFX(safe(trustedCert, nestedSafeContentsBag(trustedCert)))) {
+		t.Error("nested trusted certificate without a key: want possible truststore")
+	}
+	if lockedPKCS12MayBeTruststore(probePFX(safe(trustedCert, nestedSafeContentsBag(keyBag)))) {
+		t.Error("key bag nested one level: want not a truststore")
+	}
+	if lockedPKCS12MayBeTruststore(probePFX(safe(trustedCert, nestedSafeContentsBag(nestedSafeContentsBag(keyBag))))) {
+		t.Error("key bag nested two levels: want not a truststore")
+	}
+	deep := keyBag
+	for i := 0; i < lockedPKCS12MaxNesting+1; i++ {
+		deep = nestedSafeContentsBag(deep)
+	}
+	if lockedPKCS12MayBeTruststore(probePFX(safe(trustedCert, deep))) {
+		t.Error("nesting past the depth limit: want not a truststore")
 	}
 }

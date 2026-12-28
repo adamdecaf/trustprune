@@ -1036,26 +1036,62 @@ func lockedPKCS12MayBeTruststore(data []byte) bool {
 			return false
 		}
 		plain = true
-		for _, rb := range bags {
-			var bag p12SafeBag
-			if _, err := asn1.Unmarshal(rb.FullBytes, &bag); err != nil {
-				return false
-			}
-			if bag.ID.Equal(oidKeyBag) || bag.ID.Equal(oidShroudedKeyBag) {
-				return false
-			}
-			if !bag.ID.Equal(oidCertBag) {
-				continue
-			}
-			for _, a := range bag.Attributes {
-				if a.ID.Equal(oidTrustedUsage) {
-					trusted = true
-				}
-			}
+		if !scanLockedPKCS12Bags(bags, 0, &trusted) {
+			return false
 		}
 	}
 	if plain && !trusted && !encrypted {
 		return false
+	}
+	return true
+}
+
+// oidSafeContentsBag is a bag whose value is another SafeContents.
+var oidSafeContentsBag = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 12, 10, 1, 6}
+
+// lockedPKCS12MaxNesting bounds how deeply safeContentsBag values are
+// walked.
+const lockedPKCS12MaxNesting = 4
+
+// scanLockedPKCS12Bags walks readable SafeContents, including nested
+// safeContentsBag values, and reports whether they can belong to a
+// truststore. It returns false when it finds a private key bag or a
+// shrouded key bag, when a bag does not parse, or when nesting passes the
+// depth limit. It sets trusted when it finds a trusted certificate bag.
+func scanLockedPKCS12Bags(bags []asn1.RawValue, depth int, trusted *bool) bool {
+	if depth > lockedPKCS12MaxNesting {
+		return false
+	}
+	for _, rb := range bags {
+		var bag p12SafeBag
+		if _, err := asn1.Unmarshal(rb.FullBytes, &bag); err != nil {
+			return false
+		}
+		if bag.ID.Equal(oidKeyBag) || bag.ID.Equal(oidShroudedKeyBag) {
+			return false
+		}
+		if bag.ID.Equal(oidSafeContentsBag) {
+			inner, err := explicitContent(bag.Value)
+			if err != nil {
+				return false
+			}
+			var nested []asn1.RawValue
+			if rest, err := asn1.Unmarshal(inner.FullBytes, &nested); err != nil || len(rest) != 0 {
+				return false
+			}
+			if !scanLockedPKCS12Bags(nested, depth+1, trusted) {
+				return false
+			}
+			continue
+		}
+		if !bag.ID.Equal(oidCertBag) {
+			continue
+		}
+		for _, a := range bag.Attributes {
+			if a.ID.Equal(oidTrustedUsage) {
+				*trusted = true
+			}
+		}
 	}
 	return true
 }
