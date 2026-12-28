@@ -1,0 +1,141 @@
+// Copyright 2026 Adam Shannon
+//
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Licensed under the GNU General Public License v3.0 only (GPL-3.0-only).
+// You may obtain a copy of the License at
+//
+//	https://www.gnu.org/licenses/gpl-3.0.html
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+package store
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+// opensslPKCS12 runs openssl pkcs12 -export and returns the file contents.
+func opensslPKCS12(t *testing.T, args ...string) []byte {
+	t.Helper()
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl not installed")
+	}
+	out := filepath.Join(t.TempDir(), "out.p12")
+	cert := filepath.Join("..", "..", "testdata", "localcert.pem")
+	full := append([]string{"pkcs12", "-export", "-in", cert, "-out", out, "-passout", "pass:secret"}, args...)
+	if b, err := exec.Command("openssl", full...).CombinedOutput(); err != nil {
+		t.Fatalf("openssl pkcs12: %v: %s", err, b)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// testClientBundle builds a password-protected PKCS#12 client bundle that
+// holds a freshly generated private key and its self-signed certificate.
+func testClientBundle(t *testing.T) []byte {
+	t.Helper()
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl not installed")
+	}
+	dir := t.TempDir()
+	key := filepath.Join(dir, "key.pem")
+	cert := filepath.Join(dir, "cert.pem")
+	out := filepath.Join(dir, "client.p12")
+	if b, err := exec.Command("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-subj", "/CN=client", "-days", "30").CombinedOutput(); err != nil {
+		t.Fatalf("openssl req: %v: %s", err, b)
+	}
+	if b, err := exec.Command("openssl", "pkcs12", "-export", "-in", cert, "-inkey", key, "-out", out, "-passout", "pass:secret").CombinedOutput(); err != nil {
+		t.Fatalf("openssl pkcs12: %v: %s", err, b)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestDiscoverLockedPKCS12(t *testing.T) {
+	lockedTrust := opensslPKCS12(t, "-nokeys")
+	lockedClient := testClientBundle(t)
+
+	root := t.TempDir()
+	discoverWrite(t, root, "stores/locked.p12", lockedTrust)
+	discoverWrite(t, root, "stores/locked.pfx", lockedTrust)
+	discoverWrite(t, root, "stores/client.p12", lockedClient)
+	discoverWrite(t, root, "stores/cacerts", lockedTrust)
+
+	got, err := DiscoverStores(DiscoverOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]DiscoveredStore{}
+	for _, s := range got {
+		found[s.Path] = s
+	}
+	for _, p := range []string{"/stores/locked.p12", "/stores/locked.pfx", "/stores/cacerts"} {
+		s, ok := found[p]
+		if !ok {
+			t.Errorf("%s: locked PKCS#12 truststore not listed", p)
+			continue
+		}
+		if s.Kind != "pkcs12" || s.Certificates != nil {
+			t.Errorf("%s: kind=%s certificates=%v, want pkcs12 and unknown count", p, s.Kind, s.Certificates)
+		}
+	}
+	if _, ok := found["/stores/client.p12"]; ok {
+		t.Errorf("/stores/client.p12: client bundle with a private key was listed")
+	}
+}
+
+func TestLockedPKCS12MayBeTruststore(t *testing.T) {
+	if !lockedPKCS12MayBeTruststore(opensslPKCS12(t, "-nokeys")) {
+		t.Error("encrypted truststore: want possible truststore")
+	}
+	if lockedPKCS12MayBeTruststore(testClientBundle(t)) {
+		t.Error("client bundle: want not a truststore")
+	}
+}
+
+func TestDiscoverLockedPKCS12Keytool(t *testing.T) {
+	if _, err := exec.LookPath("keytool"); err != nil {
+		t.Skip("keytool not installed")
+	}
+	cert := filepath.Join("..", "..", "testdata", "localcert.pem")
+	root := t.TempDir()
+	trust := filepath.Join(root, "stores", "java-trust.p12")
+	keys := filepath.Join(root, "stores", "java-client.p12")
+	if err := os.MkdirAll(filepath.Dir(trust), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runKeytool(t, "-importcert", "-noprompt", "-alias", "a", "-file", cert, "-keystore", trust, "-storetype", "PKCS12", "-storepass", "secret"); err != nil {
+		t.Fatalf("keytool importcert: %v: %s", err, out)
+	}
+	if out, err := runKeytool(t, "-genkeypair", "-alias", "k", "-keystore", keys, "-storetype", "PKCS12", "-storepass", "secret", "-keypass", "secret", "-dname", "CN=k", "-keyalg", "RSA", "-validity", "30"); err != nil {
+		t.Fatalf("keytool genkeypair: %v: %s", err, out)
+	}
+	got, err := DiscoverStores(DiscoverOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]DiscoveredStore{}
+	for _, s := range got {
+		found[s.Path] = s
+	}
+	s, ok := found["/stores/java-trust.p12"]
+	if !ok || s.Certificates != nil {
+		t.Errorf("java-trust.p12: listed=%v store=%+v, want listed with unknown count", ok, s)
+	}
+	if _, ok := found["/stores/java-client.p12"]; ok {
+		t.Errorf("java-client.p12: key store was listed")
+	}
+}

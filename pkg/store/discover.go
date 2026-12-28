@@ -976,12 +976,78 @@ func classifyDiscoverPKCS12(data []byte, cacerts bool) (string, *int, bool) {
 		n := len(k.entries)
 		return DiscoverKindPKCS12, &n, true
 	}
-	// The keystore did not open with a known password. Report it only when
-	// it is structurally a PKCS#12 file, with an unknown count.
-	if !cacerts || !looksLikePKCS12(data) {
+	// The keystore did not open with a known password. Report it with an
+	// unknown count when it is structurally a PKCS#12 file, unless its
+	// unencrypted contents show that it is not a truststore.
+	if !looksLikePKCS12(data) {
+		return "", nil, false
+	}
+	if !cacerts && !lockedPKCS12MayBeTruststore(data) {
 		return "", nil, false
 	}
 	return DiscoverKindPKCS12, nil, true
+}
+
+// lockedPKCS12MayBeTruststore reports whether a PKCS#12 file that did not
+// open with a known password may be a truststore. Contents stored without
+// encryption can be read without the password: a private key bag means a
+// key store, such as a client certificate bundle, and no trusted
+// certificate bag means there is nothing to trust. Encrypted contents
+// cannot be told apart without the password, so they are treated as a
+// possible truststore.
+func lockedPKCS12MayBeTruststore(data []byte) bool {
+	var pfx p12PFX
+	if _, err := asn1.Unmarshal(data, &pfx); err != nil {
+		return false
+	}
+	authSafe, err := explicitContent(pfx.AuthSafe.Content)
+	if err != nil || authSafe.Tag != asn1.TagOctetString {
+		return false
+	}
+	var items []p12ContentInfo
+	if _, err := asn1.Unmarshal(authSafe.Bytes, &items); err != nil {
+		return false
+	}
+	encrypted, plain, trusted := false, false, false
+	for _, ci := range items {
+		if ci.Type.Equal(oidEncryptedData) {
+			encrypted = true
+			continue
+		}
+		if !ci.Type.Equal(oidData) {
+			continue
+		}
+		inner, err := explicitContent(ci.Content)
+		if err != nil || inner.Tag != asn1.TagOctetString {
+			continue
+		}
+		var bags []asn1.RawValue
+		if _, err := asn1.Unmarshal(inner.Bytes, &bags); err != nil {
+			continue
+		}
+		plain = true
+		for _, rb := range bags {
+			var bag p12SafeBag
+			if _, err := asn1.Unmarshal(rb.FullBytes, &bag); err != nil {
+				continue
+			}
+			if bag.ID.Equal(oidKeyBag) || bag.ID.Equal(oidShroudedKeyBag) {
+				return false
+			}
+			if !bag.ID.Equal(oidCertBag) {
+				continue
+			}
+			for _, a := range bag.Attributes {
+				if a.ID.Equal(oidTrustedUsage) {
+					trusted = true
+				}
+			}
+		}
+	}
+	if plain && !trusted && !encrypted {
+		return false
+	}
+	return true
 }
 
 func looksLikePKCS12(data []byte) bool {
