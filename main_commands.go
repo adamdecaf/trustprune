@@ -151,7 +151,13 @@ func allowlistCommand(st *runState) *cli.Command {
 
   allowlist refuses to change a store that has no backup. --backup takes one
   first, unless the newest backup of this store already has the same content
-  hash (the same check as backup --if-changed). Backup messages go to stderr.
+  hash (the same check as backup --if-changed). Backup messages go to stderr,
+  so --format json output is unchanged. By default, stderr shows only the new
+  backup path, or nothing when an existing backup is reused, apart from
+  warnings such as when the store cannot be hashed. With --dry-run, a backup
+  that would be taken is reported as "dry-run: would back up the <store>
+  store first". -v prints the full backup messages, "Backup written to
+  <path>" and "Backup up to date, <store> store unchanged since <path>".
     trustprune allowlist --file allowlist.yaml --backup
 
   --verify-hosts checks each comma-separated host (host, host:port, or an
