@@ -552,3 +552,54 @@ func TestBackupStatusSentencesOnlyWithVerbose(t *testing.T) {
 		t.Fatalf("after -v --keep 1: %v", got)
 	}
 }
+
+// TestAllowlistBackupOutputOnlyPathByDefault checks that the backup taken
+// before allowlist prints only the backup path by default, prints nothing
+// when the existing backup is reused, and prints the sentences with -v.
+func TestAllowlistBackupOutputOnlyPathByDefault(t *testing.T) {
+	bundle, backups := certifiBackupEnv(t)
+	store.SetVerbose(false)
+	t.Cleanup(func() { store.SetVerbose(false) })
+	s, err := store.ForAppWithFile("certifi", bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, ok := s.(allowlistTarget)
+	if !ok {
+		t.Fatalf("certifi store %T is not an allowlist target", s)
+	}
+	snapshot := func() string {
+		var buf strings.Builder
+		if _, _, _, err := ensureBackupSnapshot(target, "certifi", &buf); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	out := snapshot()
+	all := trustpruneBackups(t, backups)
+	if len(all) != 1 || out != all[0]+"\n" {
+		t.Fatalf("default write output %q, want only the backup path %v", out, all)
+	}
+	if out := snapshot(); out != "" {
+		t.Fatalf("default reuse output %q, want nothing", out)
+	}
+
+	store.SetVerbose(true)
+	if out := snapshot(); !strings.HasPrefix(out, "Backup up to date, certifi store unchanged since "+all[0]) {
+		t.Fatalf("-v reuse output %q", out)
+	}
+	// Change the store so the next snapshot writes a new backup.
+	certs, err := certutil.FromFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := certutil.ToFile(bundle, certs[:1]); err != nil {
+		t.Fatal(err)
+	}
+	out = snapshot()
+	all = trustpruneBackups(t, backups)
+	if len(all) != 2 || out != "Backup written to "+all[1]+"\n" {
+		t.Fatalf("-v write output %q, backups %v", out, all)
+	}
+}

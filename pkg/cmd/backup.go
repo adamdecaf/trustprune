@@ -279,7 +279,11 @@ func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snap
 			match = false
 		}
 		if match {
-			fmt.Fprintf(errOut, "Backup up to date, %s store unchanged since %s\n", id.Type, latest)
+			// By default nothing is printed when the existing backup is
+			// reused. The sentence is kept behind -v.
+			if store.Verbose() {
+				fmt.Fprintf(errOut, "Backup up to date, %s store unchanged since %s\n", id.Type, latest)
+			}
 			return latest, nil, false, nil
 		}
 	} else {
@@ -316,7 +320,13 @@ func ensureBackupSnapshot(s allowlistTarget, app string, errOut io.Writer) (snap
 		}
 	}
 	if created != "" {
-		fmt.Fprintf(errOut, "Backup written to %s\n", created)
+		// By default only the backup path is printed, as for a plain
+		// backup. The sentence is kept behind -v.
+		if store.Verbose() {
+			fmt.Fprintf(errOut, "Backup written to %s\n", created)
+		} else {
+			fmt.Fprintln(errOut, created)
+		}
 	}
 	if !verifyRequested() {
 		// Only a verification run pins the snapshot and compares its
