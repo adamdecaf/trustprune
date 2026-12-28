@@ -1375,7 +1375,7 @@ func listBefore(ctx context.Context, c *cli.Command) (context.Context, error) {
 		return ctx, err
 	}
 	if flagString(c, "allowlist") != "" && !strings.EqualFold(flagString(c, "ui"), "web") && !isAndroidListApp(app) {
-		return ctx, usageExit(c, "--allowlist is only used with --ui web")
+		return ctx, usageExit(c, "--allowlist requires --ui web or --app android")
 	}
 	if c.IsSet("country") {
 		// Check the raw value so surrounding whitespace is rejected too.
