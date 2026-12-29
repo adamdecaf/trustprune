@@ -1173,7 +1173,25 @@ func removeBackup(c backupEntry, id BackupIdentity) (removed bool, err error) {
 				beforeRemoveBackupDir(c.path)
 			}
 		}
-		if err := os.RemoveAll(c.path); err != nil {
+		// Move the directory out of the backup namespace before deleting
+		// its contents. A recursive delete removes entries one by one, so
+		// deleting in place can leave a backup whose files are partly gone
+		// under its backup name. For a darwin backup that can drop the
+		// admin trust settings record while login.keychain/ remains, and
+		// restore would then treat the backup as one written before admin
+		// trust settings were recorded. After the rename, the backup name
+		// is either the complete backup or gone.
+		retired, err := retireBackupDir(c.path)
+		if err != nil {
+			return false, err
+		}
+		if retired == "" {
+			return false, nil
+		}
+		if afterRetireBackupDir != nil {
+			afterRetireBackupDir(c.path, retired)
+		}
+		if err := os.RemoveAll(retired); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -1612,3 +1630,50 @@ func writeOfflineBundleMarker(backup string) error {
 	}
 	return f.Close()
 }
+
+// backupRemovalPrefix starts the hidden name a directory backup is renamed
+// to before its contents are deleted. The name does not parse as a backup
+// name, so backup listing and --keep ignore it.
+const backupRemovalPrefix = ".removing-"
+
+// retireBackupDir renames the directory backup at path to a hidden name in
+// the same parent and returns the new path. It returns "" when the
+// directory is already gone.
+func retireBackupDir(path string) (string, error) {
+	parent := filepath.Dir(path)
+	base := backupRemovalPrefix + filepath.Base(path)
+	for seq := 0; seq <= maxBackupNameSeq; seq++ {
+		name := base
+		if seq > 0 {
+			name = fmt.Sprintf("%s-%d", base, seq)
+		}
+		dest := filepath.Join(parent, name)
+		if _, err := os.Lstat(dest); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if err := os.Rename(path, dest); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return "", nil
+			}
+			if _, statErr := os.Lstat(dest); statErr == nil {
+				continue
+			}
+			return "", fmt.Errorf("remove backup %s: %w", path, err)
+		}
+		return dest, nil
+	}
+	return "", fmt.Errorf("remove backup %s: more than %d unfinished removals of this name", path, maxBackupNameSeq)
+}
+
+// isBackupRemovalName reports a directory left by an unfinished backup
+// removal.
+func isBackupRemovalName(name string) bool {
+	return strings.HasPrefix(name, backupRemovalPrefix)
+}
+
+// afterRetireBackupDir runs in removeBackup after a directory backup has
+// been renamed to its hidden removal name and before its contents are
+// deleted. Tests use it to observe an interrupted removal.
+var afterRetireBackupDir func(path, retired string)
