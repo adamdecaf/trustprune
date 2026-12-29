@@ -669,7 +669,7 @@ func listStoreBackupCandidates(primary, legacy string) (map[string]storeBackupCa
 	case primaryErr == nil:
 		for _, ent := range primaryEnts {
 			name := ent.Name()
-			if isBackupSourceSidecar(name) || isDarwinBackupStagingName(name) {
+			if isBackupSourceSidecar(name) || isDarwinBackupStagingName(name) || isBackupRemovalName(name) {
 				continue
 			}
 			seen[name] = storeBackupCand{path: filepath.Join(primary, name), fromPrimary: true}
@@ -687,7 +687,7 @@ func listStoreBackupCandidates(primary, legacy string) (map[string]storeBackupCa
 		case legacyErr == nil:
 			for _, ent := range legacyEnts {
 				name := ent.Name()
-				if isBackupSourceSidecar(name) || isDarwinBackupStagingName(name) {
+				if isBackupSourceSidecar(name) || isDarwinBackupStagingName(name) || isBackupRemovalName(name) {
 					continue
 				}
 				if _, ok := seen[name]; ok {
