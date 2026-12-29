@@ -15,8 +15,10 @@
 package store
 
 import (
+	"crypto/sha256"
 	"encoding/asn1"
 	"encoding/pem"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -247,5 +249,56 @@ func TestLockedPKCS12NestedKeyBag(t *testing.T) {
 	}
 	if lockedPKCS12MayBeTruststore(probePFX(safe(nestedSafeContentsBag(atLimit)))) {
 		t.Error("trusted certificate nested past the depth limit: want not a truststore")
+	}
+}
+
+func TestDiscoverLockedPKCS12MalformedTrustedCertBag(t *testing.T) {
+	t.Setenv(javaStorePassEnv, "")
+
+	// The MAC makes the fixtures fail with a password error when discovery
+	// does not know the password, which is what reaches the locked fallback.
+	locked := func(bag []byte) []byte {
+		authSafe := derSeq(derSeq(derOID(oidData), derExplicit0(derOctet(derSeq(bag)))))
+		salt := []byte("0123456789abcdef")
+		mac := pkcs12MAC(sha256.New, bmpPassword("secret"), salt, authSafe, 1)
+		macData := derSeq(derSeq(derSeq(derOID(oidSHA256)), derOctet(mac)), derOctet(salt), derInt(1))
+		return derSeq(derInt(3), derSeq(derOID(oidData), derExplicit0(derOctet(authSafe))), macData)
+	}
+
+	attrs := derSet([][]byte{derSeq(derOID(oidTrustedUsage), derSet(nil))})
+	badCert := derSeq(derOID(oidCertBag), derExplicit0(derSeq(derOID(oidX509Cert), derExplicit0(derOctet([]byte{0x01})))), attrs)
+	valid := locked(testTrustedCertBag(t))
+	malformed := locked(badCert)
+
+	k, err := parsePKCS12(valid, "secret")
+	if err != nil || len(k.entries) != 1 {
+		t.Fatalf("valid trusted bag with its password: keystore=%+v err=%v, want one entry", k, err)
+	}
+	for name, data := range map[string][]byte{"valid": valid, "malformed": malformed} {
+		for _, pw := range []string{defaultKeystorePassword, ""} {
+			if _, err := parsePKCS12(data, pw); !errors.Is(err, errKeystorePassword) {
+				t.Fatalf("%s with password %q: err=%v, want password error", name, pw, err)
+			}
+		}
+	}
+
+	root := t.TempDir()
+	discoverWrite(t, root, "stores/valid.p12", valid)
+	discoverWrite(t, root, "stores/malformed.p12", malformed)
+	got, err := DiscoverStores(DiscoverOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]DiscoveredStore{}
+	for _, s := range got {
+		found[s.Path] = s
+	}
+	if s, ok := found["/stores/valid.p12"]; !ok {
+		t.Error("/stores/valid.p12: valid trusted bag not listed")
+	} else if s.Kind != DiscoverKindPKCS12 || s.Certificates != nil {
+		t.Errorf("/stores/valid.p12: kind=%s certificates=%v, want pkcs12 and unknown count", s.Kind, s.Certificates)
+	}
+	if _, ok := found["/stores/malformed.p12"]; ok {
+		t.Error("/stores/malformed.p12: malformed trusted bag was listed")
 	}
 }
