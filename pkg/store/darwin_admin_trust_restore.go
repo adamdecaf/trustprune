@@ -934,14 +934,74 @@ func (p darwinAdminTrustRestore) apply(importSettings func(path string) ([]byte,
 	return nil
 }
 
+// errDarwinAdminTrustDenied marks an admin trust settings import that was
+// refused because of missing privileges or a canceled authorization.
+var errDarwinAdminTrustDenied = errors.New("admin trust settings import denied")
+
+type darwinAdminTrustDeniedError struct {
+	err error
+}
+
+func (e darwinAdminTrustDeniedError) Error() string { return e.err.Error() }
+func (e darwinAdminTrustDeniedError) Unwrap() []error {
+	return []error{e.err, errDarwinAdminTrustDenied}
+}
+
+// darwinAdminTrustDenied reports whether the importer's output shows a
+// privilege refusal or a canceled authorization.
+func darwinAdminTrustDenied(out []byte, err error) bool {
+	detail := strings.ToLower(string(out)) + " " + strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"authorization was canceled",
+		"authorization was cancelled",
+		"authorization canceled",
+		"authorization cancelled",
+		"authorization failed",
+		"authorization denied",
+		"authorization was denied",
+		"user canceled",
+		"user cancelled",
+		"authentication failed",
+		"errsecusercanceled",
+		"errsecauthfailed",
+		"errsecinteractionnotallowed",
+		"errauthorizationcanceled",
+		"errauthorizationdenied",
+		"must be run as root",
+		"requires root",
+		"needs root",
+		"need root",
+		"not in the sudoers",
+		"is not allowed to run sudo",
+		"is not allowed to execute",
+		"incorrect password attempt",
+		"no password was provided",
+		"sorry, try again",
+		"permission denied",
+		"operation not permitted",
+	} {
+		if strings.Contains(detail, marker) {
+			return true
+		}
+	}
+	return file.SudoRefused(string(out))
+}
+
 func importDarwinAdminTrust(path string, importSettings func(path string) ([]byte, error)) error {
 	out, err := importSettings(path)
 	if err != nil {
+		denied := darwinAdminTrustDenied(out, err)
+		var importErr error
 		msg := strings.TrimSpace(string(out))
 		if msg == "" {
-			return fmt.Errorf("restore: security trust-settings-import -d %s: %w", path, err)
+			importErr = fmt.Errorf("restore: security trust-settings-import -d %s: %w", path, err)
+		} else {
+			importErr = fmt.Errorf("restore: security trust-settings-import -d %s: %w: %s", path, err, msg)
 		}
-		return fmt.Errorf("restore: security trust-settings-import -d %s: %w: %s", path, err, msg)
+		if denied {
+			return darwinAdminTrustDeniedError{err: importErr}
+		}
+		return importErr
 	}
 	return nil
 }

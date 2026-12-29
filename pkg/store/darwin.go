@@ -20,6 +20,7 @@ package store
 
 import (
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1070,6 +1071,9 @@ func (s darwinStore) Restore(where string) error {
 			return err
 		}
 	} else if err := adminTrust.apply(darwinAdminTrustImport); err != nil {
+		if errors.Is(err, errDarwinAdminTrustDenied) {
+			return restoreDarwinLoginAfterDeniedImport(where, loginBackup, loginExports, darwinRestoreLoginKeychain, err)
+		}
 		return err
 	}
 
@@ -1218,4 +1222,26 @@ func darwinPrivilegeError(cmd *exec.Cmd, err error, out []byte) error {
 // trust settings differ from the live ones is not reused either.
 func (s darwinStore) backupReusable(backup string) bool {
 	return darwinAdminTrustBackupReusable(backup, darwinAdminTrustExport)
+}
+
+// restoreDarwinLoginAfterDeniedImport re-adds the login keychain
+// certificates captured during preflight after the admin trust settings
+// import was denied. It always returns an error so the partial restore is
+// not reported as success.
+func restoreDarwinLoginAfterDeniedImport(where, loginBackup string, exports []darwinLoginExport, restoreLogin func(string, []darwinLoginExport) error, denied error) error {
+	retryPath := where
+	if abs, err := filepath.Abs(where); err == nil && !strings.Contains(where, "..") {
+		retryPath = abs
+	}
+	quoted := "'" + strings.ReplaceAll(retryPath, "'", `'"'"'`) + "'"
+	retry := "trustprune restore --backup " + quoted
+	result := "partial restore: only login keychain certificates (user trust settings) were restored"
+	loginErr := restoreLogin(loginBackup, exports)
+	if loginErr != nil {
+		result = "restore incomplete: restoring login keychain certificates (user trust settings) failed: " + strings.Join(strings.Fields(loginErr.Error()), " ")
+	}
+	// Do not wrap command exit errors: a wrapped *exec.ExitError satisfies
+	// cli.ExitCoder and would change the CLI exit code and drop the ERROR: prefix.
+	return fmt.Errorf("restore: %s; admin trust settings were NOT restored because importing them was denied (%s). To retry from the same backup, run %s as the same user with administrator authorization; if --no-escalate or --non-interactive prevented authorization, rerun without that option",
+		result, strings.Join(strings.Fields(denied.Error()), " "), retry)
 }

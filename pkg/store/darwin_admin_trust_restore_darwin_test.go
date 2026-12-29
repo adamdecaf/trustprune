@@ -785,3 +785,70 @@ func TestResolveDarwinLoginBackup_SymlinkedChildCreatedAfterCheck(t *testing.T) 
 		t.Fatalf("loginBackup=%s exports=%d, want an error instead of reading the symlinked child", loginBackup, len(exports))
 	}
 }
+
+func TestDarwinRestore_DeniedAdminImportRestoresOnlyLogin(t *testing.T) {
+	for _, record := range []string{darwinAdminTrustBackupName, darwinAdminTrustAbsentName} {
+		t.Run(record, func(t *testing.T) {
+			setDarwinHome(t)
+			st := stubDarwinRestoreCalls(t)
+			ts := darwinRestoreFixtureBackup(t)
+			content := ""
+			if record == darwinAdminTrustBackupName {
+				content = darwinAdminTrustFixture
+			}
+			writeDarwinRestoreFixture(t, filepath.Join(ts, record), content)
+			darwinAdminTrustImport = func(string) ([]byte, error) {
+				return []byte("sudo: a password is required"), errors.New("exit status 1")
+			}
+			err := (darwinStore{}).Restore(ts)
+			if err == nil {
+				t.Fatal("denied admin import returned success")
+			}
+			if len(st.loginDirs) != 1 || st.loginDirs[0] != darwinRestoreRealPath(t, filepath.Join(ts, "login.keychain")) {
+				t.Errorf("login restore dirs=%v, want the selected backup's login keychain", st.loginDirs)
+			}
+			if st.legacy != 0 {
+				t.Errorf("legacy admin trust reset ran %d times", st.legacy)
+			}
+			for _, want := range []string{"partial restore", "only login keychain certificates", "admin trust settings were NOT restored", "trustprune restore --backup '" + ts + "'"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestDarwinRestore_OtherImportFailuresAndDeniedRecoveryFailure(t *testing.T) {
+	setDarwinHome(t)
+	st := stubDarwinRestoreCalls(t)
+	ts := darwinRestoreFixtureBackup(t)
+	writeDarwinRestoreFixture(t, filepath.Join(ts, darwinAdminTrustBackupName), darwinAdminTrustFixture)
+
+	darwinAdminTrustImport = func(string) ([]byte, error) {
+		return []byte("The authorization was canceled by the user."), errors.New("exit status 1")
+	}
+	darwinRestoreLoginKeychain = func(string, []darwinLoginExport) error {
+		return errors.New("login keychain unavailable")
+	}
+	err := (darwinStore{}).Restore(ts)
+	if err == nil || !strings.Contains(err.Error(), "login keychain unavailable") ||
+		!strings.Contains(err.Error(), "admin trust settings were NOT restored") ||
+		strings.Contains(err.Error(), "only login keychain certificates") {
+		t.Fatalf("login failure error=%v", err)
+	}
+
+	darwinRestoreLoginKeychain = func(dir string, _ []darwinLoginExport) error {
+		st.loginDirs = append(st.loginDirs, dir)
+		return nil
+	}
+	darwinAdminTrustImport = func(string) ([]byte, error) {
+		return []byte("invalid trust settings"), errors.New("exit status 1")
+	}
+	if err := (darwinStore{}).Restore(ts); err == nil {
+		t.Fatal("expected import error")
+	}
+	if len(st.loginDirs) != 0 {
+		t.Fatalf("login keychain restored after another import failure: %v", st.loginDirs)
+	}
+}
