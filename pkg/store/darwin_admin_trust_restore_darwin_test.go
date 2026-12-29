@@ -800,7 +800,23 @@ func TestDarwinRestore_DeniedAdminImportRestoresOnlyLogin(t *testing.T) {
 			darwinAdminTrustImport = func(string) ([]byte, error) {
 				return []byte("sudo: a password is required"), errors.New("exit status 1")
 			}
-			err := (darwinStore{}).Restore(ts)
+			// Restore through an alias and retarget it while the import runs.
+			// The retry command must still name the backup that was read.
+			alias := filepath.Join(filepath.Dir(filepath.Dir(ts)), "alias")
+			if err := os.Symlink(ts, alias); err != nil {
+				t.Fatal(err)
+			}
+			other := darwinRestoreFixtureBackup(t)
+			importer := darwinAdminTrustImport
+			darwinAdminTrustImport = func(path string) ([]byte, error) {
+				if err := os.Remove(alias); err != nil {
+					t.Error(err)
+				} else if err := os.Symlink(other, alias); err != nil {
+					t.Error(err)
+				}
+				return importer(path)
+			}
+			err := (darwinStore{}).Restore(alias)
 			if err == nil {
 				t.Fatal("denied admin import returned success")
 			}
@@ -810,7 +826,7 @@ func TestDarwinRestore_DeniedAdminImportRestoresOnlyLogin(t *testing.T) {
 			if st.legacy != 0 {
 				t.Errorf("legacy admin trust reset ran %d times", st.legacy)
 			}
-			for _, want := range []string{"partial restore", "only login keychain certificates", "admin trust settings were NOT restored", "trustprune restore --backup '" + ts + "'"} {
+			for _, want := range []string{"partial restore", "only login keychain certificates", "admin trust settings were NOT restored", "trustprune restore --backup '" + darwinRestoreRealPath(t, filepath.Join(ts, "login.keychain")) + "'"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error %q does not contain %q", err, want)
 				}
@@ -842,6 +858,17 @@ func TestDarwinRestore_OtherImportFailuresAndDeniedRecoveryFailure(t *testing.T)
 		st.loginDirs = append(st.loginDirs, dir)
 		return nil
 	}
+	darwinAdminTrustImport = func(string) ([]byte, error) {
+		return nil, &os.PathError{Op: "fork/exec", Path: "/usr/bin/sudo", Err: os.ErrPermission}
+	}
+	err = (darwinStore{}).Restore(ts)
+	if err == nil {
+		t.Fatal("expected launch error")
+	}
+	if errors.Is(err, errDarwinAdminTrustDenied) || strings.Contains(err.Error(), "partial restore") || len(st.loginDirs) != 0 {
+		t.Fatalf("launch error treated as an authorization denial: err=%v login=%v", err, st.loginDirs)
+	}
+
 	darwinAdminTrustImport = func(string) ([]byte, error) {
 		return []byte("invalid trust settings"), errors.New("exit status 1")
 	}

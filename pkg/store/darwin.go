@@ -1072,7 +1072,7 @@ func (s darwinStore) Restore(where string) error {
 		}
 	} else if err := adminTrust.apply(darwinAdminTrustImport); err != nil {
 		if errors.Is(err, errDarwinAdminTrustDenied) {
-			return restoreDarwinLoginAfterDeniedImport(where, loginBackup, loginExports, darwinRestoreLoginKeychain, err)
+			return restoreDarwinLoginAfterDeniedImport(loginBackup, loginExports, darwinRestoreLoginKeychain, err)
 		}
 		return err
 	}
@@ -1228,9 +1228,12 @@ func (s darwinStore) backupReusable(backup string) bool {
 // certificates captured during preflight after the admin trust settings
 // import was denied. It always returns an error so the partial restore is
 // not reported as success.
-func restoreDarwinLoginAfterDeniedImport(where, loginBackup string, exports []darwinLoginExport, restoreLogin func(string, []darwinLoginExport) error, denied error) error {
-	retryPath := where
-	if abs, err := filepath.Abs(where); err == nil && !strings.Contains(where, "..") {
+func restoreDarwinLoginAfterDeniedImport(loginBackup string, exports []darwinLoginExport, restoreLogin func(string, []darwinLoginExport) error, denied error) error {
+	// Retry the resolved export directory itself. restore --backup accepts
+	// it whether it is a timestamp backup's login.keychain, a directly
+	// supplied login.keychain symlink, or a flat directory of exports.
+	retryPath := loginBackup
+	if abs, err := filepath.Abs(loginBackup); err == nil {
 		retryPath = abs
 	}
 	quoted := "'" + strings.ReplaceAll(retryPath, "'", `'"'"'`) + "'"

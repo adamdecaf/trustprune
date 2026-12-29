@@ -948,9 +948,11 @@ func (e darwinAdminTrustDeniedError) Unwrap() []error {
 }
 
 // darwinAdminTrustDenied reports whether the importer's output shows a
-// privilege refusal or a canceled authorization.
-func darwinAdminTrustDenied(out []byte, err error) bool {
-	detail := strings.ToLower(string(out)) + " " + strings.ToLower(err.Error())
+// privilege refusal or a canceled authorization. The returned error itself
+// is not scanned: a failure to launch the command can also report
+// "permission denied", and its text may contain an unrelated path.
+func darwinAdminTrustDenied(out []byte) bool {
+	detail := strings.ToLower(string(out))
 	for _, marker := range []string{
 		"authorization was canceled",
 		"authorization was cancelled",
@@ -990,7 +992,7 @@ func darwinAdminTrustDenied(out []byte, err error) bool {
 func importDarwinAdminTrust(path string, importSettings func(path string) ([]byte, error)) error {
 	out, err := importSettings(path)
 	if err != nil {
-		denied := darwinAdminTrustDenied(out, err)
+		denied := darwinAdminTrustDenied(out)
 		var importErr error
 		msg := strings.TrimSpace(string(out))
 		if msg == "" {
