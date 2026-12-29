@@ -52,7 +52,7 @@
 
 - `--app java` now reports a wrong keystore password, or a file that is not a JKS or PKCS#12 keystore, as one clean `ERROR:` line, such as `ERROR: java keystore <path>: wrong password; set TRUSTPRUNE_JAVA_STOREPASS to the keystore password` or `ERROR: java keystore <path>: not a JKS or PKCS#12 keystore`. The message no longer includes the `store/java:` wrapper or raw keytool text, and the PKCS#12 password and non-keystore errors, which previously had no `ERROR:` prefix, now have one. The raw keytool output is still printed with `DEBUG=1`. The same messages are used with `--root`. Fixes #710.
 
-- `allowlist --backup` now prints only the new backup path on stderr by default, like a plain `backup`, and prints nothing when it reuses an existing backup. The `Backup written to <path>` and `Backup up to date, <store> store unchanged since <path>` sentences are printed only with `-v`. Fixes #714.
+- `allowlist --backup` now prints only the new backup path on stderr by default, like a plain `backup`, and prints nothing when it reuses an existing backup. Warnings are still printed, such as `WARNING: can't hash the acrobat store, taking a backup:`, which appears before the new backup path for a store that cannot be hashed. The `Backup written to <path>` and `Backup up to date, <store> store unchanged since <path>` sentences are printed only with `-v`. Fixes #714.
 
 - The project license changed from the Apache License 2.0 to the GNU General Public License v3.0 only (`GPL-3.0-only`). `LICENSE` now holds the GPLv3 text, and source file headers, code-generator templates, `README.md`, and the documentation name GPLv3. (#669, #670)
 
