@@ -879,3 +879,60 @@ func TestDarwinRestore_OtherImportFailuresAndDeniedRecoveryFailure(t *testing.T)
 		t.Fatalf("login keychain restored after another import failure: %v", st.loginDirs)
 	}
 }
+
+func TestDarwinRestore_DeniedAdminImportRetryPreservesTrailingSpace(t *testing.T) {
+	setDarwinHome(t)
+	st := stubDarwinRestoreCalls(t)
+	root := darwinRestoreRealPath(t, t.TempDir())
+	flat := filepath.Join(root, "flat ")
+	if err := os.Mkdir(flat, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := discoverRead(t, "localcert.pem")
+	certs, err := certutil.ParsePEM(data)
+	if err != nil || len(certs) == 0 {
+		t.Fatalf("read test certificate: %v", err)
+	}
+	name := certutil.GetHexSHA256Fingerprint(*certs[0]) + ".crt"
+	if err := os.WriteFile(filepath.Join(flat, name), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeDarwinRestoreFixture(t, filepath.Join(flat, darwinAdminTrustAbsentName), "")
+
+	imports := 0
+	darwinAdminTrustImport = func(string) ([]byte, error) {
+		imports++
+		return []byte("sudo: a password is required"), errors.New("exit status 1")
+	}
+	err = (darwinStore{}).Restore(flat)
+	if err == nil {
+		t.Fatal("denied admin import returned success")
+	}
+	_, retry, ok := strings.Cut(err.Error(), "run trustprune restore --backup '")
+	if !ok {
+		t.Fatalf("no retry command in %v", err)
+	}
+	retry, _, ok = strings.Cut(retry, "' as the same user")
+	if !ok {
+		t.Fatalf("unterminated retry command in %v", err)
+	}
+	if want := flat + string(os.PathSeparator); retry != want {
+		t.Fatalf("retry path %q, want %q", retry, want)
+	}
+
+	// Retry with the same trimming that the restore command applies.
+	darwinAdminTrustImport = func(string) ([]byte, error) {
+		imports++
+		return nil, nil
+	}
+	st.loginDirs = nil
+	if err := (darwinStore{}).Restore(strings.TrimSpace(retry)); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if imports != 2 {
+		t.Errorf("admin imports=%d, want 2", imports)
+	}
+	if len(st.loginDirs) != 1 || st.loginDirs[0] != flat {
+		t.Errorf("retry login dirs=%q, want %q", st.loginDirs, flat)
+	}
+}

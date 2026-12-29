@@ -26,6 +26,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/adamdecaf/trustprune/pkg/allowlist"
 	"github.com/adamdecaf/trustprune/pkg/certutil"
@@ -1235,6 +1236,11 @@ func restoreDarwinLoginAfterDeniedImport(loginBackup string, exports []darwinLog
 	retryPath := loginBackup
 	if abs, err := filepath.Abs(loginBackup); err == nil {
 		retryPath = abs
+	}
+	// restore --backup trims whitespace around its argument. A trailing
+	// separator preserves whitespace that is part of the directory name.
+	if strings.TrimRightFunc(retryPath, unicode.IsSpace) != retryPath {
+		retryPath += string(os.PathSeparator)
 	}
 	quoted := "'" + strings.ReplaceAll(retryPath, "'", `'"'"'`) + "'"
 	retry := "trustprune restore --backup " + quoted

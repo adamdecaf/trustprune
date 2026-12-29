@@ -952,7 +952,24 @@ func (e darwinAdminTrustDeniedError) Unwrap() []error {
 // is not scanned: a failure to launch the command can also report
 // "permission denied", and its text may contain an unrelated path.
 func darwinAdminTrustDenied(out []byte) bool {
-	detail := strings.ToLower(string(out))
+	var kept []string
+	for _, line := range strings.Split(strings.ToLower(string(out)), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "sudo: ") {
+			executionFailure := false
+			for _, marker := range []string{"unable to execute", "unable to run", "command not found", "unable to stat", "no such file or directory"} {
+				if strings.Contains(trimmed, marker) {
+					executionFailure = true
+					break
+				}
+			}
+			if executionFailure {
+				continue
+			}
+		}
+		kept = append(kept, line)
+	}
+	detail := strings.Join(kept, "\n")
 	for _, marker := range []string{
 		"authorization was canceled",
 		"authorization was cancelled",
@@ -986,7 +1003,7 @@ func darwinAdminTrustDenied(out []byte) bool {
 			return true
 		}
 	}
-	return file.SudoRefused(string(out))
+	return file.SudoRefused(detail)
 }
 
 func importDarwinAdminTrust(path string, importSettings func(path string) ([]byte, error)) error {
