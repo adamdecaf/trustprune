@@ -1191,8 +1191,8 @@ func removeBackup(c backupEntry, id BackupIdentity) (removed bool, err error) {
 		if afterRetireBackupDir != nil {
 			afterRetireBackupDir(c.path, retired)
 		}
-		if err := os.RemoveAll(retired); err != nil {
-			return false, err
+		if err := removeRetiredBackupDir(retired); err != nil {
+			return false, fmt.Errorf("remove backup %s: backup was moved out of use, but leftover directory %s could not be deleted; delete that directory manually: %w", c.path, retired, err)
 		}
 		return true, nil
 	}
@@ -1677,3 +1677,7 @@ func isBackupRemovalName(name string) bool {
 // been renamed to its hidden removal name and before its contents are
 // deleted. Tests use it to observe an interrupted removal.
 var afterRetireBackupDir func(path, retired string)
+
+// removeRetiredBackupDir deletes a directory backup after it was renamed to
+// its hidden removal name. Tests replace it to make the deletion fail.
+var removeRetiredBackupDir = os.RemoveAll

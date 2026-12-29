@@ -16,8 +16,10 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -69,11 +71,6 @@ func TestPruneBackupsRetiresDarwinBackupBeforeDeleting(t *testing.T) {
 			t.Error(err)
 		} else if latest != newer {
 			t.Errorf("latest backup during removal %q, want %q", latest, newer)
-		}
-		// Simulate the recursive delete stopping after it removed the
-		// admin trust settings record but before it removed login.keychain/.
-		if err := os.Remove(filepath.Join(retired, darwinAdminTrustAbsentName)); err != nil {
-			t.Error(err)
 		}
 	}
 	removed, err := PruneBackups(darwinBackupLister{}, id, 1, false)
@@ -137,5 +134,103 @@ func TestPruneBackupsRemovesRetiredDarwinBackup(t *testing.T) {
 		if isBackupRemovalName(e.Name()) || e.Name() == filepath.Base(older) {
 			t.Errorf("leftover %s after --keep", e.Name())
 		}
+	}
+}
+
+// TestPruneBackupsReportsRetiredBackupRemovalFailure checks that a deletion
+// failure after --keep renamed a backup is reported with the leftover
+// directory, and that the leftover directory is not listed as a backup.
+func TestPruneBackupsReportsRetiredBackupRemovalFailure(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	root, err := getBackupDir("darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := BackupIdentity{Type: "darwin", Path: "/Library/Keychains/System.keychain"}
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	older := writeTestBackup(t, root, backupDirName(t0, 1), id, t0)
+	newer := writeTestBackup(t, root, backupDirName(t0.Add(time.Hour), 1), id, t0.Add(time.Hour))
+	if err := os.Mkdir(filepath.Join(older, "login.keychain"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(older, darwinAdminTrustAbsentName)
+	if err := os.WriteFile(record, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	retired := filepath.Join(root, backupRemovalPrefix+filepath.Base(older))
+	deleteErr := errors.New("delete failed")
+	orig := removeRetiredBackupDir
+	t.Cleanup(func() { removeRetiredBackupDir = orig })
+	removeRetiredBackupDir = func(path string) error {
+		if path != retired {
+			t.Errorf("delete %s, want %s", path, retired)
+		}
+		// The delete stops after removing the admin trust settings record.
+		if err := os.Remove(filepath.Join(path, darwinAdminTrustAbsentName)); err != nil {
+			t.Error(err)
+		}
+		return deleteErr
+	}
+
+	removed, err := PruneBackups(darwinBackupLister{}, id, 1, false)
+	if !errors.Is(err, deleteErr) {
+		t.Fatalf("prune error = %v, want %v", err, deleteErr)
+	}
+	for _, want := range []string{older, retired, "delete that directory manually"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("prune error %q does not contain %q", err, want)
+		}
+	}
+	if len(removed) != 0 {
+		t.Errorf("removed %v, want none", removed)
+	}
+	if _, err := os.Lstat(older); !os.IsNotExist(err) {
+		t.Errorf("backup name %s still exists after failed deletion: %v", older, err)
+	}
+	if _, err := os.Lstat(filepath.Join(retired, darwinAdminTrustAbsentName)); !os.IsNotExist(err) {
+		t.Errorf("admin trust settings record still exists in %s: %v", retired, err)
+	}
+	if st, err := os.Lstat(filepath.Join(retired, "login.keychain")); err != nil || !st.IsDir() {
+		t.Errorf("login.keychain missing from leftover %s: %v", retired, err)
+	}
+
+	paths, err := listStoreBackupPaths(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundNewer := false
+	for _, path := range paths {
+		if path == retired || path == older {
+			t.Errorf("listed backups %v include removed or retired backup %s", paths, path)
+		}
+		if path == newer {
+			foundNewer = true
+		}
+	}
+	if !foundNewer {
+		t.Errorf("listed backups %v do not include %s", paths, newer)
+	}
+	latest, err := getLatestStoreBackup("darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest != newer {
+		t.Errorf("latest backup %q, want %q", latest, newer)
+	}
+
+	// With no other backup left, the listing fallback must not pick the
+	// retired directory either.
+	if err := os.RemoveAll(newer); err != nil {
+		t.Fatal(err)
+	}
+	latest, err = getLatestStoreBackup("darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest == retired || latest == older {
+		t.Errorf("latest backup %q is a removed or retired backup", latest)
 	}
 }
