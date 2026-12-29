@@ -497,7 +497,9 @@ func backupCommand(st *runState) *cli.Command {
 
   Backup a certificate store. This can be done for the platform or a given app.
   On macOS (platform store; not --app stores such as certifi), backup also
-  records the admin trust settings next to the login keychain exports.
+  records the admin trust settings next to the login keychain exports, as
+  admin-trust-settings.plist, or as an empty admin-trust-settings.absent
+  marker when there are no admin trust settings.
   Each backup is a trustprune-backup-YYYYMMDDTHHMMSSZ directory (UTC, -2, -3, ...
   on a same-second collision) with a trustprune-backup.json manifest that
   records the store and a hash of its certificates and trust settings.
@@ -1439,9 +1441,12 @@ func restoreCommand(st *runState) *cli.Command {
     trustprune restore
 
   On macOS (platform store; not --app stores such as certifi), restore also
-  imports the admin trust settings recorded in the
-  backup with sudo, which needs an admin login. restore --dry-run prints that
-  step without changing anything.
+  replaces the admin trust settings with those recorded in the backup, using
+  sudo, which needs an admin login. If the backup recorded that there were no
+  admin trust settings, restore clears them. If the backup has no record of
+  these settings, as with backups made before they were recorded, restore
+  instead removes Never Trust from Apple system roots. restore --dry-run prints
+  that step without changing anything.
 
   Restore the platform store from an explicit backup
     trustprune restore --backup <path>
