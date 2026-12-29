@@ -1445,8 +1445,10 @@ func restoreCommand(st *runState) *cli.Command {
   sudo, which needs an admin login. If the backup recorded that there were no
   admin trust settings, restore clears them. If the backup has no record of
   these settings, as with backups made before they were recorded, restore
-  instead removes Never Trust from Apple system roots. restore --dry-run prints
-  that step without changing anything.
+  instead resets admin trust settings to unspecified (clearing Always Trust and
+  Never Trust) for denied system roots and the Apple Root CAs, and deletes any
+  copies of those roots from the System keychain. restore --dry-run prints that
+  step without changing anything.
 
   Restore the platform store from an explicit backup
     trustprune restore --backup <path>
