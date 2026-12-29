@@ -611,3 +611,23 @@ func TestDarwinAdminTrustRestoreApply_RecordedUsesValidatedBytes(t *testing.T) {
 		})
 	}
 }
+
+func TestDarwinAdminTrustDeniedSudoDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		output string
+		denied bool
+	}{
+		{"sudo: unable to execute /usr/bin/security: Permission denied", false},
+		{"sudo: security: command not found", false},
+		{"sudo: /authorization denied/security: command not found", false},
+		{"Sorry, try again.", true},
+		{"authorization denied", true},
+		{"The authorization was canceled by the user.", true},
+		{"sudo: a password is required", true},
+		{"sudo: unable to execute /usr/bin/security: Permission denied" + "\n" + "Sorry, try again.", true},
+	} {
+		if got := darwinAdminTrustDenied([]byte(tc.output)); got != tc.denied {
+			t.Errorf("darwinAdminTrustDenied(%q)=%v, want %v", tc.output, got, tc.denied)
+		}
+	}
+}
