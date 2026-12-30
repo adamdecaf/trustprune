@@ -96,7 +96,11 @@ func TestIntegration__add(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, "sudo", "-n", "env", "HOME="+home, bin, "add", "--file", where)
+	c.WaitDelay = 3 * time.Second
 	out, err := c.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("sudo trustprune add timed out after 45s (likely a GUI authorization prompt): %v\noutput: %s\n%s", err, strings.TrimSpace(string(out)), darwinProcessSnapshot())
+	}
 	if err != nil {
 		t.Fatalf("sudo trustprune add failed: %v\noutput: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -181,7 +185,7 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	rout, rerr := rcmd.CombinedOutput()
 	t.Logf("restore backupBefore err=%v out=%q", rerr, strings.TrimSpace(string(rout)))
 	if rerr != nil {
-		t.Fatalf("restore --backup %s failed: %v\noutput: %s", backupBefore, rerr, strings.TrimSpace(string(rout)))
+		t.Fatalf("restore --backup %s failed: %v\noutput: %s\n%s", backupBefore, rerr, strings.TrimSpace(string(rout)), darwinProcessSnapshot())
 	}
 
 	certsAfterRestore := len(darwinListJSON(t, home))
@@ -406,4 +410,18 @@ func darwinSystemTrustSnapshot() (string, error) {
 		b.Write(data)
 	}
 	return b.String(), nil
+}
+
+func darwinProcessSnapshot() string {
+	out, err := exec.Command("ps", "-axo", "pid,ppid,stat,command").CombinedOutput()
+	if err != nil {
+		return fmt.Sprintf("ps failed: %v", err)
+	}
+	var kept []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Contains(line, "security") || strings.Contains(line, "SecurityAgent") || strings.Contains(line, "trustprune") || strings.Contains(line, "sudo") {
+			kept = append(kept, line)
+		}
+	}
+	return "processes:\n" + strings.Join(kept, "\n")
 }
