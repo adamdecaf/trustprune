@@ -1925,7 +1925,10 @@ func (s offlineOpenSSLStore) Add(certs []*x509.Certificate) error {
 	if err != nil {
 		return err
 	}
-	existing := certutil.ParsePEMResult(data)
+	existing, err := certutil.ParseAddPEMResult(o.abs(s.path), data)
+	if err != nil {
+		return err
+	}
 	add, present := partitionNewCerts(existing.Certs, certs)
 	if DryRun() {
 		reportDryRunAdd("openssl", o.abs(s.path), add, present)

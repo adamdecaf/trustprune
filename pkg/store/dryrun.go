@@ -16,6 +16,7 @@
 package store
 
 import (
+	"bytes"
 	"crypto/x509"
 	"fmt"
 	"io"
@@ -914,6 +915,9 @@ func unparsablePEMLines(path string, entries []certutil.PEMEntry) []string {
 			continue
 		}
 		line := fmt.Sprintf("unparsable PEM block (%d bytes)", len(e.Raw))
+		if bytes.HasPrefix(bytes.TrimSpace(e.Raw), []byte("-----BEGIN TRUSTED CERTIFICATE-----")) {
+			line = fmt.Sprintf("TRUSTED CERTIFICATE block (%d bytes)", len(e.Raw))
+		}
 		if path != "" {
 			line = fmt.Sprintf("%s in %s", line, path)
 		}

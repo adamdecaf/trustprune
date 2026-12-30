@@ -764,6 +764,8 @@ trustprune add --file cert.pem --app openssl --bundle /path/to/ca-bundle.pem
 
 A certificate whose SHA-256 is already in an openssl or certifi PEM bundle, an `--app ssl` bundle, or an openssl cert directory is skipped. The command prints `already present` and does not append a second copy. `--dry-run` lists that certificate as `already present` instead of `would add`.
 
+For openssl and certifi PEM bundles, `add` and `add --dry-run` return an error without changing a non-empty target that contains no PEM certificates. Empty files are allowed, as are bundles with comments and `TRUSTED CERTIFICATE` blocks.
+
 On macOS, `add` installs into the login keychain with `security add-trusted-cert`. If that command fails, `add` exits 1 with an `ERROR:` that names the certificate and includes the command output. `--dry-run` still prints the plan and does not run `security`.
 
 On FreeBSD 13, 14, and 15, `add` writes the certificate under `<localbase>/share/certs` (`.../trusted` on 15) and runs `certctl rehash`. It needs root and exits 1 with a `sudo trustprune add` hint without it. See [FreeBSD](platforms.md#freebsd).

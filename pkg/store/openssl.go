@@ -164,8 +164,11 @@ func (s opensslStore) Add(certs []*x509.Certificate) error {
 }
 
 func (s opensslStore) addToFile(path string, certs []*x509.Certificate) error {
-	existing, err := certutil.FromFileResult(path)
+	existing, err := certutil.FromFileForAdd(path)
 	if err != nil {
+		if errors.Is(err, certutil.ErrNotPEMBundle) {
+			return err
+		}
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 	add, present := partitionNewCerts(existing.Certs, certs)
