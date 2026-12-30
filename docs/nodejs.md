@@ -24,8 +24,8 @@ Prepare the replacement as a PEM file of CA certificates. First create the outpu
 | Option | Can it remove roots? | Node.js versions |
 | --- | --- | --- |
 | [`--use-openssl-ca`](#use-openssls-trust-store) with `SSL_CERT_FILE` and `SSL_CERT_DIR` | Yes, if both locations are replaced and no build-time CA file adds roots | `--use-openssl-ca` since v6.11.0; documented for these variables since v7.7.0 |
-| [`tls.setDefaultCACertificates()`](#replace-the-defaults-with-a-preload) | Yes | v24.5.0 and later v24; v22.19.0 and later v22 |
-| [`--use-system-ca` / `NODE_USE_SYSTEM_CA`](#add-the-system-store) | No | `--use-system-ca` since v23.8.0, on Linux since v23.9.0, and v22.15.0; `NODE_USE_SYSTEM_CA` since v24.6.0 and v22.19.0 |
+| [`tls.setDefaultCACertificates()`](#replace-the-defaults-with-a-preload) | Yes | v22.19.0 and later v22.x; v24.5.0 and later, including v25 and newer |
+| [`--use-system-ca` / `NODE_USE_SYSTEM_CA`](#add-the-system-store) | No | `--use-system-ca` in v22.15.0 and later v22.x, and v23.8.0 and later (Linux since v23.9.0); `NODE_USE_SYSTEM_CA` in v22.19.0 and later v22.x, and v24.6.0 and later |
 | [`NODE_EXTRA_CA_CERTS`](#add-extra-certificates) | No | Since v7.3.0 |
 | [Per-connection `ca`](#set-ca-on-a-connection-or-agent) | Yes, only where the application passes it | Long-standing; multiple PEM certificates in one string since v7.5.0 |
 | [Custom or distribution build](#custom-builds-and-distribution-packages) | Yes, with `--openssl-use-def-ca-store` | Present at least since v6.17.1 |
@@ -37,34 +37,47 @@ These apply to every option that changes Node's defaults:
 - **Applications with their own `ca`.** A connection that passes its own `ca` uses that list instead of the defaults. An application or library that builds its list from `tls.rootCertificates` still trusts the bundled roots. [tls.createSecureContext()][secure-context] [NODE_EXTRA_CA_CERTS][extra]
 - **Worker threads.** `tls.setDefaultCACertificates()` affects only the thread that calls it. Command-line flags, `NODE_OPTIONS`, and environment variables are easier to apply to the whole process. Workers inherit the parent's command-line flags by default, but passing an explicit `execArgv` replaces them. [tls.setDefaultCACertificates()][set-default] [Node.js worker threads][workers]
 - **Single executable applications.** The application's arguments go to the application, not to Node.js. Put Node.js flags in the application's `execArgv` build setting, or pass them in `NODE_OPTIONS` when the application allows it. With `"execArgvExtension": "none"`, the application ignores `NODE_OPTIONS`; with `"cli"`, it accepts a `--node-options` argument. [Node.js single executable applications][sea]
-- **Child processes.** A separately launched Node.js process reads its own flags and environment. A preload that changed the defaults in the parent does not change a child unless that child loads the preload too.
+- **Child processes.** A separately launched Node.js process reads its own flags and environment. It does not automatically receive the parent's command-line flags, but it inherits `NODE_OPTIONS` if it inherits the environment. A preload that changed the defaults in the parent does not change a child unless that child loads the preload too.
 - **Existing connections.** Change the defaults before the application opens connections. Restart the process to apply a changed setup to everything.
 
 ## Use OpenSSL's trust store
 
 `--use-openssl-ca` makes Node.js use OpenSSL's default certificate locations instead of the bundled roots. On Linux and other platforms where those locations are maintained by the distribution, Node.js then follows the system store. [--use-bundled-ca, --use-openssl-ca][openssl-flag]
 
-To use a specific bundle, set **both** environment variables:
+To use a specific bundle, set **both** environment variables and pass `--use-openssl-ca` on the command line. This example starts Node.js only if the certificate directory exists and is empty:
 
 ```bash
-mkdir -p /etc/node-ca/empty
-SSL_CERT_FILE=/etc/node-ca/ca.pem \
-SSL_CERT_DIR=/etc/node-ca/empty \
-NODE_OPTIONS=--use-openssl-ca \
-node app.js
+(
+  ca_dir=/etc/node-ca/empty
+  mkdir -p "$ca_dir" || exit 1
+  if ! entries=$(ls -A "$ca_dir"); then
+    echo "Cannot read $ca_dir" >&2
+    exit 1
+  fi
+  if [ -n "$entries" ]; then
+    echo "$ca_dir is not empty; remove its contents before starting Node.js" >&2
+    exit 1
+  fi
+
+  SSL_CERT_FILE=/etc/node-ca/ca.pem \
+  SSL_CERT_DIR="$ca_dir" \
+  node --use-openssl-ca app.js
+)
 ```
 
-OpenSSL loads a certificate file **and** a certificate directory. Each variable overrides only its own location. If you set only `SSL_CERT_FILE`, OpenSSL's default directory can still add roots. If you set only `SSL_CERT_DIR`, OpenSSL's default file can still add roots. Set the unused one to an empty directory or to an empty file. [OpenSSL manual][openssl-defaults] [Node.js source][node-store]
+`mkdir -p` leaves any existing files in the directory. If the directory contains a hash-named certificate or link, OpenSSL can trust that certificate even when it is not in `SSL_CERT_FILE`. Use a new empty directory or remove unwanted contents before starting Node.js, and keep the directory empty while Node.js runs.
 
-If Node.js was built with `--openssl-system-ca-path`, it also loads certificates from that build-time PEM file, even when both `SSL_CERT_FILE` and `SSL_CERT_DIR` are set. Check the build configuration of your Node.js package or custom build. If it sets this option, make sure you trust every certificate in that file, or use [the preload method](#replace-the-defaults-with-a-preload) on Node.js v24.5.0 or later v24, or v22.19.0 or later v22. The preload replaces the default list without adding the build-time certificates. [Node.js configure.py][configure] [Node.js source][node-store]
+OpenSSL loads a certificate file **and** a certificate directory. Each variable overrides only its own location. If you set only `SSL_CERT_FILE`, OpenSSL's default directory can still add roots. If you set only `SSL_CERT_DIR`, OpenSSL's default file can still add roots. Set the unused one to a directory or file that you have created new or checked to be empty. [OpenSSL manual][openssl-defaults] [Node.js source][node-store]
 
-Both `--use-openssl-ca` and `--use-bundled-ca` are allowed in `NODE_OPTIONS`, which is useful when a wrapper starts Node.js. [NODE_OPTIONS][node-options]
+If Node.js was built with `--openssl-system-ca-path`, it also loads certificates from that build-time PEM file, even when both `SSL_CERT_FILE` and `SSL_CERT_DIR` are set. Check the build configuration of your Node.js package or custom build. If it sets this option, make sure you trust every certificate in that file, or use [the preload method](#replace-the-defaults-with-a-preload) on Node.js v22.19.0 or later v22.x, or v24.5.0 or later (including v25 and newer). The preload replaces the default list without adding the build-time certificates. [Node.js configure.py][configure] [Node.js source][node-store]
+
+Starting with Node.js v8.0.0, both `--use-openssl-ca` and `--use-bundled-ca` are allowed in `NODE_OPTIONS`, which is useful when a wrapper starts Node.js. Node.js v6 and v7 ignore `NODE_OPTIONS`, so use the command-line flag there. [NODE_OPTIONS][node-options]
 
 Caveats:
 
 - `--use-openssl-ca` cannot be combined with `--use-bundled-ca` or `--use-system-ca`, or with `NODE_USE_SYSTEM_CA=1`; Node.js exits with an error. [Node.js source][conflicts]
 - `NODE_EXTRA_CA_CERTS` still adds its certificates in this mode. [Node.js source][node-store]
-- If you use `SSL_CERT_DIR` for the replacement certificates, the directory needs hash-named links such as `9d66eef0.0`, which `openssl rehash` creates. A single PEM file in `SSL_CERT_FILE` avoids this. [OpenSSL manual][openssl-defaults]
+- If you use `SSL_CERT_DIR` for the replacement certificates, the directory needs hash-named links such as `9d66eef0.0`, which `openssl rehash` creates. A single PEM file in `SSL_CERT_FILE` avoids this. On Linux and other Unix-like systems, OpenSSL accepts several directories separated by colons and looks for certificates in each, so check every directory if you pass a list. [OpenSSL manual][openssl-defaults]
 - Child processes inherit `SSL_CERT_FILE` and `SSL_CERT_DIR`, so other OpenSSL-based programs they run may use the same certificates. [SSL_CERT_FILE][ssl-file] [SSL_CERT_DIR][ssl-dir]
 - OpenSSL clears errors when it sets up its default locations, so a missing file or directory does not necessarily stop Node.js. Connections fail verification if no trusted root remains. [OpenSSL source][openssl-source]
 - In this mode, `tls.getCACertificates()` does not list the certificates OpenSSL loads from these locations. Where available, `tls.getCACertificates('system')` reads the OpenSSL file and directory on Linux. [tls.getCACertificates()][get-ca] [Node.js source][node-store]
@@ -73,7 +86,7 @@ Caveats:
 
 ## Replace the defaults with a preload
 
-`tls.setDefaultCACertificates(certs)` completely replaces the default CA list for subsequent connections. It is available since v24.5.0 and v22.19.0. [tls.setDefaultCACertificates()][set-default]
+`tls.setDefaultCACertificates(certs)` completely replaces the default CA list for subsequent connections. It is available in v22.19.0 and later v22.x, and in v24.5.0 and later (including v25 and newer). [tls.setDefaultCACertificates()][set-default]
 
 Save this as `/etc/node-ca/preload.cjs`:
 
@@ -109,7 +122,7 @@ NODE_OPTIONS="--require /etc/node-ca/preload.cjs" node app.js
 
 On Windows, use a path such as `node --require C:\node-ca\preload.cjs app.js` and use the corresponding path inside the preload.
 
-`tls.getCACertificates(type)`, available since v23.10.0 and v22.15.0, reports the certificates: [tls.getCACertificates()][get-ca]
+`tls.getCACertificates(type)`, available in v22.15.0 and later v22.x, and in v23.10.0 and later, reports the certificates: [tls.getCACertificates()][get-ca]
 
 | Type | Result |
 | --- | --- |
@@ -222,7 +235,7 @@ Caveats:
 
 ## Recommendation
 
-On Node.js v24.5.0 or later v24, or v22.19.0 or later v22, use a `--require` preload that calls `tls.setDefaultCACertificates()` with the exact PEM bundle you want. It replaces the whole default list, the result is visible in `tls.getCACertificates()`, and it behaves the same on Linux, macOS, and Windows.
+On Node.js v22.19.0 or later v22.x, or v24.5.0 or later (including v25 and newer), use a `--require` preload that calls `tls.setDefaultCACertificates()` with the exact PEM bundle you want. It replaces the whole default list, the result is visible in `tls.getCACertificates()`, and it behaves the same on Linux, macOS, and Windows.
 
 On older Node.js, use `--use-openssl-ca` and set both `SSL_CERT_FILE` and `SSL_CERT_DIR`, after checking whether the build adds a file through [`--openssl-system-ca-path`](#use-openssls-trust-store). If you already use a Debian, Fedora, or Alpine Node.js package built with `--openssl-use-def-ca-store`, pruning that system's store also prunes Node's defaults.
 
