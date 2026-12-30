@@ -59,7 +59,7 @@ defaults:
       # A string path, not an image hash: jekyll-seo-tag 2.8.0 otherwise
       # emits JSON-LD @type "imageObject" (invalid). Width, height, and alt
       # for the default card are in _includes/head_custom.html.
-      image: /images/brand/og-card.png
+      image: /images/brand/og-card.jpg
   # These papers are copies of the originals on jhalderm.com. Keep serving
   # them, but leave them out of the sitemap.
   - scope:

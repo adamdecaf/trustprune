@@ -1,7 +1,8 @@
 ---
 layout: post
-title: "Chrome will stop trusting P-256 CA keys on 15 March 2027"
-description: "From 00:00 UTC on 15 March 2027, Chrome 164 and later will reject a site whose chain includes an ECDSA P-256 CA key. Three of those roots already ship in trustprune's Mozilla baseline and Chrome Root Store snapshot."
+title: "Chrome drops P-256 CA keys on 15 March 2027"
+heading: "Chrome will stop trusting P-256 CA keys on 15 March 2027"
+description: "From 15 March 2027, Chrome 164 and later reject certificate chains with an ECDSA P-256 CA key. See which roots in trustprune's baselines are affected."
 date: 2026-12-04
 nav_exclude: true
 ---

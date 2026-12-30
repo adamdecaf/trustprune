@@ -1,7 +1,8 @@
 ---
 layout: post
-title: "How to distrust a root CA on Linux (Debian, Ubuntu, RHEL, Arch)"
-description: "Distrust a bundled root CA on Debian, Ubuntu, RHEL, or Arch without editing the generated bundle: the right paths, update-ca-certificates versus update-ca-trust, then backup, preview, verify, and restore."
+title: "Distrust a root CA: Debian, Ubuntu, RHEL, Arch"
+heading: "How to distrust a root CA on Linux (Debian, Ubuntu, RHEL, Arch)"
+description: "Disable a bundled root CA on Debian, Ubuntu, RHEL, or Arch, refresh the system bundle, and back up, preview, verify, and restore your changes."
 date: 2026-12-02
 nav_exclude: true
 ---

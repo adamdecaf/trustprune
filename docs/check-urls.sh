@@ -30,6 +30,9 @@ paths=(
   /papers/on-removing-unused-certs.pdf
   /papers/cage-fc13.pdf
   /papers/https-imc13.pdf
+  /images/brand/logo.png
+  /images/brand/og-card.jpg
+  /images/brand/og-card.png
   /llms.txt
   /2026/10/28/apple-pem-hand-edit-emudhra.html
   /2026/11/11/limited-pem-bundle-few-hostnames.html
@@ -55,7 +58,7 @@ for path in "${paths[@]}"; do
     elif [[ "$path" == */ ]]; then
       # trailing slash: directory index (page or redirect stub)
       file="${site}${path}index.html"
-    elif [[ "$path" == *.html || "$path" == *.pdf || "$path" == *.txt ]]; then
+    elif [[ "$path" == *.html || "$path" == *.pdf || "$path" == *.txt || "$path" == *.png || "$path" == *.jpg ]]; then
       file="${site}${path}"
     else
       # extensionless: accept either path.html or path/index.html

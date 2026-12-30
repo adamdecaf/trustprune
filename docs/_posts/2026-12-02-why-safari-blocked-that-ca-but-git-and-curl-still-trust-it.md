@@ -1,7 +1,8 @@
 ---
 layout: post
-title: "Why Safari blocked that CA but git and curl still trust it"
-description: "A store-by-store map for Mac admins: Safari uses Apple's frameworks and Keychain, while git and curl read /etc/ssl/cert.pem. The 2026 eMudhra compromise is the example, not a one-off awk script."
+title: "Why git and curl still trust a CA Safari blocked"
+heading: "Why Safari blocked that CA but git and curl still trust it"
+description: "On macOS, Safari uses Apple's frameworks and Keychain, while git and curl read /etc/ssl/cert.pem. See each trust store using the 2026 eMudhra compromise."
 date: 2026-12-02
 nav_exclude: true
 ---
