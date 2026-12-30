@@ -1,6 +1,6 @@
 ---
 layout: post
-title: "Why git and curl still trust a CA Safari blocked"
+title: "Safari blocked a CA that git and curl trust"
 heading: "Why Safari blocked that CA but git and curl still trust it"
 description: "On macOS, Safari uses Apple's frameworks and Keychain, while git and curl read /etc/ssl/cert.pem. See each trust store using the 2026 eMudhra compromise."
 date: 2026-12-02
