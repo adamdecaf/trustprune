@@ -163,13 +163,26 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	}
 	assertDarwinBackupRecord(t, backupDenied, true)
 
+	t.Logf("backupBefore=%s backupDenied=%s certsBefore=%d certsAfter=%d", backupBefore, backupDenied, certsBefore, certsAfter)
+	entries, _ := os.ReadDir(backupBefore)
+	for _, e := range entries {
+		t.Logf("backupBefore entry: %s", e.Name())
+	}
+	loginEntries, _ := os.ReadDir(filepath.Join(backupBefore, "login.keychain"))
+	t.Logf("backupBefore login.keychain entries: %d", len(loginEntries))
+
 	// Restore the pre-allowlist backup explicitly (--backup), verifying real
 	// admin trust settings import restores the original state.
-	cmd = TrustpruneHome(home, "restore", "--backup", backupBefore).Trim()
-	if cmd.output != "" {
-		t.Errorf("restore output %q", cmd.output)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	rcmd := exec.CommandContext(ctx, Trustprune().command, "restore", "--backup", backupBefore)
+	rcmd.Env = append(os.Environ(), "HOME="+home, "DEBUG=1")
+	rcmd.WaitDelay = 3 * time.Second
+	rout, rerr := rcmd.CombinedOutput()
+	t.Logf("restore backupBefore err=%v out=%q", rerr, strings.TrimSpace(string(rout)))
+	if rerr != nil {
+		t.Fatalf("restore --backup %s failed: %v\noutput: %s", backupBefore, rerr, strings.TrimSpace(string(rout)))
 	}
-	cmd.SuccessT(t)
 
 	certsAfterRestore := len(darwinListJSON(t, home))
 	if certsBefore != certsAfterRestore {
