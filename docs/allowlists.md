@@ -5,6 +5,7 @@ description: "Allowlist file format, hosted baseline downloads, gen-allowlist, a
 nav_order: 5
 redirect_from:
   - /allowlists/
+  - /whitelists/
 ---
 
 # Allowlists
@@ -257,6 +258,8 @@ $ trustprune allowlist --file allowlist.yaml --app openssl --bundle /path/to/ca-
 ```
 
 Generation verifies chains against the system trust store, not against a PEM bundle you may later apply the allowlist to. CAs present only in that bundle are not discovered. `allowlist` still backs up the target store first.
+
+For a walkthrough that applies a hostname allowlist to a copy of a PEM bundle and leaves the system store alone, see [A limited PEM bundle for a few hostnames](https://trustprune.com/2026/11/11/limited-pem-bundle-few-hostnames.html).
 
 ### Browser history
 

@@ -28,6 +28,8 @@ paths=(
   /research/android /research/android/ /research/android.html
   /papers /papers/ /papers/index.html
   /papers/on-removing-unused-certs.pdf
+  /papers/cage-fc13.pdf
+  /papers/https-imc13.pdf
   /llms.txt
   /2026/10/28/apple-pem-hand-edit-emudhra.html
   /2026/11/11/limited-pem-bundle-few-hostnames.html
@@ -53,7 +55,7 @@ for path in "${paths[@]}"; do
     elif [[ "$path" == */ ]]; then
       # trailing slash: directory index (page or redirect stub)
       file="${site}${path}index.html"
-    elif [[ "$path" == *.html ]]; then
+    elif [[ "$path" == *.html || "$path" == *.pdf || "$path" == *.txt ]]; then
       file="${site}${path}"
     else
       # extensionless: accept either path.html or path/index.html
@@ -109,7 +111,6 @@ slash_aliases=(
   /platforms/
   /why/
   /blog/
-  /whitelists/
   /research/android/
   /research/ios/
   /research/pdf-readers/
@@ -127,6 +128,58 @@ for alias in "${slash_aliases[@]}"; do
     fail=1
   else
     echo "OK   front matter $src → $alias"
+  fi
+done
+
+# /whitelists/ is declared on the Allowlists page and redirects straight to it.
+if ! awk 'NR==1 && /^---$/ {p=1; next} p && /^---$/ {exit} p' "${root}/docs/allowlists.md" | grep -Fxq '  - /whitelists/'; then
+  echo "FAIL docs/allowlists.md missing redirect_from /whitelists/"
+  fail=1
+else
+  echo "OK   front matter docs/allowlists.md → /whitelists/"
+fi
+
+fetch_site() {
+  if [[ -n "$base" ]]; then
+    curl -sS --connect-timeout 10 --max-time 30 "${base}$1" || true
+  else
+    local file="${site}$1"
+    if [[ "$1" == */ ]]; then file="${file}index.html"; fi
+    if [[ -f "$file" ]]; then cat "$file"; fi
+  fi
+}
+
+alias_body=$(fetch_site /whitelists/)
+if grep -Fqi 'url=https://trustprune.com/allowlists.html' <<<"$alias_body"; then
+  echo "OK   /whitelists/ redirects to allowlists.html"
+else
+  echo "FAIL /whitelists/ missing redirect to allowlists.html"
+  fail=1
+fi
+
+whitelist_body=$(fetch_site /whitelists.html)
+if grep -Fqi '<link rel="canonical" href="https://trustprune.com/allowlists.html"' <<<"$whitelist_body"; then
+  echo "OK   /whitelists.html canonical → allowlists.html"
+else
+  echo "FAIL /whitelists.html missing canonical to allowlists.html"
+  fail=1
+fi
+
+sitemap_body=$(fetch_site /sitemap.xml)
+for kept in /allowlists.html /papers/on-removing-unused-certs.pdf; do
+  if grep -Fq "<loc>https://trustprune.com${kept}</loc>" <<<"$sitemap_body"; then
+    echo "OK   sitemap contains ${kept}"
+  else
+    echo "FAIL sitemap missing ${kept}"
+    fail=1
+  fi
+done
+for omitted in /whitelists.html /papers/cage-fc13.pdf /papers/https-imc13.pdf; do
+  if grep -Fq "<loc>https://trustprune.com${omitted}</loc>" <<<"$sitemap_body"; then
+    echo "FAIL sitemap contains ${omitted}"
+    fail=1
+  else
+    echo "OK   sitemap omits ${omitted}"
   fi
 done
 
