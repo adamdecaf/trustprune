@@ -54,6 +54,7 @@ trustprune restore --app java
 | [Commercial Support](/support) | Commercial support, advisory, and compliance inquiries |
 | [Why this matters](why.md) | Research and CA incidents that motivate the tool |
 | [Blog](blog.md) | Posts |
+| [Deploying trustprune](deploy.md) | Container image builds, minimal final images, offline root filesystems, and Packer |
 | [Papers](papers/) | Related research PDFs, including [On Removing Unused Certificates](papers/on-removing-unused-certs.pdf) |
 | [Research](research/) | Android, iOS, and PDF-reader trust stores |
 
