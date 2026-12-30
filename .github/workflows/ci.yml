@@ -260,7 +260,19 @@ jobs:
                       os.killpg(p.pid, signal.SIGKILL)
                   except ProcessLookupError:
                       pass
-                  out, _ = p.communicate()
+                  # sudo and security can sit in their own session while an
+                  # authorization prompt is pending, so kill them by name and
+                  # never block on pipes they may still hold open.
+                  subprocess.run(["sudo", "-n", "pkill", "-9", "-f", "trust-settings-import"])
+                  subprocess.run(["sudo", "-n", "pkill", "-9", "-f", "SecurityAgent"])
+                  try:
+                      out, _ = p.communicate(timeout=5)
+                  except subprocess.TimeoutExpired:
+                      out = b"(process still held its output open after kill)"
+                      try:
+                          p.stdout.close()
+                      except Exception:
+                          pass
                   print(out.decode(errors="replace"), end="")
                   ps = subprocess.run(["ps", "-axo", "pid,ppid,stat,command"], capture_output=True, text=True)
                   for line in ps.stdout.splitlines():
@@ -277,10 +289,13 @@ jobs:
           run(["ls", "-l", plist])
           run(["sudo", "-n", "security", "trust-settings-import", "-d", plist])
           run(["sudo", "-n", "security", "trust-settings-import", plist])
+          run(["sudo", "-n", "launchctl", "asuser", str(os.getuid()), "security", "trust-settings-import", "-d", plist])
+          run(["security", "add-trusted-cert", "-r", "trustRoot", "-k", os.path.expanduser("~/Library/Keychains/login.keychain-db"), "testdata/example.crt"])
+          run(["sudo", "-n", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", "testdata/example.crt"])
           PY
-          go test -v -count=1 -timeout 4m ./test/ -run '^TestIntegration__DarwinAppStores$' | tee "$log" || true
-          go test -v -count=1 -timeout 2m ./test/ -run '^TestIntegration__add$' | tee -a "$log" || true
-          go test -v -count=1 -timeout 4m ./test/ -run '^TestIntegration__AllowlistAndRemove$' | tee -a "$log"
+          python3 .github/scripts/bounded.py 240 go test -v -count=1 -timeout 3m ./test/ -run '^TestIntegration__DarwinAppStores$' | tee "$log" || true
+          python3 .github/scripts/bounded.py 120 go test -v -count=1 -timeout 90s ./test/ -run '^TestIntegration__add$' | tee -a "$log" || true
+          python3 .github/scripts/bounded.py 240 go test -v -count=1 -timeout 3m ./test/ -run '^TestIntegration__AllowlistAndRemove$' | tee -a "$log"
           for name in TestIntegration__AllowlistAndRemove TestIntegration__DarwinAppStores TestIntegration__add; do
             if grep -q -- "--- SKIP: ${name}" "$log"; then
               echo "ERROR: ${name} was skipped" >&2
