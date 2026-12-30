@@ -239,8 +239,6 @@ jobs:
           INTEGRATION: "1"
         run: |
           set -euo pipefail
-          sudo security authorizationdb write com.apple.trust-settings.admin allow
-          sudo security authorizationdb write com.apple.trust-settings.user allow
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
           go test -v -count=1 -timeout 10m ./test/ -run '^TestIntegration__(add|AllowlistAndRemove|DarwinAppStores)$' | tee "$log"
