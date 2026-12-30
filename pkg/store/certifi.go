@@ -17,6 +17,7 @@ package store
 
 import (
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -148,8 +149,11 @@ func (s certifiStore) Add(certs []*x509.Certificate) error {
 	if !file.Exists(path) {
 		return storeNotFound("certifi", "CA bundle", path, "create or restore it before adding certificates")
 	}
-	existing, err := certutil.FromFileResult(path)
+	existing, err := certutil.FromFileForAdd(path)
 	if err != nil {
+		if errors.Is(err, certutil.ErrNotPEMBundle) {
+			return err
+		}
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 	add, present := partitionNewCerts(existing.Certs, certs)

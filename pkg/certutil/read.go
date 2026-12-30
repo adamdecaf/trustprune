@@ -37,13 +37,31 @@ func FromFile(path string) ([]*x509.Certificate, error) {
 // FromFileResult is FromFile plus ordered entries (parseable certs and raw
 // unparsable CERTIFICATE blocks) for rewrite callers.
 func FromFileResult(path string) (PEMResult, error) {
+	body, err := readPEMFile(path)
+	if err != nil {
+		return PEMResult{}, err
+	}
+	return ParsePEMResult(body), nil
+}
+
+// FromFileForAdd reads a bundle that add will write to and refuses a
+// non-empty file that is not a PEM certificate bundle.
+func FromFileForAdd(path string) (PEMResult, error) {
+	body, err := readPEMFile(path)
+	if err != nil {
+		return PEMResult{}, err
+	}
+	return ParseAddPEMResult(path, body)
+}
+
+func readPEMFile(path string) ([]byte, error) {
 	if !file.Exists(path) {
-		return PEMResult{}, fmt.Errorf("%s does not exist", path)
+		return nil, fmt.Errorf("%s does not exist", path)
 	}
 
 	r, err := os.Open(path)
 	if err != nil {
-		return PEMResult{}, fmt.Errorf("error opening file, err=%w", err)
+		return nil, fmt.Errorf("error opening file, err=%w", err)
 	}
 	defer func() {
 		e := r.Close()
@@ -54,7 +72,7 @@ func FromFileResult(path string) (PEMResult, error) {
 
 	body, err := io.ReadAll(r)
 	if err != nil {
-		return PEMResult{}, fmt.Errorf("error reading file, err=%w", err)
+		return nil, fmt.Errorf("error reading file, err=%w", err)
 	}
-	return ParsePEMResult(body), nil
+	return body, nil
 }
