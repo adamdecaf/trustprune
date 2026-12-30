@@ -1311,9 +1311,16 @@ func sudoRefused(stderr string) bool {
 }
 
 func wrapKeytoolError(kpath string, err error, stdout, stderr string, timedOut, rootMayStillRun bool) error {
-	detail := strings.TrimSpace(stderr)
+	outStr := strings.TrimSpace(stdout)
+	errStr := strings.TrimSpace(stderr)
+	detail := errStr
 	if detail == "" {
-		detail = strings.TrimSpace(stdout)
+		detail = outStr
+	} else if outStr != "" && outStr != errStr {
+		// keytool prints its actual "keytool error: ..." on stdout while
+		// printing warnings on stderr. Keep both so a warning never hides
+		// the real error.
+		detail = outStr + "; " + errStr
 	}
 	if timedOut {
 		msg := fmt.Sprintf("store/java: keytool timed out after %s", keytoolTimeout)
