@@ -219,7 +219,7 @@ Researched but not yet supported:
 
 - Container images
 - Thunderbird and Chromium browsers on NSS
-- Node
+- Node. See [Node.js trust stores](nodejs.md) for the options Node.js provides to use a pruned or alternate trust store.
 - Registry CAs
 - .NET
 - Android device I/O. `--app android` is guide only today: see [Android](#android) and the [research note](research/android.md).

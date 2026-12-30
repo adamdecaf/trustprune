@@ -97,6 +97,8 @@
 - `list`, `chain`, and `connect` label a CA certificate that uses an RSA-2048 key as `rsa2048-ca`, the same way P-256 CAs are labeled `p256-ca`. A leaf (site) certificate with an RSA-2048 key is not labeled. `list --format json` includes the label in `labels` when it applies. Because the allowlist remove reasons come from the same labels, verbose `allowlist` remove lines and the JSON `reason` now also show `rsa2048-ca` for any removed RSA-2048 CA, even without `--strict-keys`.
 - `list --format long` includes a `Labels` line when any list label applies, using the same tokens as the table `LABELS` column. The line is omitted when none apply.
 
+- New [Node.js trust stores](docs/nodejs.md) page compares the ways to make Node.js use a pruned or alternate trust store. (#743)
+
 ## 1.1.0 - 2026-12-04
 
 ### Added
