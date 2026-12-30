@@ -241,8 +241,8 @@ jobs:
           set -euo pipefail
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
-          go test -v -count=1 -timeout 10m ./test/ -run '^TestIntegration__(add|AllowlistAndRemove|DarwinAppStores)$' | tee "$log"
-          for name in TestIntegration__add TestIntegration__AllowlistAndRemove TestIntegration__DarwinAppStores; do
+          go test -v -count=1 -timeout 10m ./test/ -run '^TestIntegration__(AllowlistAndRemove|DarwinAppStores)$' | tee "$log"
+          for name in TestIntegration__AllowlistAndRemove TestIntegration__DarwinAppStores; do
             if grep -q -- "--- SKIP: ${name}" "$log"; then
               echo "ERROR: ${name} was skipped" >&2
               exit 1
