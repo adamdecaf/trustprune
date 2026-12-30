@@ -81,6 +81,10 @@
 
 - `allowlist --dry-run -v` prints kept and removed certificates in one aligned table with ACTION, SUBJECT, SHA256, and REASON columns, sorted like `list`. Kept certificates have ACTION `keep`, and removed or distrusted certificates have `remove` or `distrust`, plus a note such as `from <path>` or `(alias …)` depending on the store. Previously removed certificates were free-text lines (`  remove <subject> (SHA256 <hex>) [reasons]`) after a separate Kept table. SUBJECT is capped at 40 characters, the same as the `list` table, with a mid-ellipsis when cut, in both the verbose table and the default Kept table.
 
+- On macOS, if importing the admin trust settings during `restore` is denied, restore still re-adds the login-keychain certificates, then exits with status 1. If restoring the login-keychain certificates also fails, the error reports both failures. The error says that the admin trust settings were NOT restored and explains how to retry with administrator authorization. (#734)
+
+- `backup --keep` now renames a directory backup to a hidden `.removing-` name before deleting it, so automatic backup selection ignores a partially deleted backup. `restore --backup` can still accept a leftover `.removing-` directory if it is named explicitly; do not restore from such a leftover. If the delete fails, the error names the leftover directory so it can be deleted manually. (#730, #732)
+
 ### Documentation
 
 - `docs/usage.md` has an Exit codes section with one table for every command: 0 on success, 1 on a runtime error, 2 on a usage error, and the cases for a missing store, `diff` and `chain`. A CLI test runs every command against the table and compares the table with the docs, so they cannot drift. This is documentation and tests only; no exit status changed. The README no longer says a bare `trustprune` exits 0; it exits 2. Closes #634.
