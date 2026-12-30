@@ -32,7 +32,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"crypto/x509"
 
@@ -184,18 +183,18 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 
 	// get cert count
 	certsBefore := len(darwinListJSON(t, home))
-
-	// verify we can load our test site
-	if err := loadTestSite(t); online(t) && err != nil {
-		t.Fatalf("expected to be able to load our test site, err=%v", err)
+	if certsBefore <= 10 {
+		t.Fatalf("expected more than 10 trusted platform certs, got %d", certsBefore)
 	}
 
-	// take a backup
+	// take a backup of the pre-allowlist state
 	cmd := TrustpruneHome(home, "backup").Trim()
-	if cmd.output == "" || strings.Contains(cmd.output, "Backup completed successfully") {
-		t.Errorf("backup output %q", cmd.output)
-	}
 	cmd.SuccessT(t)
+	backupBefore := cmd.output
+	if backupBefore == "" || strings.Contains(backupBefore, "Backup completed successfully") {
+		t.Fatalf("unexpected backup output %q", backupBefore)
+	}
+	assertDarwinBackupRecord(t, backupBefore, false)
 
 	// allowlist writes Never Trust settings to the device-wide admin trust
 	// settings and copies each denied certificate into
@@ -281,116 +280,140 @@ func TestIntegration__AllowlistAndRemove(t *testing.T) {
 	cmd = TrustpruneHome(home, "allowlist", "--file", "../testdata/us-whitelist.yaml")
 	cmd.SuccessT(t)
 
-	// verify cert count
+	// verify cert count dropped and admin trust settings actually changed
 	certsAfter := len(darwinListJSON(t, home))
 	if certsBefore <= certsAfter {
 		t.Fatalf("certsBefore=%d, certsAfter=%d", certsBefore, certsAfter)
 	}
-
-	// verify we can't load our test site
-	if err := loadTestSite(t); online(t) && err != nil {
-		// Go 1.10 calls 'security verify-cert' without -p ssl, which doesn't see the cert as untrusted.
-		t.Fatal("has golang/go#24084 been fixed? - https://github.com/golang/go/issues/24084")
+	trustAfterAllowlist, err := darwinSystemTrustSnapshot()
+	if err != nil {
+		t.Fatalf("snapshot system trust settings after allowlist: %v", err)
+	}
+	if trustAfterAllowlist == trustBefore {
+		t.Fatal("expected allowlist to change admin trust settings")
 	}
 
-	// restore
-	cmd = TrustpruneHome(home, "restore").Trim()
+	// take a second backup now that real admin trust settings exist, and
+	// verify it recorded a non-empty admin-trust-settings.plist
+	cmd = TrustpruneHome(home, "backup").Trim()
+	cmd.SuccessT(t)
+	backupDenied := cmd.output
+	if backupDenied == "" || backupDenied == backupBefore {
+		t.Fatalf("expected distinct second backup path, got %q (first %q)", backupDenied, backupBefore)
+	}
+	assertDarwinBackupRecord(t, backupDenied, true)
+
+	// restore the pre-allowlist backup explicitly (--backup), verifying real
+	// admin trust settings import restores the original state
+	cmd = TrustpruneHome(home, "restore", "--backup", backupBefore).Trim()
 	if cmd.output != "" {
 		t.Errorf("restore output %q", cmd.output)
 	}
 	cmd.SuccessT(t)
 
-	// verify cert count
 	certsAfterRestore := len(darwinListJSON(t, home))
 	if certsBefore != certsAfterRestore {
 		t.Fatalf("certsBefore=%d, certsAfter=%d, certsAfterRestore=%d", certsBefore, certsAfter, certsAfterRestore)
 	}
+	trustAfterRestore, err := darwinSystemTrustSnapshot()
+	if err != nil {
+		t.Fatalf("snapshot system trust settings after restore: %v", err)
+	}
+	if trustAfterRestore != trustBefore {
+		t.Fatal("admin trust settings after restoring initial backup do not match pre-allowlist snapshot")
+	}
 
-	// verify we can load our test site
-	if err := loadTestSite(t); online(t) && err != nil {
-		t.Fatalf("expected to be able to load our test site, err=%v", err)
+	// plain restore picks the newest backup (backupDenied) and re-imports the
+	// recorded non-empty admin-trust-settings.plist
+	cmd = TrustpruneHome(home, "restore").Trim()
+	if cmd.output != "" {
+		t.Errorf("restore latest output %q", cmd.output)
+	}
+	cmd.SuccessT(t)
+
+	certsAfterReimport := len(darwinListJSON(t, home))
+	if certsAfterReimport != certsAfter {
+		t.Fatalf("re-importing admin-trust-settings.plist: got %d certs, want %d", certsAfterReimport, certsAfter)
+	}
+	trustAfterReimport, err := darwinSystemTrustSnapshot()
+	if err != nil {
+		t.Fatalf("snapshot system trust settings after re-import: %v", err)
+	}
+	if trustAfterReimport != trustAfterAllowlist {
+		t.Fatal("admin trust settings after re-importing backupDenied do not match post-allowlist snapshot")
+	}
+
+	// also verify restore re-adds a certificate missing from the login keychain:
+	// TestIntegration__add put example.crt into the shared temp login keychain
+	// before backupBefore exported it. Delete it from the temp keychain and
+	// restore backupBefore; both the admin trust settings and the login
+	// keychain certificate must come back.
+	exampleCerts, err := certutil.FromFile("../testdata/example.crt")
+	if err != nil || len(exampleCerts) != 1 {
+		t.Fatalf("read example.crt: %v (len=%d)", err, len(exampleCerts))
+	}
+	exampleSHA1 := certutil.GetHexSHA1Fingerprint(*exampleCerts[0])
+	exampleSHA256 := certutil.GetHexSHA256Fingerprint(*exampleCerts[0])
+	exportPath := filepath.Join(backupBefore, "login.keychain", exampleSHA256+".crt")
+	if _, err := os.Stat(exportPath); err != nil {
+		t.Fatalf("expected backupBefore to export example.crt at %s: %v", exportPath, err)
+	}
+	if out, err := exec.Command("security", "delete-certificate", "-Z", exampleSHA1, darwinTempKeychain).CombinedOutput(); err != nil {
+		t.Fatalf("delete example.crt from temp login keychain: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	// restore re-adds example.crt via security add-trusted-cert, which writes
+	// a user trust record; clean it up when the test ends.
+	t.Cleanup(func() {
+		abs, err := filepath.Abs("../testdata/example.crt")
+		if err != nil {
+			abs = "../testdata/example.crt"
+		}
+		if out, err := exec.Command("security", "remove-trusted-cert", abs).CombinedOutput(); err != nil {
+			t.Logf("cleanup: security remove-trusted-cert: %v: %s", err, strings.TrimSpace(string(out)))
+		}
+	})
+
+	cmd = TrustpruneHome(home, "restore", "--backup", backupBefore).Trim()
+	if cmd.output != "" {
+		t.Errorf("final restore output %q", cmd.output)
+	}
+	cmd.SuccessT(t)
+
+	certsFinal := darwinListJSON(t, home)
+	if !containsFP(certsFinal, exampleSHA256) {
+		t.Fatalf("expected restore to re-add example.crt (%s) to login keychain", exampleSHA256)
+	}
+	if len(certsFinal) != certsBefore+1 && len(certsFinal) != certsBefore {
+		t.Fatalf("unexpected final cert count %d (before=%d)", len(certsFinal), certsBefore)
+	}
+	trustFinal, err := darwinSystemTrustSnapshot()
+	if err != nil {
+		t.Fatalf("snapshot system trust settings after final restore: %v", err)
+	}
+	if trustFinal != trustBefore {
+		t.Fatal("admin trust settings after final restore do not match pre-allowlist snapshot")
 	}
 }
 
-var loadTestSiteSourceCode = []byte(`package main
-import "net/http"
-
-func main() {
-	// test site, anything without a US root
-	req, err := http.NewRequest("GET", "https://fnb.co.za", nil)
-	if err != nil {
-		defer panic("A: " + err.Error())
-	}
-	req.Close = true
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		defer panic("B: " + err.Error())
-	}
-	if resp != nil && resp.Body != nil {
-		if err := resp.Body.Close(); err != nil {
-			panic("C: " + err.Error())
-		}
-	}
-}`)
-
-// loadTestSite needs to drop down back into a shell and then run some Go code,
-// which on darwin uses the platform certs (Keychain), to attempt a connection
-// against the target host.
-//
-// We can't just call `x509.SystemCertPool()` again, because under the hood it
-// is protected by a `sync.Once`, so our changes aren't reflected until the next run.
-func loadTestSite(t *testing.T) error {
+func assertDarwinBackupRecord(t *testing.T, backupDir string, requirePlist bool) {
 	t.Helper()
-
-	// render our Go code to another file and then `go run` it.
-	tmp, err := os.CreateTemp("", "load-our test site")
-	if err != nil {
-		t.Fatalf("error creating temp dir for loadTestSite, err=%v", err)
+	loginInfo, err := os.Stat(filepath.Join(backupDir, "login.keychain"))
+	if err != nil || !loginInfo.IsDir() {
+		t.Fatalf("backup %s missing login.keychain directory (err=%v)", backupDir, err)
 	}
-	err = os.WriteFile(tmp.Name(), loadTestSiteSourceCode, 0644)
-	if err != nil {
-		t.Fatalf("error writing loadTestSite source code to %s, err=%v", tmp.Name(), err)
+	plistInfo, plistErr := os.Stat(filepath.Join(backupDir, "admin-trust-settings.plist"))
+	_, absentErr := os.Stat(filepath.Join(backupDir, "admin-trust-settings.absent"))
+	hasPlist := plistErr == nil
+	hasAbsent := absentErr == nil
+	if hasPlist == hasAbsent {
+		t.Fatalf("backup %s must have exactly one of admin-trust-settings.plist (err=%v) or admin-trust-settings.absent (err=%v)", backupDir, plistErr, absentErr)
 	}
-	if err := tmp.Sync(); err != nil {
-		t.Fatalf("error syncing loadTestSite source code to %s, err=%v", tmp.Name(), err)
+	if requirePlist && !hasPlist {
+		t.Fatalf("backup %s expected admin-trust-settings.plist, found admin-trust-settings.absent", backupDir)
 	}
-	// go requires files have a .go suffix, but symlinks work just as fine too
-	dir, _ := filepath.Split(tmp.Name())
-	filename := filepath.Join(dir, fmt.Sprintf("our test site%d.go", time.Now().Unix()))
-	err = os.Symlink(tmp.Name(), filename)
-	if err != nil {
-		t.Fatalf("error symlinking our test site source file, err=%v", err)
+	if hasPlist && plistInfo.Size() == 0 {
+		t.Fatalf("backup %s has empty admin-trust-settings.plist", backupDir)
 	}
-	defer os.Remove(filename)
-
-	cmd := exec.Command("go", "run", filename)
-	cmd.Env = []string{
-		// Running this with cgo doesn't seem to work because of a cache around the trustd deamon.
-		// Chrome doesn't seem to have the same problem, but I haven't tracked down what they're doing.
-		//
-		// I looked into clearing this cache with a cgo specific wrapper (i.e. SecTrustSettingsPurgeUserAdminCertsCache)
-		// but couldn't get it working. There are some Sec*Priv.h header files which don't seem to be symlinked in with the
-		// rest of #include <Security/Security.h> files.
-		//
-		// Either way we compile trustprune without cgo so it doesn't seem like a big leap to run this test without cgo.
-		//
-		// https://github.com/practicalswift/osx/blob/27f6b27ca6e76018240c126c94059d859760981d/src/security/OSX/trustd/trustd.c#L628
-		// https://github.com/practicalswift/osx/blob/27f6b27ca6e76018240c126c94059d859760981d/src/security/OSX/libsecurity_keychain/lib/SecTrustSettings.cpp#L936-L940
-		"CGO_ENABLED=0",
-	}
-	if debug {
-		cmd.Env = append(cmd.Env, "GODEBUG=x509roots=1")
-	}
-	out, err := cmd.CombinedOutput()
-	if debug {
-		fmt.Printf(`Command: %s
-Output:
-%s`, strings.Join(cmd.Args, " "), string(out))
-	}
-	if err != nil {
-		return fmt.Errorf("error running loadTestSite code, err=%v, output=%s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
 }
 
 // Firefox tests
@@ -839,4 +862,103 @@ func darwinRestoreAdminTrust(path string, existed bool) error {
 		return fmt.Errorf("sudo -n security trust-settings-import -d: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// TestIntegration__DarwinAppStores exercises the real macOS application stores
+// available on CI runners: --app ssl (/etc/ssl/cert.pem), --app java (real
+// cacerts), and --app chrome (read-only Chrome Root Store).
+func TestIntegration__DarwinAppStores(t *testing.T) {
+	if !inCI() {
+		t.Skip("not mutating non-CI macOS stores")
+	}
+	if os.Getenv("INTEGRATION") == "" {
+		t.Skip("delaying darwin integration tests, since we're running all tests right now")
+	}
+
+	home := t.TempDir()
+
+	t.Run("ssl", func(t *testing.T) {
+		before := darwinCountCmd(t, home, "list", "--app", "ssl", "--count")
+		if before <= 10 {
+			t.Fatalf("expected more than 10 certs in --app ssl, got %d", before)
+		}
+
+		bck := TrustpruneHome(home, "backup", "--app", "ssl").Trim()
+		bck.SuccessT(t)
+		if bck.output == "" {
+			t.Fatal("backup --app ssl printed empty path")
+		}
+
+		TrustpruneHome(home, "allowlist", "--app", "ssl", "--file", "../testdata/us-whitelist.yaml").SuccessT(t)
+		after := darwinCountCmd(t, home, "list", "--app", "ssl", "--count")
+		if after >= before {
+			t.Fatalf("allowlist --app ssl did not reduce count: before=%d after=%d", before, after)
+		}
+
+		TrustpruneHome(home, "restore", "--app", "ssl").SuccessT(t)
+		restored := darwinCountCmd(t, home, "list", "--app", "ssl", "--count")
+		if restored != before {
+			t.Fatalf("restore --app ssl: got %d, want %d", restored, before)
+		}
+
+		TrustpruneHome(home, "add", "--app", "ssl", "--file", "../testdata/example.crt").SuccessT(t)
+		added := darwinCountCmd(t, home, "list", "--app", "ssl", "--count")
+		if added != before+1 {
+			t.Fatalf("add --app ssl: got %d, want %d", added, before+1)
+		}
+
+		TrustpruneHome(home, "restore", "--app", "ssl").SuccessT(t)
+	})
+
+	t.Run("java", func(t *testing.T) {
+		before := darwinCountCmd(t, home, "list", "--app", "java", "--count")
+		if before <= 10 {
+			t.Fatalf("expected more than 10 certs in --app java, got %d", before)
+		}
+
+		bck := TrustpruneHome(home, "backup", "--app", "java").Trim()
+		bck.SuccessT(t)
+		if bck.output == "" {
+			t.Fatal("backup --app java printed empty path")
+		}
+
+		TrustpruneHome(home, "allowlist", "--app", "java", "--file", "../testdata/us-whitelist.yaml").SuccessT(t)
+		after := darwinCountCmd(t, home, "list", "--app", "java", "--count")
+		if after >= before {
+			t.Fatalf("allowlist --app java did not reduce count: before=%d after=%d", before, after)
+		}
+
+		TrustpruneHome(home, "restore", "--app", "java").SuccessT(t)
+		restored := darwinCountCmd(t, home, "list", "--app", "java", "--count")
+		if restored != before {
+			t.Fatalf("restore --app java: got %d, want %d", restored, before)
+		}
+
+		TrustpruneHome(home, "add", "--app", "java", "--file", "../testdata/example.crt").SuccessT(t)
+		added := darwinCountCmd(t, home, "list", "--app", "java", "--count")
+		if added != before+1 {
+			t.Fatalf("add --app java: got %d, want %d", added, before+1)
+		}
+
+		TrustpruneHome(home, "restore", "--app", "java").SuccessT(t)
+	})
+
+	t.Run("chrome", func(t *testing.T) {
+		count := darwinCountCmd(t, home, "list", "--app", "chrome", "--count")
+		if count <= 50 {
+			t.Fatalf("expected more than 50 certs in --app chrome, got %d", count)
+		}
+		TrustpruneHome(home, "backup", "--app", "chrome").FailedT(t)
+	})
+}
+
+func darwinCountCmd(t *testing.T, home string, args ...string) int {
+	t.Helper()
+	cmd := TrustpruneHome(home, args...).Trim()
+	cmd.SuccessT(t)
+	n, err := strconv.Atoi(cmd.output)
+	if err != nil {
+		t.Fatalf("parse count %q from %v: %v", cmd.output, args, err)
+	}
+	return n
 }
