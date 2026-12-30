@@ -60,6 +60,16 @@ defaults:
       # emits JSON-LD @type "imageObject" (invalid). Width, height, and alt
       # for the default card are in _includes/head_custom.html.
       image: /images/brand/og-card.png
+  # These papers are copies of the originals on jhalderm.com. Keep serving
+  # them, but leave them out of the sitemap.
+  - scope:
+      path: "papers/cage-fc13.pdf"
+    values:
+      sitemap: false
+  - scope:
+      path: "papers/https-imc13.pdf"
+    values:
+      sitemap: false
 
 # just-the-docs v0.11+ uses accessible github-light / github-dark Rouge styles
 # (fixes low-contrast YAML comment/key highlighting).
