@@ -55,6 +55,10 @@ func ParsePEM(blob []byte) ([]*x509.Certificate, error) {
 // failed to parse. List/read callers use Certs; rewrite callers should write
 // Entries so remaining unparsable blocks are not dropped.
 func ParsePEMResult(blob []byte) PEMResult {
+	return parsePEMResult(blob, false)
+}
+
+func parsePEMResult(blob []byte, keepTrusted bool) PEMResult {
 	var out PEMResult
 	n := 0
 	remaining := blob
@@ -65,6 +69,10 @@ func ParsePEMResult(blob []byte) PEMResult {
 			break
 		}
 		remaining = rest
+		if keepTrusted && block.Type == "TRUSTED CERTIFICATE" {
+			out.Entries = append(out.Entries, PEMEntry{Raw: rawPEMBlock(src, rest)})
+			continue
+		}
 		if block.Type != "CERTIFICATE" {
 			continue
 		}

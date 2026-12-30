@@ -585,7 +585,7 @@ Each fingerprint must be 64 hex digits after colons, spaces, and case are ignore
 
 ## gen-allowlist
 
-Build an allowlist from hostnames, platform presets, browser history, and/or a URL list file. When generation runs, the default platform preset for this OS is included unless you pass `--no-presets` or an explicit `--presets` list. Target another OS with `--presets linux` (or `darwin` / `windows`). Apply the result with `trustprune allowlist --file …` (optionally `--app openssl --bundle` for a PEM bundle). To write a PEM bundle, Java truststore, or unsigned Apple configuration profile from a store and leave that store unchanged, use [`trustprune create`](#create). Generation verifies chains against the system trust store, not roots from a target PEM bundle; CAs present only in that bundle are not discovered.
+Build an allowlist from hostnames, platform presets, browser history, and/or a URL list file. When generation runs, the default platform preset for this OS is included unless you pass `--no-presets` or an explicit `--presets` list. Target another OS with `--presets linux` (or `darwin` / `windows`). Apply the result with `trustprune allowlist --file …` (optionally `--app openssl --bundle` for a PEM bundle). To write a PEM bundle, Java truststore, or unsigned Apple configuration profile from a store and leave that store unchanged, use [`trustprune create`](#create). Generation verifies chains against the system trust store, not roots from a target PEM bundle; CAs present only in that bundle are not discovered. For an end-to-end example with `--hosts` and a copy of a PEM bundle, see [A limited PEM bundle for a few hostnames](https://trustprune.com/2026/11/11/limited-pem-bundle-few-hostnames.html).
 
 The summary table uses headers `CA`, `SHA256-FINGERPRINT`, `COUNT`, and `EXAMPLE-DNS-NAMES`, with two-space column gaps, so a CA name that contains spaces stays in the CA column. The fingerprint column shows the first 16 characters; `-v` prints the full fingerprint. JSON allowlists use a lowercase `fingerprints` key. Files with the older `"Fingerprints"` key are still read. YAML uses `fingerprints` as well.
 
@@ -763,6 +763,8 @@ trustprune add --file cert.pem --app openssl --bundle /path/to/ca-bundle.pem
 | `--dry-run` | Print the plan without writing |
 
 A certificate whose SHA-256 is already in an openssl or certifi PEM bundle, an `--app ssl` bundle, or an openssl cert directory is skipped. The command prints `already present` and does not append a second copy. `--dry-run` lists that certificate as `already present` instead of `would add`.
+
+For openssl and certifi PEM bundles, `add` and `add --dry-run` return an error without changing a non-empty target that contains no PEM certificates. Empty files are allowed, as are bundles with comments and `TRUSTED CERTIFICATE` blocks.
 
 On macOS, `add` installs into the login keychain with `security add-trusted-cert`. If that command fails, `add` exits 1 with an `ERROR:` that names the certificate and includes the command output. `--dry-run` still prints the plan and does not run `security`.
 
