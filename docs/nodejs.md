@@ -17,13 +17,13 @@ nav_order: 14
 
 Official Node.js builds compile their default root certificates into the binary. The roots come from Mozilla's NSS `certdata.txt` and are stored in Node's source as `src/node_root_certs.h`. They are a snapshot fixed at each Node.js release and are identical on all supported platforms. Pruning the operating system's trust store therefore does not, by itself, change which roots Node.js trusts. [Node.js root certificate maintenance][roots]
 
-Prepare the replacement as a PEM file of CA certificates. `trustprune create --app openssl --bundle <input> --file allowlist.yaml --out /etc/node-ca/ca.pem` writes such a file from an existing PEM bundle; see [create](usage.md#create). The examples below use `/etc/node-ca/ca.pem`.
+Prepare the replacement as a PEM file of CA certificates. First create the output directory, for example with `mkdir -p /etc/node-ca`, as a user with permission to write to it. `trustprune create` does not create missing parent directories. `trustprune create --app openssl --bundle <input> --file allowlist.yaml --out /etc/node-ca/ca.pem` writes such a file from an existing PEM bundle; see [create](usage.md#create). The examples below use `/etc/node-ca/ca.pem`.
 
 ## Comparison
 
 | Option | Can it remove roots? | Node.js versions |
 | --- | --- | --- |
-| [`--use-openssl-ca`](#use-openssls-trust-store) with `SSL_CERT_FILE` and `SSL_CERT_DIR` | Yes, if both locations are replaced | `--use-openssl-ca` since v6.11.0; documented for these variables since v7.7.0 |
+| [`--use-openssl-ca`](#use-openssls-trust-store) with `SSL_CERT_FILE` and `SSL_CERT_DIR` | Yes, if both locations are replaced and no build-time CA file adds roots | `--use-openssl-ca` since v6.11.0; documented for these variables since v7.7.0 |
 | [`tls.setDefaultCACertificates()`](#replace-the-defaults-with-a-preload) | Yes | v24.5.0 and later v24; v22.19.0 and later v22 |
 | [`--use-system-ca` / `NODE_USE_SYSTEM_CA`](#add-the-system-store) | No | `--use-system-ca` since v23.8.0, on Linux since v23.9.0, and v22.15.0; `NODE_USE_SYSTEM_CA` since v24.6.0 and v22.19.0 |
 | [`NODE_EXTRA_CA_CERTS`](#add-extra-certificates) | No | Since v7.3.0 |
@@ -55,6 +55,8 @@ node app.js
 ```
 
 OpenSSL loads a certificate file **and** a certificate directory. Each variable overrides only its own location. If you set only `SSL_CERT_FILE`, OpenSSL's default directory can still add roots. If you set only `SSL_CERT_DIR`, OpenSSL's default file can still add roots. Set the unused one to an empty directory or to an empty file. [OpenSSL manual][openssl-defaults] [Node.js source][node-store]
+
+If Node.js was built with `--openssl-system-ca-path`, it also loads certificates from that build-time PEM file, even when both `SSL_CERT_FILE` and `SSL_CERT_DIR` are set. Check the build configuration of your Node.js package or custom build. If it sets this option, make sure you trust every certificate in that file, or use [the preload method](#replace-the-defaults-with-a-preload) on Node.js v24.5.0 or later v24, or v22.19.0 or later v22. The preload replaces the default list without adding the build-time certificates. [Node.js configure.py][configure] [Node.js source][node-store]
 
 Both `--use-openssl-ca` and `--use-bundled-ca` are allowed in `NODE_OPTIONS`, which is useful when a wrapper starts Node.js. [NODE_OPTIONS][node-options]
 
@@ -222,7 +224,7 @@ Caveats:
 
 On Node.js v24.5.0 or later v24, or v22.19.0 or later v22, use a `--require` preload that calls `tls.setDefaultCACertificates()` with the exact PEM bundle you want. It replaces the whole default list, the result is visible in `tls.getCACertificates()`, and it behaves the same on Linux, macOS, and Windows.
 
-On older Node.js, use `--use-openssl-ca` and set both `SSL_CERT_FILE` and `SSL_CERT_DIR`. If you already use a Debian, Fedora, or Alpine Node.js package built with `--openssl-use-def-ca-store`, pruning that system's store also prunes Node's defaults.
+On older Node.js, use `--use-openssl-ca` and set both `SSL_CERT_FILE` and `SSL_CERT_DIR`, after checking whether the build adds a file through [`--openssl-system-ca-path`](#use-openssls-trust-store). If you already use a Debian, Fedora, or Alpine Node.js package built with `--openssl-use-def-ca-store`, pruning that system's store also prunes Node's defaults.
 
 Use `--use-system-ca` or `NODE_EXTRA_CA_CERTS` only when you want to add trust, and use `ca` or an undici dispatcher when only some connections need a different store. Check any application that supplies its own `ca`.
 
