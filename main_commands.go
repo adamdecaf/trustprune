@@ -1447,8 +1447,12 @@ func restoreCommand(st *runState) *cli.Command {
   these settings, as with backups made before they were recorded, restore
   instead resets admin trust settings to unspecified (clearing Always Trust and
   Never Trust) for denied system roots and the Apple Root CAs, and deletes any
-  copies of those roots from the System keychain. restore --dry-run prints that
-  step without changing anything.
+  copies of those roots from the System keychain. If importing the admin trust
+  settings is denied, for example because the user lacks administrator rights
+  or cancels the authorization prompt, restore still attempts to re-add the
+  missing login-keychain certificates and exits with status 1, reporting that
+  the admin trust settings were NOT restored along with any login-keychain
+  restore failure. restore --dry-run prints that step without changing anything.
 
   Restore the platform store from an explicit backup
     trustprune restore --backup <path>
