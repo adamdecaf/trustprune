@@ -35,4 +35,3 @@ These stay open and are not scoped to a milestone:
 - Web UI improvements ([#140](https://github.com/adamdecaf/trustprune/issues/140)) — unscoped
 - Windows platform backup and restore ([#556](https://github.com/adamdecaf/trustprune/issues/556), [#235](https://github.com/adamdecaf/trustprune/issues/235))
 - Windows platform add and allowlist ([#557](https://github.com/adamdecaf/trustprune/issues/557))
-- Darwin backup and restore of System.keychain trust overrides ([#559](https://github.com/adamdecaf/trustprune/issues/559))

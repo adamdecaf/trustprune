@@ -295,6 +295,8 @@ jobs:
           PY
           python3 .github/scripts/bounded.py 240 go test -v -count=1 -timeout 3m ./test/ -run '^TestIntegration__DarwinAppStores$' | tee "$log" || true
           python3 .github/scripts/bounded.py 120 go test -v -count=1 -timeout 90s ./test/ -run '^TestIntegration__add$' | tee -a "$log" || true
+          sudo -n pkill -9 -x security || true
+          sudo -n pkill -9 -f 'trustprune-osx' || true
           python3 .github/scripts/bounded.py 240 go test -v -count=1 -timeout 3m ./test/ -run '^TestIntegration__AllowlistAndRemove$' | tee -a "$log"
           for name in TestIntegration__AllowlistAndRemove TestIntegration__DarwinAppStores TestIntegration__add; do
             if grep -q -- "--- SKIP: ${name}" "$log"; then
