@@ -13,6 +13,7 @@
 - A bare `trustprune` with no command exits 2, not 0.
 - `--app java` reports a wrong keystore password or a non-keystore file as one clean `ERROR: java keystore <path>: ...` line, without raw keytool text unless `DEBUG=1`. (#710)
 - The project license is now GPL-3.0-only, previously Apache-2.0. (#669, #670)
+- New backups are directories named `trustprune-backup-YYYYMMDDTHHMMSSZ` (UTC, with `-2`, `-3`, ... on a same-second collision) instead of a bare unix timestamp, and each has a hidden manifest beside it (`.<backup>.trustprune-backup.json`). Scripts that find backups by a numeric directory name should match `trustprune-backup-*` as well. Older unix-timestamp backups are still read and restored. Older trustprune binaries do not recognize the new names: their FreeBSD restore ignores them, and their Linux restore may pick an older unix-timestamp backup. (#648)
 
 ### Added
 

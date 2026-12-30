@@ -239,66 +239,36 @@ jobs:
           INTEGRATION: "1"
         run: |
           set -euo pipefail
+          # Real macOS stores on GitHub-hosted runners.
+          #
+          # Covered here, against the runner's real stores:
+          #   - list of the platform store, and backup, including the admin
+          #     trust settings export (admin-trust-settings.plist or .absent)
+          #   - reading real admin trust entries seeded with
+          #     sudo security add-trusted-cert -d -r trustRoot -k System.keychain
+          #   - allowlist, which marks roots Never Trust with
+          #     sudo security add-trusted-cert -d -r deny
+          #   - restore --dry-run, which plans the admin trust settings import
+          #   - the ssl, Java, and Chrome application stores
+          #
+          # Not covered here, because these commands wait on a GUI
+          # authorization prompt that nobody can answer on a hosted runner:
+          #   - add, which runs security add-trusted-cert without -d and so
+          #     writes user trust settings for the login keychain
+          #   - restore, which imports admin trust settings with
+          #     sudo security trust-settings-import -d
+          # Changing the authorizationdb rules is refused on these runners
+          # (authorizationdb write ... allow fails with NO (-60005)).
+          # TestIntegration__add and TestIntegration__AllowlistAndRemove cover
+          # those paths on a Mac with a logged-in session; see CONTRIBUTING.md.
+          #
+          # bounded.py stops each test after a fixed time, so a command that
+          # waits on a prompt fails the job instead of running to the job timeout.
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
-          # Bounded probes of the real macOS trust commands. Each command is
-          # killed after 20s so a GUI authorization prompt cannot hang the job.
-          python3 -c 'import sys, textwrap; exec(textwrap.dedent(sys.stdin.read()))' <<'PY'
-          import os, signal, subprocess
-
-          def run(args, timeout=20):
-              print("+ " + " ".join(args), flush=True)
-              p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-              try:
-                  out, _ = p.communicate(timeout=timeout)
-                  print(out.decode(errors="replace"), end="")
-                  print("exit", p.returncode, flush=True)
-                  return p.returncode
-              except subprocess.TimeoutExpired:
-                  print("TIMEOUT after %ss" % timeout, flush=True)
-                  try:
-                      os.killpg(p.pid, signal.SIGKILL)
-                  except ProcessLookupError:
-                      pass
-                  # sudo and security can sit in their own session while an
-                  # authorization prompt is pending, so kill them by name and
-                  # never block on pipes they may still hold open.
-                  subprocess.run(["sudo", "-n", "pkill", "-9", "-f", "trust-settings-import"])
-                  subprocess.run(["sudo", "-n", "pkill", "-9", "-f", "SecurityAgent"])
-                  try:
-                      out, _ = p.communicate(timeout=5)
-                  except subprocess.TimeoutExpired:
-                      out = b"(process still held its output open after kill)"
-                      try:
-                          p.stdout.close()
-                      except Exception:
-                          pass
-                  print(out.decode(errors="replace"), end="")
-                  ps = subprocess.run(["ps", "-axo", "pid,ppid,stat,command"], capture_output=True, text=True)
-                  for line in ps.stdout.splitlines():
-                      if "security" in line or "SecurityAgent" in line or "trustprune" in line or "sudo" in line:
-                          print("ps:", line, flush=True)
-                  return None
-
-          run(["sw_vers"])
-          run(["security", "authorizationdb", "read", "com.apple.trust-settings.admin"])
-          run(["security", "authorizationdb", "read", "com.apple.trust-settings.user"])
-          run(["sudo", "-n", "security", "authorizationdb", "write", "com.apple.trust-settings.admin", "allow"])
-          plist = "/tmp/trustprune-admin-probe.plist"
-          run(["security", "trust-settings-export", "-d", plist])
-          run(["ls", "-l", plist])
-          run(["sudo", "-n", "security", "trust-settings-import", "-d", plist])
-          run(["sudo", "-n", "security", "trust-settings-import", plist])
-          run(["sudo", "-n", "launchctl", "asuser", str(os.getuid()), "security", "trust-settings-import", "-d", plist])
-          run(["security", "add-trusted-cert", "-r", "trustRoot", "-k", os.path.expanduser("~/Library/Keychains/login.keychain-db"), "testdata/example.crt"])
-          run(["sudo", "-n", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", "testdata/example.crt"])
-          PY
-          python3 .github/scripts/bounded.py 240 go test -v -count=1 -timeout 3m ./test/ -run '^TestIntegration__DarwinAppStores$' | tee "$log" || true
-          python3 .github/scripts/bounded.py 120 go test -v -count=1 -timeout 90s ./test/ -run '^TestIntegration__add$' | tee -a "$log" || true
-          sudo -n pkill -9 -x security || true
-          sudo -n pkill -9 -f 'trustprune-osx' || true
-          python3 .github/scripts/bounded.py 240 go test -v -count=1 -timeout 3m ./test/ -run '^TestIntegration__AllowlistAndRemove$' | tee -a "$log"
-          for name in TestIntegration__AllowlistAndRemove TestIntegration__DarwinAppStores TestIntegration__add; do
+          python3 .github/scripts/bounded.py 240 go test -v -count=1 -timeout 3m ./test/ -run '^TestIntegration__DarwinAppStores$' | tee "$log"
+          python3 .github/scripts/bounded.py 300 go test -v -count=1 -timeout 4m ./test/ -run '^TestIntegration__DarwinAdminTrust$' | tee -a "$log"
+          for name in TestIntegration__DarwinAppStores TestIntegration__DarwinAdminTrust; do
             if grep -q -- "--- SKIP: ${name}" "$log"; then
               echo "ERROR: ${name} was skipped" >&2
               exit 1

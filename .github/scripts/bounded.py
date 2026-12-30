@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-# Run a command in its own session and kill the whole session after N seconds,
-# so a child waiting on a macOS authorization prompt cannot hold the CI step.
-import os, signal, subprocess, sys
+# Run a command in its own session and kill that session after N seconds, so a
+# child waiting on a macOS authorization prompt cannot hold the CI step until
+# the job timeout.
+import os
+import signal
+import subprocess
+import sys
 
 limit = int(sys.argv[1])
 cmd = sys.argv[2:]
@@ -14,8 +18,6 @@ except subprocess.TimeoutExpired:
         os.killpg(p.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    subprocess.run(["sudo", "-n", "pkill", "-9", "-f", "SecurityAgent"])
-    subprocess.run(["sudo", "-n", "pkill", "-9", "-x", "security"])
     try:
         p.wait(timeout=10)
     except subprocess.TimeoutExpired:

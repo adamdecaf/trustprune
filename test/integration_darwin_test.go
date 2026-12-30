@@ -63,6 +63,7 @@ func TestIntegration__listFromFile(t *testing.T) {
 }
 
 func TestIntegration__add(t *testing.T) {
+	skipDarwinInteractiveOnHostedRunner(t)
 	if !inCI() {
 		t.Skip("not mutating non-CI login keychain")
 	}
@@ -111,6 +112,7 @@ func TestIntegration__add(t *testing.T) {
 }
 
 func TestIntegration__AllowlistAndRemove(t *testing.T) {
+	skipDarwinInteractiveOnHostedRunner(t)
 	if !inCI() {
 		t.Skip("not mutating non-CI macOS trust store")
 	}
