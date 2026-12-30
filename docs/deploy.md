@@ -3,6 +3,8 @@ layout: default
 title: Deploying trustprune
 description: "Use trustprune while building container images and machine images: Dockerfiles, minimal final images, offline root filesystems, and Packer."
 nav_order: 10
+redirect_from:
+  - /deploy/
 ---
 
 # Deploying trustprune
@@ -31,18 +33,24 @@ The shell commands in the examples are run by a test against fixture stores. The
 
 ## Debian or Ubuntu image
 
+The official Debian container image does not include `ca-certificates`, and minimal Ubuntu images may not include it either. Install it before running trustprune, so there is a system store to prune. Install or upgrade packages that provide CA certificates before pruning, because a later package change can replace the pruned store.
+
 Prune the system store inside the image while it is built:
 
 ```dockerfile
 FROM debian:trixie
 COPY trustprune-linux-amd64 /usr/local/bin/trustprune
 COPY allowlist.yaml /etc/trustprune/allowlist.yaml
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
 RUN chmod 0755 /usr/local/bin/trustprune \
  && trustprune --no-escalate allowlist --file /etc/trustprune/allowlist.yaml --backup \
  && rm -rf /root/.trustprune
 ```
 
-Ubuntu uses the same layout. Alpine uses the same bundle path, `/etc/ssl/certs/ca-certificates.crt`, once its `ca-certificates` package is installed.
+Ubuntu uses the same Dockerfile because it has the same layout. Minimal Alpine images also need `RUN apk add --no-cache ca-certificates` before trustprune; Alpine then uses the same bundle path, `/etc/ssl/certs/ca-certificates.crt`. On a minimal Fedora image, install `ca-certificates` with `dnf` first if the image does not already have it.
 
 The same command prunes the system store of a running container or host. To prune a PEM bundle instead, such as a vendored `cacert.pem`, use `--app openssl --bundle <path>`:
 
@@ -66,6 +74,10 @@ A final image with no shell or package manager, such as `scratch`, cannot run tr
 FROM debian:trixie AS roots
 COPY trustprune-linux-amd64 /usr/local/bin/trustprune
 COPY allowlist.yaml /allowlist.yaml
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
 RUN chmod 0755 /usr/local/bin/trustprune \
  && trustprune create --file /allowlist.yaml --out /ca-certificates.crt
 
@@ -94,9 +106,13 @@ trustprune --root rootfs allowlist --file allowlist.yaml --backup
 ```
 <!-- deploy-offline-root:end -->
 
+Check the extracted root filesystem for an existing bundle, for example `rootfs/etc/ssl/certs/ca-certificates.crt`, before running these commands. If the root was created without `ca-certificates`, install that package into the root first; `--root` does not install packages.
+
 The first command changes nothing. It exits `0` when the root already matches the allowlist and `3` when a real run would remove or untrust a certificate. Run it from a script that accepts both statuses.
 
 ## Packer
+
+Before running trustprune, make sure the base machine image contains CA certificates, for example `/etc/ssl/certs/ca-certificates.crt` on Debian, Ubuntu, or Alpine. If a minimal base image does not, install `ca-certificates` in an earlier provisioner, using the package manager of that distribution. Run any package upgrades that replace the CA certificates before pruning the store.
 
 A Packer shell provisioner runs commands in the machine image being built. Install trustprune and the allowlist first, for example with the file provisioner, then prune the system store:
 
