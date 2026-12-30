@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Documentation
+
+- New [Node.js trust stores](docs/nodejs.md) page compares the ways to make Node.js use a pruned or alternate trust store. (#743)
+
+## 1.2.0 - 2026-12-30
+
+### Behavior changes scripts may rely on
+
+- Successful `backup`, `restore`, and `allowlist` runs print less by default: `backup` prints only the backup path, `restore` prints nothing, and `allowlist` prints only its summary. Scripts that matched the `... completed successfully` sentences should pass `-v` or match the new output. (#629)
+- `backup --if-changed`, `backup --keep`, and `allowlist --backup` print only the backup path by default; their status sentences are printed only with `-v`. (#686, #714)
+- A missing certifi, openssl, ssl, or java store fails with `<app>: store not found: ...`. Scripts that matched the old `bundle not found at`, `store not found at`, `has no cacerts`, or `openssl bundle ... not found` text should match `store not found` instead.
+- `list --app acrobat` exits 1 when Acrobat is not installed, instead of printing `acrobat: not installed` and exiting 0.
+- A bare `trustprune` with no command exits 2, not 0.
+- `--app java` reports a wrong keystore password or a non-keystore file as one clean `ERROR: java keystore <path>: ...` line, without raw keytool text unless `DEBUG=1`. (#710)
+- The project license is now GPL-3.0-only, previously Apache-2.0. (#669, #670)
+- New backups are directories named `trustprune-backup-YYYYMMDDTHHMMSSZ` (UTC, with `-2`, `-3`, ... on a same-second collision) instead of a bare unix timestamp, and each has a hidden manifest beside it (`.<backup>.trustprune-backup.json`). Scripts that find backups by a numeric directory name should match `trustprune-backup-*` as well. Older unix-timestamp backups are still read and restored. Older trustprune binaries do not recognize the new names: their FreeBSD restore ignores them, and their Linux restore may pick an older unix-timestamp backup. (#648)
+
 ### Added
 
 - macOS backups now record the admin trust settings, which hold the device-wide overrides such as the System.keychain "Never Trust" settings, next to the login keychain exports: `admin-trust-settings.plist` is the admin trust settings export, or the empty marker `admin-trust-settings.absent` is written when there are none. Restore imports a recorded export with `sudo security trust-settings-import -d`, or clears the admin trust settings for a backup that recorded none; both need an admin login. Backups with neither file keep the previous restore behavior. Restore reads the login keychain exports and the admin trust settings record once, before changing anything, and refuses a timestamp backup whose directory changes during preflight, whose `login.keychain` folder changes while restore reads its certificate exports, or whose `login.keychain` is a symlink. A `login.keychain` path given directly may be a symlink, and for it restore checks only the parent directory that holds the admin trust record. Keep the whole backup directory unchanged from the start of preflight through the end of restore. `restore --dry-run` prints the admin trust settings step and changes nothing. See [Darwin notes](docs/backup-restore.md#darwin-notes). (#699, #701, #703, #704)
@@ -45,6 +62,18 @@
 - `list -v` caps the `OWNER` column at 40 characters, with a mid-ellipsis when cut, instead of padding it to the longest CCADB owner (about 100 characters) and pushing `LABELS` far to the right on every row. `list --format tsv -v` and `list --format json` keep the full owner. Fixes #684.
 
 - `add`, `allowlist`, and `restore` with `--root` no longer rebuild the bundle of a Debian/Ubuntu/Alpine-style root without the certificates that a missing or empty `/etc/ca-certificates.conf` does not select. When that file is missing or enables no certificate while the bundle still holds certificates it does not select, `add` and `allowlist` (including `--dry-run` and `--check`) refuse with an error naming `/etc/ca-certificates.conf` and leave the root unchanged. `restore --root` refuses the same way, before changing anything, when the configuration it would leave is missing or enables no certificate and the backup holds certificates under `/usr/share/ca-certificates`, instead of exiting 0 with an empty bundle. Closes #683.
+
+- On success, `backup` prints only the backup path, `restore` prints nothing, and `allowlist` prints only its summary line (`N removed, M kept`, ...). The `Backup completed successfully: <path>`, `Restore completed successfully: <path>`, and `Allowlist completed successfully` sentences are printed only with `-v`. `--dry-run` plans and error output are unchanged. (#629)
+
+- `trustprune help <command>` and `trustprune h <command>` print that command's help and exit 0, instead of failing with `unknown command`. Failures writing `--out` name the path the user gave (`cannot write <path>: ...`) instead of an internal staging file, and an `--out` that is an existing directory is rejected. `backup --dry-run` shows the resolved backup directory instead of a literal `$HOME/.trustprune/...`. `list` of an empty store reports `ERROR: no certificates in <store path>`, matching `list --file`, while `--count` still prints `0`. Unknown `apps --format` and `list --ui` values are usage errors (exit 2) that list the valid values. (#666)
+
+- When `--app java` writes a keystore under `--root`, alias comparisons follow Java-style lowercasing for Greek final sigma followed by combining marks, and encoding fails if a retained entry's certificate was replaced in place instead of silently writing the old certificate. (#674)
+
+- `list --allowlist` without `--ui web` or `--app android` fails with `ERROR: --allowlist requires --ui web or --app android`, instead of saying `--allowlist` is only used with `--ui web`. The exit status stays 2. (#713)
+
+- When `keytool` prints a warning on stderr, such as `Warning: use -cacerts option to access cacerts keystore`, the real `keytool error: ...` on stdout is kept alongside the warning instead of being hidden by it. (7915797)
+
+- `allowlist` and `restore` for `--app java` find the full alias of each keystore entry. JDK `cacerts` aliases such as `c_de,o_atos,cn_atos_trustedroot_root_ca_ecc_tls_2021 [jdk]` contain commas, and the alias was previously cut at the first comma, so removing an entry failed with `keytool error: java.lang.Exception: Alias <c_de> does not exist` and the store was left unchanged.
 
 ### Changed
 
@@ -96,8 +125,6 @@
 
 - `list`, `chain`, and `connect` label a CA certificate that uses an RSA-2048 key as `rsa2048-ca`, the same way P-256 CAs are labeled `p256-ca`. A leaf (site) certificate with an RSA-2048 key is not labeled. `list --format json` includes the label in `labels` when it applies. Because the allowlist remove reasons come from the same labels, verbose `allowlist` remove lines and the JSON `reason` now also show `rsa2048-ca` for any removed RSA-2048 CA, even without `--strict-keys`.
 - `list --format long` includes a `Labels` line when any list label applies, using the same tokens as the table `LABELS` column. The line is omitted when none apply.
-
-- New [Node.js trust stores](docs/nodejs.md) page compares the ways to make Node.js use a pruned or alternate trust store. (#743)
 
 ## 1.1.0 - 2026-12-04
 

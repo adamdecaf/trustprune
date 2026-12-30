@@ -34,7 +34,7 @@ For the announcement, the affected roots, and sources, see [Chrome will stop tru
 
 ## Audit today with trustprune
 
-Install the current release, v1.1.0; see [Install](/install.html). Listing and inspecting do not change a store.
+Install the current release, v1.2.0; see [Install](/install.html). Listing and inspecting do not change a store.
 
 ```bash
 # See which CAs a store trusts
@@ -61,7 +61,7 @@ Do not strip Amazon Root CA 3, GlobalSign ECC Root CA - R4, or e-Szigno Root CA 
 
 ## Newer features on `master`
 
-The features below are on `master` but are not in the current release, v1.1.0. Until a release includes them, build from `master`.
+The features below are included in the current release, v1.2.0.
 
 - `list` and `chain` label a CA certificate that uses an ECDSA P-256 key as `p256-ca`, so affected CAs show up without checking key types by hand. `connect -v` shows the same label in the verified chain it prints after the summary; plain `connect` prints only the summary on success and does not show `p256-ca`.
 - `allowlist --drop-p256-ca` (alias `--strict`) drops CA certificates that use an ECDSA P-256 key, even when the allowlist names them. The default is off. See [Usage](/usage.html#allowlist).

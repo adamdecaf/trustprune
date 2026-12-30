@@ -41,57 +41,61 @@ import (
 )
 
 func TestStoreDarwin__SystemCertPool(t *testing.T) {
-	if !debug {
-		t.Skip("skipping SystemCertPool() test")
-	}
-
 	pool, err := x509.SystemCertPool()
 	if err != nil {
-		t.Error(err)
+		t.Fatalf("SystemCertPool: %v", err)
 	}
-	fmt.Printf("%d from Go's SystemCertPool()\n", len(pool.Subjects()))
+	if pool == nil {
+		t.Fatal("SystemCertPool returned nil pool")
+	}
 }
 
 func TestStoreDarwin__Backup(t *testing.T) {
-	t.Skip("darwin support is wip")
+	t.Setenv("HOME", t.TempDir())
+
+	s := platform()
+	if err := s.Backup(); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
 
 	dir, err := getBackupDir(darwinBackupDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	namesBefore, err := os.ReadDir(dir)
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-
-	s := platform()
-	err = s.Backup()
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-
-	// check we added one backup file
-	namesAfter, err := os.ReadDir(dir)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(namesAfter)-len(namesBefore) != 1 {
-		t.Errorf("before=%d, after=%d", len(namesBefore), len(namesAfter))
+	if len(entries) != 1 {
+		t.Fatalf("got %d backup entries in %s, want 1", len(entries), dir)
 	}
 
-	// make sure backup file is non-empty
-	latest, err := getLatestBackup(dir)
+	latest, err := s.GetLatestBackup()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.Remove(latest)
-
-	fi, err := os.Stat(latest)
-	if err != nil {
-		t.Fatal(err)
+	if latest == "" {
+		t.Fatal("GetLatestBackup returned empty path")
 	}
-	if fi.Size() == 0 {
-		t.Errorf("backup file %s is empty", latest)
+	loginInfo, err := os.Stat(filepath.Join(latest, "login.keychain"))
+	if err != nil {
+		t.Fatalf("login.keychain backup dir missing: %v", err)
+	}
+	if !loginInfo.IsDir() {
+		t.Fatalf("login.keychain backup is not a directory")
+	}
+
+	// Real security trust-settings-export -d must record either a non-empty
+	// plist or the absent marker, never both and never neither.
+	plistInfo, plistErr := os.Stat(filepath.Join(latest, darwinAdminTrustBackupName))
+	_, absentErr := os.Stat(filepath.Join(latest, darwinAdminTrustAbsentName))
+	hasPlist := plistErr == nil
+	hasAbsent := absentErr == nil
+	if hasPlist == hasAbsent {
+		t.Fatalf("expected exactly one of %s (err=%v) or %s (err=%v)", darwinAdminTrustBackupName, plistErr, darwinAdminTrustAbsentName, absentErr)
+	}
+	if hasPlist && plistInfo.Size() == 0 {
+		t.Fatalf("%s is empty", darwinAdminTrustBackupName)
 	}
 }
 

@@ -30,7 +30,7 @@ Starting at 00:00 UTC on 15 March 2027, Chrome 164 and later will reject a TLS s
 
 For security and platform teams, the deadline is a concrete reason to review which roots and chains their systems depend on, and to test changes before they reach production. trustprune helps with that review:
 
-The features below are on `master` but are not in the current release, v1.1.0. Until a release includes them, build from `master`.
+The features below are included in the current release, v1.2.0.
 
 - `list`, `chain`, and `connect -v` label a CA certificate that uses an ECDSA P-256 key as `p256-ca`.
 - `allowlist --check` previews what an allowlist would remove or distrust without changing the store and does not need a backup.

@@ -1007,6 +1007,9 @@ func (k keytool) getShortCertsRaw(extraArgs ...string) ([]byte, error) {
 	}
 
 	args := append([]string{
+		// Force English output so entry lines have a stable date and type.
+		"-J-Duser.language=en",
+		"-J-Duser.country=US",
 		"-list",
 		"-keystore", kpath,
 		"-noprompt",
@@ -1060,6 +1063,23 @@ func (c *cert) String() string {
 	return fmt.Sprintf("%s, but no fingerprints", c.alias)
 }
 
+// javaListEntryHeader matches the tail of a keytool -list entry line:
+// "<alias>, <creation date>, <entry type>,". The alias itself can contain
+// commas (JDK cacerts aliases look like "c_de,o_atos,cn_... [jdk]"), so the
+// alias is everything before the creation date and entry type, not the text
+// before the first comma. The listing runs with an English locale so the
+// date and entry type are stable.
+var javaListEntryHeader = regexp.MustCompile(`^(.*),\s+[^,]+,\s+\d{4},\s+(?:trustedCertEntry|PrivateKeyEntry|SecretKeyEntry|privateKeyEntry|secretKeyEntry),?\s*$`)
+
+func javaListAlias(header string) string {
+	header = strings.TrimSpace(header)
+	if m := javaListEntryHeader.FindStringSubmatch(header); m != nil {
+		return strings.TrimSpace(m[1])
+	}
+	// Unknown format: keep the historical behavior.
+	return strings.TrimSpace(strings.Split(header, ",")[0])
+}
+
 // $ keytool -list -keystore <path> -storepass <pass>
 // Keystore type: JKS
 // Keystore provider: SUN
@@ -1085,7 +1105,7 @@ func (k keytool) getShortCerts() ([]*cert, error) {
 		if strings.HasPrefix(curr, "Certificate fingerprint") {
 			item := &cert{
 				// verisignclass2g2ca [jdk], Aug 25, 2016, trustedCertEntry,
-				alias: strings.TrimSpace(strings.Split(prev, ",")[0]),
+				alias: javaListAlias(prev),
 			}
 
 			// Java 9 changes the fingerprint algorithm to SHA-256, which is identified inline
@@ -1311,9 +1331,16 @@ func sudoRefused(stderr string) bool {
 }
 
 func wrapKeytoolError(kpath string, err error, stdout, stderr string, timedOut, rootMayStillRun bool) error {
-	detail := strings.TrimSpace(stderr)
+	outStr := strings.TrimSpace(stdout)
+	errStr := strings.TrimSpace(stderr)
+	detail := errStr
 	if detail == "" {
-		detail = strings.TrimSpace(stdout)
+		detail = outStr
+	} else if outStr != "" && outStr != errStr {
+		// keytool prints its actual "keytool error: ..." on stdout while
+		// printing warnings on stderr. Keep both so a warning never hides
+		// the real error.
+		detail = outStr + "; " + errStr
 	}
 	if timedOut {
 		msg := fmt.Sprintf("store/java: keytool timed out after %s", keytoolTimeout)

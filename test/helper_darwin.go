@@ -17,21 +17,7 @@ package test
 
 import (
 	"os"
-	"testing"
 )
-
-// Check if we're online or not, via:
-// - localhost icmp ping
-// - CI env vars
-func online(t *testing.T) bool {
-	t.Helper()
-
-	cmd := Command("ping", "-c1", "localhost").Trim()
-	if len(cmd.output) == 0 { // no output, check for error
-		defer cmd.SuccessT(t)
-	}
-	return inCI() || cmd.Success()
-}
 
 func inCI() bool {
 	if os.Getenv("GITHUB_ACTIONS") == "true" {

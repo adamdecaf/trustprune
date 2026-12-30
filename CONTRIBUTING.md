@@ -44,6 +44,17 @@ Tests must use temp directories or container stores. Never point destructive tes
 
 Docs-only pull requests skip those Go jobs through a paths-filter. Workflow and Go-source edits keep the full matrix.
 
+### macOS integration tests
+
+On pushes and pull requests, the macOS jobs run real-store integration tests with `INTEGRATION=1`: the ssl, Java, and Chrome application stores, plus the platform store's `list`, `backup` (including the admin trust settings export), reading admin trust entries seeded with `sudo security add-trusted-cert -d -r trustRoot`, `allowlist` (which writes Never Trust with `sudo security add-trusted-cert -d -r deny`), and `restore --dry-run`.
+
+They do not run platform `add` or `restore`. `add` runs `security add-trusted-cert` without `-d`, which writes user trust settings for the login keychain, and `restore` imports admin trust settings with `sudo security trust-settings-import -d`. On GitHub-hosted macOS runners both wait on a GUI authorization prompt that nobody can answer, and the runner refuses to change the authorization rules (`authorizationdb write ... allow` fails with `NO (-60005)`). `TestIntegration__add` and `TestIntegration__AllowlistAndRemove` therefore skip on GitHub Actions. To run them on a Mac with a logged-in session, from a checkout with the binary built in `bin/`:
+
+    cd test
+    GITHUB_ACTIONS=true INTEGRATION=1 TRUSTPRUNE_MACOS_INTERACTIVE=1 go test -v -count=1 -timeout 10m . -run '^TestIntegration__(add|AllowlistAndRemove)$'
+
+These tests change the Mac's login keychain trust settings and admin trust settings, so use a Mac you can spare.
+
 ## Secret scanning
 
 Secret scanning uses Betterleaks CLI v1.10.0 and the [`.betterleaks.toml`](.betterleaks.toml) config. Run it locally before opening a pull request. `make leaks` scans the working tree, and `make leaks-git` scans the git history of this repository. Both fail when leaks are found. Do not pin `latest` or a Betterleaks v2 release candidate.

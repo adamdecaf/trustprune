@@ -32,7 +32,7 @@ Most of the 329 intermediates will never appear in a `list` of roots. They matte
 
 If you operate a website, check whether any CA certificate in the chain your server presents uses an ECDSA P-256 key. If it does, work with your CA or hosting provider to get and install a replacement from a chain that does not, before 15 March 2027. Google says it has already contacted the affected CA operators. A short-lived certificate that expires before the deadline can still break later if the next issuance stays on a P-256 CA.
 
-trustprune can help you look, but it does not yet label P-256 CA keys. Install current trustprune (`v1.1.0`) if you want one CLI for this; see [Install](https://trustprune.com/install.html). Listing does not change a store.
+trustprune can help you look, but it does not yet label P-256 CA keys. Install current trustprune (`v1.2.0`) if you want one CLI for this; see [Install](https://trustprune.com/install.html). Listing does not change a store.
 
 ```bash
 trustprune list

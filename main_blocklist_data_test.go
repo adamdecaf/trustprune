@@ -29,8 +29,8 @@ func TestCLI_BlocklistURL_LocalSignedFile(t *testing.T) {
 	t.Setenv("TRUSTPRUNE_NONINTERACTIVE", "")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "blocklist.json")
-	cert, fp := allowlist.BlocklistTestCertificateForTest(t)
-	pub := allowlist.SignBlocklistDataForTest(t, path, "2026-12-20T00:00:00Z", []string{fp}, nil)
+	cert, fp := blocklistTestCertificateForTest(t)
+	pub := signBlocklistDataForTest(t, path, "2026-12-20T00:00:00Z", []string{fp}, nil)
 
 	if allowlist.Blocklisted(cert) {
 		t.Fatal("fresh certificate already blocklisted")
@@ -63,9 +63,9 @@ func TestCLI_BlocklistURL_AppliesEntries(t *testing.T) {
 	t.Setenv("TRUSTPRUNE_NONINTERACTIVE", "")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "blocklist.json")
-	blocked, fp := allowlist.BlocklistTestCertificateForTest(t)
-	deniedCert, deniedFP := allowlist.BlocklistTestCertificateForTest(t)
-	pub := allowlist.SignBlocklistDataForTest(t, path, "2026-12-20T00:00:00Z", []string{fp}, map[string]string{deniedFP: "CLI denied"})
+	blocked, fp := blocklistTestCertificateForTest(t)
+	deniedCert, deniedFP := blocklistTestCertificateForTest(t)
+	pub := signBlocklistDataForTest(t, path, "2026-12-20T00:00:00Z", []string{fp}, map[string]string{deniedFP: "CLI denied"})
 
 	data, warnings := allowlist.LoadBlocklistData(allowlist.BlocklistDataOptions{Source: path, PubKey: pub})
 	if len(warnings) != 0 {
@@ -113,8 +113,8 @@ func TestCLI_BlocklistFlagsBeforeCommandKeepValues(t *testing.T) {
 	dir := t.TempDir()
 	// Uppercase letters in the file name and key must survive normalization.
 	path := filepath.Join(dir, "Blocklist.JSON")
-	_, fp := allowlist.BlocklistTestCertificateForTest(t)
-	pub := allowlist.SignBlocklistDataForTest(t, path, "2026-12-20T00:00:00Z", []string{fp}, nil)
+	_, fp := blocklistTestCertificateForTest(t)
+	pub := signBlocklistDataForTest(t, path, "2026-12-20T00:00:00Z", []string{fp}, nil)
 	sig := filepath.Join(dir, "Blocklist.SIG")
 	if err := os.Rename(path+".minisig", sig); err != nil {
 		t.Fatal(err)
@@ -155,8 +155,8 @@ func TestCLI_BlocklistURL_FallbackWarns(t *testing.T) {
 	t.Setenv("TRUSTPRUNE_NONINTERACTIVE", "")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "blocklist.json")
-	_, fp := allowlist.BlocklistTestCertificateForTest(t)
-	pub := allowlist.SignBlocklistDataForTest(t, path, "2026-12-20T00:00:00Z", []string{fp}, nil)
+	_, fp := blocklistTestCertificateForTest(t)
+	pub := signBlocklistDataForTest(t, path, "2026-12-20T00:00:00Z", []string{fp}, nil)
 
 	cases := []struct {
 		name string
@@ -262,7 +262,7 @@ func TestCLI_NonInteractive_StaleWarning(t *testing.T) {
 	// A newer verified external file clears the staleness warning.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "blocklist.json")
-	pub := allowlist.SignBlocklistDataForTest(t, path, "2099-01-01T00:00:00Z", nil, nil)
+	pub := signBlocklistDataForTest(t, path, "2099-01-01T00:00:00Z", nil, nil)
 	_, out, errOut := runOfflineCLI(t, "version", "-v", "--blocklist-stale-days", "1", "--blocklist-url", path, "--blocklist-pubkey", pub)
 	if strings.Contains(errOut, "older than") || !strings.Contains(out, "blocklist data: 2099-01-01 (external ") {
 		t.Fatalf("stdout=%q stderr=%q", out, errOut)

@@ -109,3 +109,17 @@ func TestJavaKeystoreErrorsEscapeControlCharacters(t *testing.T) {
 		t.Errorf("ordinary path changed: %q", got)
 	}
 }
+
+func TestWrapKeytoolErrorKeepsStdoutErrorAlongsideStderrWarning(t *testing.T) {
+	got := wrapKeytoolError(
+		"/ks/cacerts",
+		errors.New("exit status 1"),
+		"keytool error: java.io.FileNotFoundException: /ks/cacerts (Permission denied)",
+		"Warning: use -cacerts option to access cacerts keystore",
+		false,
+		false,
+	)
+	if !strings.Contains(got.Error(), "Permission denied") || !strings.Contains(got.Error(), "Warning: use -cacerts") {
+		t.Errorf("got %q, want both stdout error and stderr warning", got)
+	}
+}

@@ -31,7 +31,7 @@ import (
 )
 
 var (
-	errRootWriteNotSupported = errors.New("write operations are not yet supported with --root for this store (currently supported for the Linux platform store and openssl)")
+	errRootWriteNotSupported = errors.New("write operations are not yet supported with --root for this store (currently supported for the Linux platform store, openssl, and java)")
 
 	offlineOpenSSLPaths = []string{
 		"/etc/ssl/certs/ca-certificates.crt", // Debian/Ubuntu/Alpine
