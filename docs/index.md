@@ -56,6 +56,7 @@ trustprune restore --app java
 | [Blog](blog.md) | Posts |
 | [Papers](papers/) | Related research PDFs, including [On Removing Unused Certificates](papers/on-removing-unused-certs.pdf) |
 | [Research](research/) | Android, iOS, and PDF-reader trust stores |
+| [Node.js trust stores](nodejs.md) | Ways to make Node.js use a pruned or alternate trust store |
 
 ## Source
 

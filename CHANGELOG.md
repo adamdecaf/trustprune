@@ -6,6 +6,10 @@
 
 - `add --app openssl` (including `--root`) and `add --app certifi` refuse a non-empty target that is not a PEM certificate bundle, in both the real run and `--dry-run`, and preserve existing `TRUSTED CERTIFICATE` blocks when adding. (#746)
 
+### Documentation
+
+- New [Node.js trust stores](docs/nodejs.md) page compares the ways to make Node.js use a pruned or alternate trust store. (#743)
+
 ## 1.2.0 - 2026-12-30
 
 ### Behavior changes scripts may rely on
