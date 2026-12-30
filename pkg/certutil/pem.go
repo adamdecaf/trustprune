@@ -32,6 +32,8 @@ var pemParseWarn io.Writer = os.Stderr
 type PEMEntry struct {
 	Cert *x509.Certificate // set when the block parsed
 	Raw  []byte            // original PEM block (BEGIN..END) when parse failed
+
+	trusted bool // preserved TRUSTED CERTIFICATE block; not counted as skipped
 }
 
 // PEMResult is the outcome of parsing a PEM certificate bundle.
@@ -70,7 +72,7 @@ func parsePEMResult(blob []byte, keepTrusted bool) PEMResult {
 		}
 		remaining = rest
 		if keepTrusted && block.Type == "TRUSTED CERTIFICATE" {
-			out.Entries = append(out.Entries, PEMEntry{Raw: rawPEMBlock(src, rest)})
+			out.Entries = append(out.Entries, PEMEntry{Raw: rawPEMBlock(src, rest), trusted: true})
 			continue
 		}
 		if block.Type != "CERTIFICATE" {
@@ -97,7 +99,9 @@ func (r PEMResult) KeepMatching(keep func(*x509.Certificate) bool) (kept PEMResu
 	for _, e := range r.Entries {
 		if e.Cert == nil {
 			kept.Entries = append(kept.Entries, e)
-			kept.Skipped++
+			if !e.trusted {
+				kept.Skipped++
+			}
 			continue
 		}
 		if keep != nil && keep(e.Cert) {

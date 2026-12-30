@@ -29,7 +29,12 @@ var (
 
 func StringifyPKIXName(name pkix.Name) (out string) {
 	if len(name.OrganizationalUnit) > 0 {
-		out = fmt.Sprintf("%s, %s", strings.Join(name.Organization, " "), name.OrganizationalUnit[0])
+		org := strings.Join(name.Organization, " ")
+		if org == "" {
+			out = name.OrganizationalUnit[0]
+		} else {
+			out = fmt.Sprintf("%s, %s", org, name.OrganizationalUnit[0])
+		}
 	}
 
 	if out == "" {
