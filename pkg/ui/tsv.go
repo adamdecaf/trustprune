@@ -101,7 +101,12 @@ func escapeTSVField(s string) string {
 func tsvName(name pkix.Name) string {
 	out := ""
 	if len(name.OrganizationalUnit) > 0 {
-		out = strings.Join(name.Organization, " ") + ", " + name.OrganizationalUnit[0]
+		org := strings.Join(name.Organization, " ")
+		if org == "" {
+			out = name.OrganizationalUnit[0]
+		} else {
+			out = org + ", " + name.OrganizationalUnit[0]
+		}
 	}
 	if out == "" {
 		out = strings.Join(name.Organization, " ")
