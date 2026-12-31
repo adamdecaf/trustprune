@@ -44,8 +44,9 @@ import (
 // distrust. Entries from other external files are not kept: each load
 // builds fresh external state, and SetActiveBlocklistData replaces the
 // active value.
-// Unsigned, unverified, unreadable, or malformed data is never applied: the
-// loader keeps the compiled-in data and returns a WARNING.
+// Unsigned, unverified, unreadable, or malformed data is never applied.
+// LoadRequiredBlocklistData, used by the CLI, returns an error, while
+// LoadBlocklistData keeps the compiled-in data and returns a WARNING.
 
 // BlocklistDataMaxBytes is the largest blocklist data file accepted, from a
 // URL or a local file, and the largest detached signature accepted.
@@ -412,6 +413,37 @@ func LoadBlocklistData(opts BlocklistDataOptions) (*BlocklistData, []string) {
 	return data, nil
 }
 
+// LoadRequiredBlocklistData loads and verifies an external blocklist data
+// file. Unlike LoadBlocklistData, it returns an error instead of the
+// compiled-in data when the external file cannot be loaded or verified.
+func LoadRequiredBlocklistData(opts BlocklistDataOptions) (*BlocklistData, error) {
+	src := strings.TrimSpace(opts.Source)
+	if src == "" {
+		return nil, errors.New("blocklist data source is empty")
+	}
+	data, err := loadExternalBlocklist(src, opts)
+	if err != nil {
+		ref := diagnosticRef(src)
+		if _, parseErr := url.Parse(src); parseErr != nil && looksLikeURL(src) {
+			ref = "invalid blocklist URL"
+		}
+		return nil, fmt.Errorf("failed to load blocklist data %s: %w", ref, err)
+	}
+	return data, nil
+}
+
+// blocklistDiagnosticError rewords shared signature errors for blocklists
+// while preserving the original error for errors.Is.
+type blocklistDiagnosticError struct {
+	err error
+}
+
+func (e blocklistDiagnosticError) Error() string {
+	return strings.Replace(e.err.Error(), "allowlist", "blocklist", 1)
+}
+
+func (e blocklistDiagnosticError) Unwrap() error { return e.err }
+
 func blocklistMaxBytes(opts BlocklistDataOptions) int64 {
 	if opts.MaxSize > 0 {
 		return opts.MaxSize
@@ -419,7 +451,20 @@ func blocklistMaxBytes(opts BlocklistDataOptions) int64 {
 	return BlocklistDataMaxBytes
 }
 
-func loadExternalBlocklist(src string, opts BlocklistDataOptions) (*BlocklistData, error) {
+func loadExternalBlocklist(src string, opts BlocklistDataOptions) (data *BlocklistData, err error) {
+	defer func() {
+		switch {
+		case errors.Is(err, errMinisignPublicKey),
+			errors.Is(err, errMinisignSignature),
+			errors.Is(err, errMinisignKeyID),
+			errors.Is(err, errMinisignVerify),
+			errors.Is(err, errMinisignPubKeyURL),
+			errors.Is(err, errInvalidAllowlistURL):
+			if strings.HasPrefix(err.Error(), "allowlist ") || strings.HasPrefix(err.Error(), "invalid allowlist ") {
+				err = blocklistDiagnosticError{err: err}
+			}
+		}
+	}()
 	pub := strings.TrimSpace(opts.PubKey)
 	if pub == "" {
 		return nil, errors.New("no minisign public key was provided")

@@ -76,26 +76,35 @@ func blocklistCompanionWithoutURL(c *cli.Command) string {
 	return ""
 }
 
-// setupBlocklistData loads --blocklist-url when set and prints loader
-// warnings and, under --non-interactive, a staleness warning to stderr.
-// A companion flag without --blocklist-url is a usage error.
+// setupBlocklistData loads --blocklist-url when set and, under
+// --non-interactive, prints a staleness warning to stderr. A configured
+// external blocklist that cannot be loaded is an error.
+// A companion flag without --blocklist-url, or the reverse, is a usage error.
 func setupBlocklistData(c *cli.Command, stderr io.Writer) error {
+	src := strings.TrimSpace(c.String("blocklist-url"))
+	set := c.IsSet("blocklist-url") || (c.Root() != nil && c.Root().IsSet("blocklist-url"))
+	if src == "" && set {
+		return usageExit(c, "--blocklist-url requires a non-empty path or https URL")
+	}
 	if name := blocklistCompanionWithoutURL(c); name != "" {
 		return usageExit(c, "--"+name+" requires --blocklist-url")
 	}
 	if c.IsSet("blocklist-stale-days") && c.Int("blocklist-stale-days") < 1 {
 		return usageExit(c, "--blocklist-stale-days must be at least 1")
 	}
-	if src := strings.TrimSpace(c.String("blocklist-url")); src != "" {
-		data, warnings := allowlist.LoadBlocklistData(allowlist.BlocklistDataOptions{
+	if src != "" {
+		if strings.TrimSpace(c.String("blocklist-pubkey")) == "" {
+			return usageExit(c, "--blocklist-url requires --blocklist-pubkey")
+		}
+		data, err := allowlist.LoadRequiredBlocklistData(allowlist.BlocklistDataOptions{
 			Source:    src,
 			Signature: c.String("blocklist-signature"),
 			PubKey:    c.String("blocklist-pubkey"),
 		})
-		allowlist.SetActiveBlocklistData(data)
-		for _, w := range warnings {
-			fmt.Fprintln(stderr, w)
+		if err != nil {
+			return err
 		}
+		allowlist.SetActiveBlocklistData(data)
 	}
 	if file.NonInteractive() {
 		w := allowlist.BlocklistStaleWarning(allowlist.ActiveBlocklistData().Date(), time.Now(), c.Int("blocklist-stale-days"))

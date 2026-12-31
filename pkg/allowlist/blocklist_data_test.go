@@ -24,6 +24,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/http"
 	"os"
@@ -636,5 +637,57 @@ func TestBlocklistDataReceiverIgnoresActiveExternalData(t *testing.T) {
 	}
 	if denied, _ := CompiledBlocklistData().Denied(denyB); denied {
 		t.Error("compiled-in receiver denied an active external entry")
+	}
+}
+
+func TestLoadRequiredBlocklistData(t *testing.T) {
+	f := newBlocklistFixture(t)
+	good := blocklistJSON(t, blocklistFile{Version: 1, Date: "2026-12-20T00:00:00Z"})
+	f.write(t, good, true)
+	opts := BlocklistDataOptions{Source: f.path, PubKey: f.pub}
+	d, err := LoadRequiredBlocklistData(opts)
+	if err != nil || d == nil || !d.External() {
+		t.Fatalf("valid blocklist: data=%v err=%v", d, err)
+	}
+
+	for _, body := range []string{"not json", string(blocklistJSON(t, blocklistFile{Version: 99, Date: "2026-12-20T00:00:00Z"}))} {
+		f.write(t, []byte(body), true)
+		if d, err := LoadRequiredBlocklistData(opts); err == nil || d != nil {
+			t.Fatalf("signed malformed content %q: data=%v err=%v", body, d, err)
+		}
+	}
+
+	f.write(t, good, true)
+	f.write(t, append(append([]byte{}, good...), ' '), false)
+	if d, err := LoadRequiredBlocklistData(opts); d != nil || !errors.Is(err, errMinisignVerify) {
+		t.Fatalf("tampered content: data=%v err=%v", d, err)
+	} else if !strings.Contains(err.Error(), "blocklist signature verification failed") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	goodSig := f.kp.signHashed(good, "timestamp:1")
+	srv := tlsAllowlistServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/good.json":
+			_, _ = w.Write(good)
+		case "/good.json.minisig", "/missing.json.minisig":
+			_, _ = w.Write([]byte(goodSig))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	remote := BlocklistDataOptions{Source: srv.URL + "/good.json?token=secret", PubKey: f.pub, Client: srv.Client()}
+	if d, err := LoadRequiredBlocklistData(remote); err != nil || d == nil || !d.External() {
+		t.Fatalf("valid remote blocklist: data=%v err=%v", d, err)
+	}
+	remote.Source = srv.URL + "/missing.json?token=secret"
+	if d, err := LoadRequiredBlocklistData(remote); err == nil || d != nil {
+		t.Fatalf("missing remote blocklist: data=%v err=%v", d, err)
+	} else if strings.Contains(err.Error(), "secret") {
+		t.Fatalf("error leaks URL query: %v", err)
+	}
+
+	if d, err := LoadRequiredBlocklistData(BlocklistDataOptions{}); err == nil || d != nil {
+		t.Fatalf("empty source: data=%v err=%v", d, err)
 	}
 }
