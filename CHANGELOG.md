@@ -9,6 +9,7 @@
 
 ### Behavior changes scripts may rely on
 
+- YAML and JSON allowlists with an unknown key fail with an error naming the file and the key, before any write or backup. Previously unknown keys were ignored. YAML allowlists now also match fingerprints under the older `Fingerprints` key, as JSON allowlists already did; a YAML file containing both `Fingerprints` and `fingerprints` is an error.
 - Commands given `--blocklist-url` now fail with exit code 1 before running or writing anything if the external blocklist cannot be read, fetched, verified, or parsed. Previously they warned and continued with the compiled-in blocklist data. `--blocklist-url` without `--blocklist-pubkey`, or an empty `--blocklist-url`, is a usage error (exit 2). Without `--blocklist-url`, the compiled-in blocklist data is still used.
 
 ### Documentation
