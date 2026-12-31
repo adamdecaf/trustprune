@@ -222,10 +222,10 @@ func verifyAfterAllowlist(s allowlistTarget, snapshot string, check bool, stdout
 		}
 	}
 	if snapshot == "" {
-		return errors.New("can't roll back: the backup taken before the change is not known; restore it manually with trustprune restore")
+		return &rollbackFailedError{errors.New("can't roll back: the backup taken before the change is not known; restore it manually with trustprune restore")}
 	}
 	if err := verifyRestore(s, snapshot); err != nil {
-		return fmt.Errorf("verification failed and the rollback failed: %w; restore %s manually with trustprune restore --backup %s", err, snapshot, snapshot)
+		return &rollbackFailedError{fmt.Errorf("verification failed and the rollback failed: %w; restore %s manually with trustprune restore --backup %s", err, snapshot, snapshot)}
 	}
 	fmt.Fprintf(os.Stderr, "Rolled back to %s\n", snapshot)
 	return ErrVerifyRolledBack
