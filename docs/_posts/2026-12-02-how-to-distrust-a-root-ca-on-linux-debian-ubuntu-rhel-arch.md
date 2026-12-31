@@ -1,6 +1,6 @@
 ---
 layout: post
-title: "Distrust a root CA: Debian, Ubuntu, RHEL, Arch"
+title: "Remove a root CA on Ubuntu, Debian, RHEL, Arch"
 heading: "How to distrust a root CA on Linux (Debian, Ubuntu, RHEL, Arch)"
 description: "Disable a bundled root CA on Debian, Ubuntu, RHEL, or Arch, refresh the system bundle, and back up, preview, verify, and restore your changes."
 date: 2026-12-02
@@ -10,6 +10,77 @@ nav_exclude: true
 Most Linux how-tos for CA certificates explain how to *add* a private corporate root. This post is the other job: stop trusting a root the distribution already shipped, after a public distrust or an internal policy.
 
 The system store is only one store. Firefox, Java, certifi, and (on Linux) Chrome's NSS database are separate. A change here does not update those clients. For a hostname-limited *copy* of a PEM bundle, see [A limited PEM bundle for a few hostnames](https://trustprune.com/2026/11/11/limited-pem-bundle-few-hostnames.html). Prefer a temporary file or a container while you are learning; do not point experiments at live `/etc` or `/usr` CA paths.
+
+## Disable one bundled root CA
+
+On Ubuntu and Debian, disable a root certificate by prefixing its entry in `/etc/ca-certificates.conf` with `!`. On RHEL, Fedora, and Arch, copy the certificate into the distribution's `blocklist` directory instead. These steps use the distribution's own tools and disable only the certificate you choose.
+
+| Distribution | Disable one bundled root | Apply the change |
+|--------------|--------------------------|------------------|
+| Ubuntu, Debian | Prefix the root's line with `!` in `/etc/ca-certificates.conf` | `sudo update-ca-certificates` |
+| RHEL, Fedora, Rocky Linux | Copy the root certificate to `/etc/pki/ca-trust/source/blocklist/` | `sudo update-ca-trust extract` |
+| Arch Linux | Copy the root certificate to `/etc/ca-certificates/trust-source/blocklist/` | `sudo update-ca-trust extract` |
+
+### Ubuntu example: disable one root and check the bundle
+
+This example uses Actalis Authentication Root CA only to show the steps. Replace it with the root you actually want to disable, after checking which websites or services depend on it.
+
+1. Find the certificate and check its name and SHA-256 fingerprint:
+
+   ```bash
+   grep -n Actalis /etc/ca-certificates.conf
+   openssl x509 -in /usr/share/ca-certificates/mozilla/Actalis_Authentication_Root_CA.crt -noout -subject -fingerprint -sha256
+   ```
+
+2. Back up the configuration file, then open it:
+
+   ```bash
+   sudo cp /etc/ca-certificates.conf /etc/ca-certificates.conf.bak
+   sudoedit /etc/ca-certificates.conf
+   ```
+
+3. Change only that certificate's line:
+
+   ```text
+   mozilla/Actalis_Authentication_Root_CA.crt
+   ```
+
+   to:
+
+   ```text
+   !mozilla/Actalis_Authentication_Root_CA.crt
+   ```
+
+4. Apply the change:
+
+   ```bash
+   sudo update-ca-certificates
+   ls -l /etc/ssl/certs/Actalis_Authentication_Root_CA.pem
+   ```
+
+   After the refresh, the symlink for that root in `/etc/ssl/certs` is removed, so `ls` reports that the file does not exist. The original file remains in `/usr/share/ca-certificates`. If you added the same certificate yourself under `/usr/local/share/ca-certificates`, that copy is still trusted separately.
+
+### RHEL, Fedora, and Arch: add one root to the blocklist
+
+Save the PEM certificate of the root you want to distrust as `root.pem`. If you need to obtain it from the system store, `trust extract --format=x509-directory --filter=ca-anchors /tmp/ca-anchors` writes the trusted anchors to a directory; select the file for the root you want and check its fingerprint.
+
+On RHEL, Fedora, and Rocky Linux:
+
+```bash
+sudo mkdir -p /etc/pki/ca-trust/source/blocklist
+sudo cp root.pem /etc/pki/ca-trust/source/blocklist/distrusted-root.pem
+sudo update-ca-trust extract
+```
+
+On Arch Linux:
+
+```bash
+sudo mkdir -p /etc/ca-certificates/trust-source/blocklist
+sudo cp root.pem /etc/ca-certificates/trust-source/blocklist/distrusted-root.pem
+sudo update-ca-trust extract
+```
+
+To check that the certificate is distrusted, run `trust list --filter=blocklist` and look for it. To undo the change, delete only the `distrusted-root.pem` file you added and run `sudo update-ca-trust extract` again.
 
 ## The system store is not the only store
 
@@ -90,6 +161,19 @@ On Fedora, RHEL, Rocky, and Arch, allowlist writes distrust PEM overlays into th
 
 `--dry-run` prints the plan and does not write. There is no complete coverage of every CA that might appear in some other store on the machine.
 
+### Preview removing one root with trustprune
+
+A trustprune allowlist names the CAs to **keep**. It removes or distrusts other certificates in the selected store, so putting one fingerprint in the allowlist file removes everything except that one. To remove one root with trustprune, write every other certificate's fingerprint to the file. With [`jq`](https://jqlang.org/), using the same example root:
+
+```bash
+fp=$(openssl x509 -in /usr/share/ca-certificates/mozilla/Actalis_Authentication_Root_CA.crt -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
+trustprune list --format json | jq --arg drop "$fp" '{fingerprints: [.[] | select(.sha256 != $drop) | .sha256] | unique}' > keep.json
+trustprune backup
+trustprune allowlist --file keep.json --dry-run
+```
+
+Review both the kept and removed certificates in the preview. Built-in blocklists can cause the preview to remove additional certificates even when they are in your allowlist, so the result may differ by more than one root. If you only want to disable a single root, use your distribution's method above. To apply the previewed change, run `trustprune allowlist --file keep.json`.
+
 ## Verify
 
 A changed `--count` or a successful `connect` is not proof that the intended CA was distrusted. If the allowlist kept the target root and removed a different one, the count can still drop and a site can still connect. Record the target's SHA-256 before you apply the allowlist, then confirm it is absent from the resulting store:
@@ -112,6 +196,27 @@ trustprune restore
 ```
 
 A Linux platform backup is a mirror of the live CA *directory* (`/usr/share/ca-certificates` on Debian and Ubuntu, `/etc/pki/ca-trust/source` on Fedora, RHEL, and Rocky, or `/etc/ca-certificates/trust-source` on Arch). It does not include `/etc/ca-certificates.conf`. If you disabled a CA with a `!` prefix in that file or with `dpkg-reconfigure ca-certificates`, `trustprune restore` does not undo that change. To re-enable the CA, remove the `!` prefix from the certificate's line in `/etc/ca-certificates.conf`, or reselect it with `sudo dpkg-reconfigure ca-certificates`, then run `sudo update-ca-certificates`.
+
+## FAQ
+
+### Will a package update bring a removed root CA back?
+
+It can. Don't assume a change survives every upgrade. On Ubuntu and Debian, check that the root's line in `/etc/ca-certificates.conf` still starts with `!`, and check that its symlink is still absent from `/etc/ssl/certs`. On RHEL, Fedora, and Arch, check `trust list --filter=blocklist`. If you removed files from the CA directory with trustprune, a later package upgrade can restore those vendor files; `trustprune allowlist --file keep.json --check` tells you whether applying the same allowlist would change the store again, without writing anything.
+
+### How do I restore a removed root CA?
+
+Undo the change the same way you made it:
+
+- **Ubuntu or Debian configuration:** remove the `!` from the certificate's line in `/etc/ca-certificates.conf` and run `sudo update-ca-certificates`. If you restore the whole `/etc/ca-certificates.conf.bak` copy, you also undo any other edits made to that file after the backup.
+- **RHEL, Fedora, or Arch blocklist:** delete the file you added to the `blocklist` directory and run `sudo update-ca-trust extract`.
+- **trustprune allowlist:** restore the backup you took before applying it, naming that backup explicitly:
+
+  ```bash
+  trustprune restore --backup ~/.trustprune/linux/trustprune-backup-YYYYMMDDTHHMMSSZ --dry-run
+  trustprune restore --backup ~/.trustprune/linux/trustprune-backup-YYYYMMDDTHHMMSSZ
+  ```
+
+  Replace the example directory with the path `trustprune backup` printed. Without `--backup`, restore uses the latest backup. See [Roll back](#roll-back) for what a trustprune backup includes.
 
 ## What this does not change
 
