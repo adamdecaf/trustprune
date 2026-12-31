@@ -2,7 +2,9 @@
 layout: default
 title: Remove a root CA from Java cacerts
 description: "Audit the root certificates in a Java cacerts trust store, then back it up and remove a CA, or create a separate trust store for one application."
-nav_order: 16
+parent: Guides
+nav_label: "Java cacerts"
+nav_order: 2
 ---
 
 # How to distrust a root CA in Java's cacerts

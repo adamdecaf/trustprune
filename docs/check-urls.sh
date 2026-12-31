@@ -22,6 +22,7 @@ paths=(
   /allowlists /allowlists/ /allowlists.html
   /backup-restore /backup-restore/ /backup-restore.html
   /platforms /platforms/ /platforms.html
+  /guides /guides/ /guides.html
   /check-trust-stores-after-ca-distrust /check-trust-stores-after-ca-distrust.html
   /java-cacerts-distrust-ca /java-cacerts-distrust-ca.html
   /python-certifi-distrust-ca /python-certifi-distrust-ca.html
@@ -121,6 +122,7 @@ slash_aliases=(
   /allowlists/
   /backup-restore/
   /platforms/
+  /guides/
   /why/
   /blog/
   /research/android/

@@ -2,7 +2,9 @@
 layout: default
 title: Node.js trust stores
 description: "How to make Node.js use a pruned or alternate set of trusted CA certificates instead of the roots compiled into its binary."
-nav_order: 14
+parent: Guides
+nav_label: "Node.js"
+nav_order: 4
 ---
 
 # Node.js trust stores
