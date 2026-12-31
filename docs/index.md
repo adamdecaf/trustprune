@@ -52,6 +52,7 @@ trustprune restore --app java
 | [Basics](basics.md) | Command walkthrough (list, add, backup/restore, connect) |
 | [Allowlists](allowlists.md) | Allowlist format, generating from browser history, the Mozilla included-root baseline, and a Go `x509.CertPool` helper |
 | [Commercial Support](/support) | Commercial support, advisory, and compliance inquiries |
+| [Guides](guides.md) | Task guides for checking, changing, and deploying certificate trust stores |
 | [Why this matters](why.md) | Research and CA incidents that motivate the tool |
 | [Blog](blog.md) | Posts |
 | [Deploying trustprune](deploy.md) | Container image builds, minimal final images, offline root filesystems, and Packer |

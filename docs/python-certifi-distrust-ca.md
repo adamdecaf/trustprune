@@ -2,7 +2,9 @@
 layout: default
 title: Remove a root CA from Python certifi
 description: "Find the certifi CA bundle used by a Python environment, then update it, remove a root CA with a backup, or create a separate PEM bundle."
-nav_order: 17
+parent: Guides
+nav_label: "Python certifi"
+nav_order: 3
 ---
 
 # How to distrust a root CA in Python's certifi bundle

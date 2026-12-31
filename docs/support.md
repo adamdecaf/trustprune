@@ -5,7 +5,7 @@ description: "Commercial support, advisory, and compliance help preparing Linux,
 permalink: /support
 redirect_from:
   - /support/
-nav_order: 12
+nav_order: 21
 ---
 
 # Commercial Support

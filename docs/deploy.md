@@ -2,7 +2,9 @@
 layout: default
 title: Deploying trustprune
 description: "Use trustprune while building container images and machine images: Dockerfiles, minimal final images, offline root filesystems, and Packer."
-nav_order: 10
+parent: Guides
+nav_label: "Deploy"
+nav_order: 6
 redirect_from:
   - /deploy/
 ---

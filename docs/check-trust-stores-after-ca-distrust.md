@@ -2,7 +2,9 @@
 layout: default
 title: Which stores still trust a distrusted CA?
 description: "Find which system and application certificate stores still contain a distrusted CA, then update, back up, change, and verify each one."
-nav_order: 15
+parent: Guides
+nav_label: "After a CA distrust"
+nav_order: 1
 ---
 
 # Which certificate stores still trust a CA after browsers or Apple distrust it?
