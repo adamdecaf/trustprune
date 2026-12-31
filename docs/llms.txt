@@ -17,6 +17,7 @@ Changing a trust store can break TLS. Back up first. A change in one store does 
 - https://trustprune.com/basics.html
 - https://trustprune.com/usage.html
 - https://trustprune.com/usage-allowlist.html: flags and examples for the allowlist command
+- https://trustprune.com/usage-gen-allowlist.html: flags and examples for generating a CA allowlist
 - https://trustprune.com/allowlists.html
 - https://trustprune.com/backup-restore.html
 - https://trustprune.com/deploy.html

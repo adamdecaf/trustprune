@@ -151,4 +151,4 @@ countries:
 
 Each fingerprint must be 64 hex digits after colons, spaces, and case are ignored. A typo or a SHA-1 value is an error (`<file>: fingerprints[N] "<value>": want 64 hex digits (SHA-256)`; 40 hex digits add `; looks like SHA-1`), not an unmatched entry.
 
-See [Usage](usage.md) for global flags and other commands, and [Exit codes](usage.md#exit-codes) for exit statuses. See [Allowlists](allowlists.md) for the allowlist file format and [gen-allowlist](usage.md#gen-allowlist) to build an allowlist.
+See [Usage](usage.md) for global flags and other commands, and [Exit codes](usage.md#exit-codes) for exit statuses. See [Allowlists](allowlists.md) for the allowlist file format and [gen-allowlist](usage-gen-allowlist.md#gen-allowlist) to build an allowlist.
