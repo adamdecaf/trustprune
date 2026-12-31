@@ -74,7 +74,7 @@ $ trustprune allowlist --file wh.json --app java
 40 removed, 12 kept
 ```
 
-`create` uses the same allowlist file to write a PEM bundle, a Java truststore (`--format jks` or `pkcs12`), or an unsigned Apple configuration profile (`--format mobileconfig`) and leaves the store unchanged. `--format` accepts `pem` (the default), `jks`, `pkcs12`, and `mobileconfig`. `jks` and `pkcs12` require `--out` and `keytool`. `mobileconfig` only adds roots; it does not remove preinstalled iOS roots. An allowlist that matches nothing fails and writes no file. Full flags: [usage](usage.md#create).
+`create` uses the same allowlist file to write a PEM bundle, a Java truststore (`--format jks` or `pkcs12`), or an unsigned Apple configuration profile (`--format mobileconfig`) and leaves the store unchanged. `--format` accepts `pem` (the default), `jks`, `pkcs12`, and `mobileconfig`. `jks` and `pkcs12` require `--out` and `keytool`. `mobileconfig` only adds roots; it does not remove preinstalled iOS roots. An allowlist that matches nothing fails and writes no file. Full flags: [usage](usage-list-create-chain.md#create).
 
 ```
 $ trustprune create --file wh.json --out kept.pem

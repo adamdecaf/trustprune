@@ -59,11 +59,11 @@ Go programs can apply that allowlist without changing a store. `certpool.New` re
 | [list](docs/basics.md#list) | Show trusted certificates in a platform or app store (audit) |
 | [backup](docs/basics.md#backup-and-restore) / [restore](docs/basics.md#backup-and-restore) | Capture and roll back CA trust |
 | [allowlist](docs/allowlists.md#allowlisting) | Distrust certificates that are not on your allowlist |
-| [create](docs/usage.md#create) | Write a PEM bundle, Java truststore (`jks`, `pkcs12`), or unsigned Apple configuration profile (`mobileconfig`) of allowlisted certificates from a store (read-only) |
+| [create](docs/usage-list-create-chain.md#create) | Write a PEM bundle, Java truststore (`jks`, `pkcs12`), or unsigned Apple configuration profile (`mobileconfig`) of allowlisted certificates from a store (read-only) |
 | [add](docs/basics.md#add) | Add certificates to a store |
 | [connect](docs/basics.md#connect) | Probe a remote HTTPS host using a chosen store |
 | [diff](docs/usage.md#diff) | Compare two certificate files. One certificate each prints differing fields. PEM bundles are compared by SHA-256 fingerprint |
-| [chain](docs/usage.md#chain) | Show the certificate chain for a file or URL (read-only) |
+| [chain](docs/usage-list-create-chain.md#chain) | Show the certificate chain for a file or URL (read-only) |
 | [gen-allowlist](docs/allowlists.md#generating-allowlists) | Build an allowlist from hostnames, platform presets, browser history, or URL lists |
 | [apps](docs/usage.md#apps) | List supported application stores with detection status and paths |
 | [discover](docs/usage.md#discover) | Find CA bundles and truststores with recognized file names (such as `cacert.pem`, `cacerts`, `.jks`, `.p12`, `cert9.db`) under a path or offline root, up to 64 MiB each (read-only) |

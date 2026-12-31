@@ -17,7 +17,7 @@ nav_order: 14
 
 Official Node.js builds compile their default root certificates into the binary. The roots come from Mozilla's NSS `certdata.txt` and are stored in Node's source as `src/node_root_certs.h`. They are a snapshot fixed at each Node.js release and are identical on all supported platforms. Pruning the operating system's trust store therefore does not, by itself, change which roots Node.js trusts. [Node.js root certificate maintenance][roots]
 
-Prepare the replacement as a PEM file of CA certificates. First create the output directory, for example with `mkdir -p /etc/node-ca`, as a user with permission to write to it. `trustprune create` does not create missing parent directories. `trustprune create --app openssl --bundle <input> --file allowlist.yaml --out /etc/node-ca/ca.pem` writes such a file from an existing PEM bundle; see [create](usage.md#create). The examples below use `/etc/node-ca/ca.pem`.
+Prepare the replacement as a PEM file of CA certificates. First create the output directory, for example with `mkdir -p /etc/node-ca`, as a user with permission to write to it. `trustprune create` does not create missing parent directories. `trustprune create --app openssl --bundle <input> --file allowlist.yaml --out /etc/node-ca/ca.pem` writes such a file from an existing PEM bundle; see [create](usage-list-create-chain.md#create). The examples below use `/etc/node-ca/ca.pem`.
 
 ## Comparison
 
