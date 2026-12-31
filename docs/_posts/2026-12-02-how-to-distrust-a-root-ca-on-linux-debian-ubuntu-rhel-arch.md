@@ -181,18 +181,28 @@ On Fedora, RHEL, Rocky, and Arch, allowlist writes distrust PEM overlays into th
 
 ### Preview removing one root with trustprune
 
-A trustprune allowlist names the CAs to **keep**. It removes or distrusts other certificates in the selected store, so putting one fingerprint in the allowlist file removes everything except that one. To remove one root with trustprune, write every other certificate's fingerprint to the file. With [`jq`](https://jqlang.org/), after saving the certificate you want to remove as `root.pem`:
+A trustprune allowlist names the CAs to **keep**. It removes or distrusts other certificates in the selected store, so putting one fingerprint in the allowlist file removes everything except that one. To remove one root with trustprune, write every other certificate's fingerprint to the file. With [`jq`](https://jqlang.org/), after saving the certificate you want to remove as `root.pem`: The commands first remove any existing `keep.json` in the current directory and stop if they cannot create a nonempty allowlist.
 
 ```bash
-fp=$(openssl x509 -in root.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
-if [ -n "$fp" ]; then
-  trustprune list --format json | jq --arg drop "$fp" '{fingerprints: [.[] | select(.sha256 != $drop) | .sha256] | unique}' > keep.json &&
+(
+  set -o pipefail
+  rm -f keep.json || exit 1
+  fp=$(openssl x509 -in root.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
+  if [ -z "$fp" ]; then
+    echo "Could not read a certificate fingerprint from root.pem." >&2
+    exit 1
+  fi
+  if keep=$(trustprune list --format json | jq --arg drop "$fp" '{fingerprints: [.[] | select(.sha256 != $drop) | .sha256] | unique}') &&
+     [ -n "$keep" ] &&
+     printf '%s\n' "$keep" | jq -e '(.fingerprints | length) > 0' >/dev/null; then
+    printf '%s\n' "$keep" > keep.json || { rm -f keep.json; exit 1; }
+  else
+    echo "Could not create a nonempty allowlist." >&2
+    exit 1
+  fi
   trustprune backup &&
   trustprune allowlist --file keep.json --dry-run -v
-else
-  echo "Could not read a certificate fingerprint from root.pem." >&2
-  false
-fi
+)
 ```
 
 The `-v` preview marks each certificate as `keep` or `remove`. Review both groups. Built-in blocklists can cause the preview to remove additional certificates even when they are in your allowlist, so the result may differ by more than one root. If you only want to disable a single root, use your distribution's method above. To apply the previewed change, run `trustprune allowlist --file keep.json`.
