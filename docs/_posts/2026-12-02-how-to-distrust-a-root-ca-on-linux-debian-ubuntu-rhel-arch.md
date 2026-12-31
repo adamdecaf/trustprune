@@ -62,25 +62,43 @@ This example uses Actalis Authentication Root CA only to show the steps. Replace
 
 ### RHEL, Fedora, and Arch: add one root to the blocklist
 
-Save the PEM certificate of the root you want to distrust as `root.pem`. If you need to obtain it from the system store, `trust extract --format=x509-directory --filter=ca-anchors /tmp/ca-anchors` writes the trusted anchors to a directory; select the file for the root you want and check its fingerprint.
+Save a single PEM certificate for the root you want to distrust as `root.pem`. If you need to obtain it from the system store, `trust extract --format=x509-directory --filter=ca-anchors /tmp/ca-anchors` writes the trusted anchors to a directory; select the file for the root you want and check its fingerprint.
+
+Each blocklist file is named after the certificate's lowercase SHA-256 fingerprint, followed by `.pem`, so you can distrust several roots without overwriting earlier ones. `cp -n` does not replace an existing file.
 
 On RHEL, Fedora, and Rocky Linux:
 
 ```bash
-sudo mkdir -p /etc/pki/ca-trust/source/blocklist
-sudo cp root.pem /etc/pki/ca-trust/source/blocklist/distrusted-root.pem
+fp=$(openssl x509 -in root.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
+[ -n "$fp" ] &&
+sudo mkdir -p /etc/pki/ca-trust/source/blocklist &&
+sudo cp -n root.pem "/etc/pki/ca-trust/source/blocklist/$fp.pem" &&
 sudo update-ca-trust extract
 ```
 
 On Arch Linux:
 
 ```bash
-sudo mkdir -p /etc/ca-certificates/trust-source/blocklist
-sudo cp root.pem /etc/ca-certificates/trust-source/blocklist/distrusted-root.pem
+fp=$(openssl x509 -in root.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
+[ -n "$fp" ] &&
+sudo mkdir -p /etc/ca-certificates/trust-source/blocklist &&
+sudo cp -n root.pem "/etc/ca-certificates/trust-source/blocklist/$fp.pem" &&
 sudo update-ca-trust extract
 ```
 
-To check that the certificate is distrusted, run `trust list --filter=blocklist` and look for it. To undo the change, delete only the `distrusted-root.pem` file you added and run `sudo update-ca-trust extract` again.
+To check that the certificate is distrusted, run `trust list --filter=blocklist` and look for it. To undo the change, save that certificate as `root.pem` and run the commands for your distribution. They remove only that certificate's blocklist file. On RHEL, Fedora, and Rocky Linux:
+
+```bash
+fp=$(openssl x509 -in root.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
+[ -n "$fp" ] && sudo rm "/etc/pki/ca-trust/source/blocklist/$fp.pem" && sudo update-ca-trust extract
+```
+
+On Arch Linux:
+
+```bash
+fp=$(openssl x509 -in root.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
+[ -n "$fp" ] && sudo rm "/etc/ca-certificates/trust-source/blocklist/$fp.pem" && sudo update-ca-trust extract
+```
 
 ## The system store is not the only store
 
@@ -163,16 +181,23 @@ On Fedora, RHEL, Rocky, and Arch, allowlist writes distrust PEM overlays into th
 
 ### Preview removing one root with trustprune
 
-A trustprune allowlist names the CAs to **keep**. It removes or distrusts other certificates in the selected store, so putting one fingerprint in the allowlist file removes everything except that one. To remove one root with trustprune, write every other certificate's fingerprint to the file. With [`jq`](https://jqlang.org/), using the same example root:
+A trustprune allowlist names the CAs to **keep**. It removes or distrusts other certificates in the selected store, so putting one fingerprint in the allowlist file removes everything except that one. To remove one root with trustprune, write every other certificate's fingerprint to the file. With [`jq`](https://jqlang.org/), after saving the certificate you want to remove as `root.pem`:
 
 ```bash
-fp=$(openssl x509 -in /usr/share/ca-certificates/mozilla/Actalis_Authentication_Root_CA.crt -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
-trustprune list --format json | jq --arg drop "$fp" '{fingerprints: [.[] | select(.sha256 != $drop) | .sha256] | unique}' > keep.json
-trustprune backup
-trustprune allowlist --file keep.json --dry-run
+fp=$(openssl x509 -in root.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
+if [ -n "$fp" ]; then
+  trustprune list --format json | jq --arg drop "$fp" '{fingerprints: [.[] | select(.sha256 != $drop) | .sha256] | unique}' > keep.json &&
+  trustprune backup &&
+  trustprune allowlist --file keep.json --dry-run -v
+else
+  echo "Could not read a certificate fingerprint from root.pem." >&2
+  false
+fi
 ```
 
-Review both the kept and removed certificates in the preview. Built-in blocklists can cause the preview to remove additional certificates even when they are in your allowlist, so the result may differ by more than one root. If you only want to disable a single root, use your distribution's method above. To apply the previewed change, run `trustprune allowlist --file keep.json`.
+The `-v` preview marks each certificate as `keep` or `remove`. Review both groups. Built-in blocklists can cause the preview to remove additional certificates even when they are in your allowlist, so the result may differ by more than one root. If you only want to disable a single root, use your distribution's method above. To apply the previewed change, run `trustprune allowlist --file keep.json`.
+
+On Debian and Ubuntu, `trustprune list` reads the active system bundle, while `trustprune allowlist` processes all vendor certificates in `/usr/share/ca-certificates`. Certificates you previously disabled in `/etc/ca-certificates.conf` are therefore missing from the generated `keep.json`, and applying it also removes those certificates from the vendor directory. To preserve such a certificate, get its fingerprint with `trustprune list --file /path/to/certificate.crt --format json` and add it to the `fingerprints` array in `keep.json` before previewing and applying; its `!` line in `/etc/ca-certificates.conf` keeps it disabled. If you already removed it this way, restore the backup taken before applying the allowlist before trying to re-enable it.
 
 ## Verify
 
@@ -208,7 +233,7 @@ It can. Don't assume a change survives every upgrade. On Ubuntu and Debian, chec
 Undo the change the same way you made it:
 
 - **Ubuntu or Debian configuration:** remove the `!` from the certificate's line in `/etc/ca-certificates.conf` and run `sudo update-ca-certificates`. If you restore the whole `/etc/ca-certificates.conf.bak` copy, you also undo any other edits made to that file after the backup.
-- **RHEL, Fedora, or Arch blocklist:** delete the file you added to the `blocklist` directory and run `sudo update-ca-trust extract`.
+- **RHEL, Fedora, or Arch blocklist:** delete `<sha256>.pem` from the `blocklist` directory, where `<sha256>` is that certificate's lowercase SHA-256 fingerprint without colons, then run `sudo update-ca-trust extract`. The other blocklist files remain in place. See [RHEL, Fedora, and Arch: add one root to the blocklist](#rhel-fedora-and-arch-add-one-root-to-the-blocklist) for the commands.
 - **trustprune allowlist:** restore the backup you took before applying it, naming that backup explicitly:
 
   ```bash
