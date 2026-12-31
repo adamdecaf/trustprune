@@ -17,9 +17,9 @@ redirect_from:
 {:toc}
 </details>
 
-This page shows how to prune a trust store while building an image, instead of on a running host. Configuration management on running hosts (Ansible, Chef, and Puppet) is covered under [Checking for pending changes](usage.md#checking-for-pending-changes).
+This page shows how to prune a trust store while building an image, instead of on a running host. Configuration management on running hosts (Ansible, Chef, and Puppet) is covered under [Checking for pending changes](usage-allowlist.md#checking-for-pending-changes).
 
-Changing a trust store can break TLS. Keep the allowlist in version control, and rebuild the image to roll back. The examples use a local `allowlist.yaml`. Pin a downloaded allowlist with `--sha256` or `--signature`/`--pubkey` (see [allowlist](usage.md#allowlist)).
+Changing a trust store can break TLS. Keep the allowlist in version control, and rebuild the image to roll back. The examples use a local `allowlist.yaml`. Pin a downloaded allowlist with `--sha256` or `--signature`/`--pubkey` (see [allowlist](usage-allowlist.md#allowlist)).
 
 The shell commands in the examples are run by a test against fixture stores. The Dockerfiles and the Packer template themselves are not built by that test.
 

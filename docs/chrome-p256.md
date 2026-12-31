@@ -64,10 +64,10 @@ Do not strip Amazon Root CA 3, GlobalSign ECC Root CA - R4, or e-Szigno Root CA 
 The features below are included in the current release, v1.2.0.
 
 - `list` and `chain` label a CA certificate that uses an ECDSA P-256 key as `p256-ca`, so affected CAs show up without checking key types by hand. `connect -v` shows the same label in the verified chain it prints after the summary; plain `connect` prints only the summary on success and does not show `p256-ca`.
-- `allowlist --drop-p256-ca` (alias `--strict`) drops CA certificates that use an ECDSA P-256 key, even when the allowlist names them. The default is off. See [Usage](/usage.html#allowlist).
+- `allowlist --drop-p256-ca` (alias `--strict`) drops CA certificates that use an ECDSA P-256 key, even when the allowlist names them. The default is off. See [allowlist command](/usage-allowlist.html#allowlist).
 - `allowlist --check` previews what an allowlist would remove or distrust without changing the store and does not need a backup.
 - `allowlist --backup` takes a backup before changing a store, and `restore` rolls it back.
-- `allowlist --verify-hosts` (with `--backup`) checks hosts against the updated store after the change and rolls back automatically if a host fails certificate verification. It supports the Linux platform store, `certifi`, `openssl`, `ssl`, `java`, and `freebsd`; other stores, such as Firefox and the macOS platform store, are a usage error (exit 2). See [Usage](/usage.html#allowlist).
+- `allowlist --verify-hosts` (with `--backup`) checks hosts against the updated store after the change and rolls back automatically if a host fails certificate verification. It supports the Linux platform store, `certifi`, `openssl`, `ssl`, `java`, and `freebsd`; other stores, such as Firefox and the macOS platform store, are a usage error (exit 2). See [allowlist command](/usage-allowlist.html#allowlist).
 
 ## Get help
 
