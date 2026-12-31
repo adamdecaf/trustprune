@@ -302,7 +302,7 @@ $ trustprune list --app java --ui web
 Web UI: http://127.0.0.1:12345/
 ```
 
-<img src="./images/web.png" />
+<img src="./images/web.png" alt="trustprune web UI listing certificates as kept or dropped, with search, filters, and a download button for the allowlist" width="1280" height="1000" />
 
 ## Discover
 

@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Commercial Support
-description: "Commercial support, advisory, and compliance inquiries for trustprune: preparing Linux, macOS, Windows, Java, Chrome, and Firefox trust stores for root-program changes such as Chrome's 15 March 2027 P-256 CA distrust."
+description: "Commercial support, advisory, and compliance help preparing Linux, macOS, Windows, Java, Chrome, and Firefox trust stores for root-program changes."
 permalink: /support
 redirect_from:
   - /support/

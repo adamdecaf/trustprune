@@ -1,6 +1,7 @@
 ---
 layout: post
-title: "Apple told Mac admins to hand-edit a PEM file. That is a symptom."
+title: "Hand-editing Apple's PEM file is a symptom"
+heading: "Apple told Mac admins to hand-edit a PEM file. That is a symptom."
 description: "Apple asked Mac admins to hand-edit /etc/ssl/cert.pem after the eMudhra compromise. Safari was already blocked; git and curl still read that PEM file."
 date: 2026-10-28
 nav_exclude: true
