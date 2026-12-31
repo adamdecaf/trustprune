@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `allowlist --app java` deletes certificates directly, without `sudo`, when the current user can write the keystore. Keystores the user cannot write still use `sudo`, and errors from those elevated commands now say that `keytool` ran with sudo.
 - `add --app openssl` (including `--root`) and `add --app certifi` refuse a non-empty target that is not a PEM certificate bundle, in both the real run and `--dry-run`, and preserve existing `TRUSTED CERTIFICATE` blocks when adding. (#746)
 - Certificate names with only an organizational unit no longer start with `, `. Filtering a PEM bundle no longer counts preserved `TRUSTED CERTIFICATE` blocks as skipped certificates. (#748)
 

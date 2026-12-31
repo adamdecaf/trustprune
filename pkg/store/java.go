@@ -1160,8 +1160,29 @@ func (k keytool) deleteCertificate(kpath, alias string) error {
 		"-noprompt",
 	}
 	useSudo := runtime.GOOS != "windows" && os.Getuid() != 0 && !file.NoEscalate()
+	if useSudo && javaKeystoreWritable(kpath) {
+		useSudo = false
+	}
 	_, err := k.runKeytool(kpath, args, useSudo)
+	if err != nil && useSudo {
+		return fmt.Errorf("%w (keytool ran with sudo)", err)
+	}
 	return err
+}
+
+// javaKeystoreWritable reports whether the current user can open the
+// keystore for writing. keytool rewrites the existing file in place, so the
+// parent directory does not need to be writable. Opening without truncating
+// follows symlinks and does not change the file, its owner, or its mode.
+func javaKeystoreWritable(kpath string) bool {
+	if _, err := validateJavaKeystoreFile(kpath); err != nil {
+		return false
+	}
+	f, err := os.OpenFile(kpath, os.O_WRONLY, 0) // #nosec G304 -- validated keystore selected by the user or Java installation
+	if err != nil {
+		return false
+	}
+	return f.Close() == nil
 }
 
 // keytoolBin prefers $JAVA_HOME/bin/keytool so a temp JAVA_HOME can supply a
