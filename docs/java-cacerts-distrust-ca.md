@@ -98,14 +98,20 @@ Start the application with that trust store:
 "$JAVA_HOME/bin/java" -Djavax.net.ssl.trustStore="$PWD/trusted.jks" -Djavax.net.ssl.trustStoreType=JKS -jar app.jar
 ```
 
-Java's default trust manager uses this file instead of the default trust store. Include every CA the application needs. If you set `TRUSTPRUNE_JAVA_STOREPASS` before creating the file, the new trust store uses that password. To write PKCS#12 instead, use `--format pkcs12` and set `javax.net.ssl.trustStoreType` to `PKCS12`.
+Java's default trust manager uses this file instead of the default trust store. Include every CA the application needs. If you set `TRUSTPRUNE_JAVA_STOREPASS` before creating the file, the new trust store uses that password. To write PKCS#12 instead, use `--format pkcs12` and set `javax.net.ssl.trustStoreType` to `PKCS12`. For PKCS#12, also set `javax.net.ssl.trustStorePassword` to the password used to create the file: the value of `TRUSTPRUNE_JAVA_STOREPASS`, or `changeit` if it was unset. Java doesn't read `TRUSTPRUNE_JAVA_STOREPASS`, and without the password it loads no certificates from a PKCS#12 trust store. A password passed on the command line can be visible to other users on the machine, so avoid passing a secret password that way; the application can instead set the system property before it initializes its trust manager.
 
 ## Verify or restore
 
-Restart the Java application so it loads the changed trust store, and test the services it uses. You can also connect with the same store:
+Restart the Java application so it loads the changed trust store, and test the services it uses. You can also connect with the store the application uses. If you changed the existing trust store:
 
 ```bash
 trustprune connect --app java --store "$JAVA_CACERTS" -v example.com
+```
+
+If you created a separate trust store, use that file instead (or the `.p12` file for PKCS#12):
+
+```bash
+trustprune connect --app java --store ./trusted.jks -v example.com
 ```
 
 To restore the original trust store, use the backup path saved earlier. Check the restore before applying it:
