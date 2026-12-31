@@ -1,14 +1,44 @@
 ---
 layout: default
-title: iOS trusted roots (research)
-description: "What iOS allows for trusted roots and configuration profiles, and why there is no live --app ios store."
+title: How to check root certificates on iPhone
+description: "Check root certificates on iPhone or iPad in Certificate Trust Settings and installed profiles, and inspect a .mobileconfig file with trustprune."
 parent: Research
 nav_order: 2
 redirect_from:
   - /research/ios/
 ---
 
-# iOS trusted-root management
+# How to check root certificates on iPhone
+
+On an iPhone or iPad, check Certificate Trust Settings for the version of Apple's Root Store and for certificates you added yourself, then check the installed configuration profiles.
+
+1. Open **Settings > General > About**.
+2. Scroll to the bottom of the list and tap **Certificate Trust Settings**. Note the Root Store version, and match it to the list published in [Available root certificates for Apple operating systems](https://support.apple.com/en-us/103272). Apple's lists include the SHA-256 fingerprint of each root.
+3. On the same screen, look under **Enable full trust for root certificates**. This is where you turn SSL/TLS trust on for a manually installed certificate. If that section doesn't appear, Apple says you haven't installed any additional certificates ([Trust manually installed certificate profiles](https://support.apple.com/en-us/102390)).
+4. Open **Settings > General > VPN & Device Management** to see the configuration profiles installed on the device. Check for profiles you don't recognize ([Install or remove configuration profiles on iPhone](https://support.apple.com/guide/iphone/install-or-remove-configuration-profiles-iph6c493b19/ios)). Deleting a profile also deletes the settings, apps, and data associated with it, so check with your organization before removing a work or school profile.
+
+## Preinstalled, user-installed, and managed certificates
+
+| Kind | Where it comes from | How trust works |
+|------|---------------------|-----------------|
+| Preinstalled roots | Apple's Root Store | iOS trusts these without a profile. Find the Root Store version on the device and read the matching published list. Apple can update preinstalled roots wirelessly if one is compromised. |
+| Manually installed certificates | A profile received by email or downloaded from a website | On an unsupervised device, the certificate isn't trusted for SSL/TLS until you enable it in Certificate Trust Settings. |
+| Managed certificates | Apple Configurator, a device management service (MDM), or an MDM enrollment profile | Certificate payloads installed this way are automatically trusted for SSL. On supervised devices, or for roots installed by a device management service, the user can't change the trust setting. |
+
+Sources: Apple's [Intro to certificate management](https://support.apple.com/guide/deployment/intro-to-certificate-management-depb5eff8914/web) and [Trust manually installed certificate profiles](https://support.apple.com/en-us/102390).
+
+## Inspect a configuration profile on a computer
+
+If you have the original `.mobileconfig` file, run this on your computer to see which certificates it contains:
+
+```bash
+trustprune list -v --file roots.mobileconfig
+trustprune list --file roots.mobileconfig --count
+```
+
+`-v` prints the full SHA-256 fingerprint, which you can compare with the fingerprint published by whoever gave you the profile. The command reads unsigned XML profiles and unwraps signed CMS/PKCS#7 profiles, but **it does not verify the signature**. Listing a profile successfully doesn't show who signed it or that it hasn't been modified. The command reads only that file: it doesn't read certificates from your iPhone or iPad, and it doesn't change the device. See [supported profile formats](#a-configuration-profile-you-already-have) for limitations.
+
+## Research notes
 
 Research note for [#364](https://github.com/adamdecaf/trustprune/issues/364). Researched November 2026 from official Apple documentation. This is a first slice: audit, a guided or profile-generated path, and a clear list of what cannot be automated. trustprune does not add, remove, or rewrite the preinstalled iOS Root Store, and it does not promise silent system-root changes.
 
