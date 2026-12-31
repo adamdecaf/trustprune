@@ -19,6 +19,7 @@ paths=(
   /allowlists /allowlists/ /allowlists.html
   /backup-restore /backup-restore/ /backup-restore.html
   /platforms /platforms/ /platforms.html
+  /check-trust-stores-after-ca-distrust /check-trust-stores-after-ca-distrust.html
   /why /why/ /why.html
   /blog /blog/ /blog.html
   /whitelists /whitelists/ /whitelists.html

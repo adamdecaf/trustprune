@@ -45,6 +45,7 @@ Incidents keep showing the same pattern: one bad or unwanted root is enough to b
 
 ## Further reading
 
+- [Which certificate stores still trust a CA after browsers or Apple distrust it?](check-trust-stores-after-ca-distrust.md)
 - [Mozilla CA Incident Dashboard](https://wiki.mozilla.org/CA/Incident_Dashboard)
 - [mozilla.dev.security.policy](https://groups.google.com/forum/#!forum/mozilla.dev.security.policy)
 - Apple: [About the compromised eMudhra intermediate CAs](https://support.apple.com/en-us/149555)
