@@ -18,6 +18,7 @@ paths=(
   /usage /usage/ /usage.html
   /usage-allowlist /usage-allowlist/ /usage-allowlist.html
   /usage-gen-allowlist /usage-gen-allowlist/ /usage-gen-allowlist.html
+  /usage-list-create-chain /usage-list-create-chain/ /usage-list-create-chain.html
   /allowlists /allowlists/ /allowlists.html
   /backup-restore /backup-restore/ /backup-restore.html
   /platforms /platforms/ /platforms.html
@@ -116,6 +117,7 @@ slash_aliases=(
   /usage/
   /usage-allowlist/
   /usage-gen-allowlist/
+  /usage-list-create-chain/
   /allowlists/
   /backup-restore/
   /platforms/
