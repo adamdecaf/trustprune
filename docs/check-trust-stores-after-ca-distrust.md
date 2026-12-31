@@ -88,7 +88,9 @@ The `LABELS` column can also show `deny`, `distrusted`, or a `blocklist:` entry 
 
 ## 3. Change the stores that still need it
 
-An allowlist names the certificates to **keep**. Build one for the specific store, and check [Allowlists](allowlists.md) first: trustprune also removes certificates on its built-in blocklists. For a walkthrough that disables one root on Linux, see [How to distrust a root CA on Linux](https://trustprune.com/2026/12/02/how-to-distrust-a-root-ca-on-linux-debian-ubuntu-rhel-arch.html).
+An allowlist names the certificates to **keep**. Build one for the specific store, and check [Allowlists](allowlists.md) first. For a walkthrough that disables one root on Linux, see [How to distrust a root CA on Linux](https://trustprune.com/2026/12/02/how-to-distrust-a-root-ca-on-linux-debian-ubuntu-rhel-arch.html).
+
+> **Warning:** When you apply a trustprune `allowlist` to a store that supports it, the result can remove or distrust many more than one certificate, even if your allowlist names every other certificate. trustprune also removes or distrusts certificates on its [built-in blocklists](allowlists.md#blocklisted-certificates) and denylist. In that store's `allowlist --dry-run` summary, the **allowlisted but blocked** count shows how many certificates named in your allowlist would be removed or distrusted because they are blocked. The count is omitted if there are none.
 
 For example, with `keep.json` prepared for a particular certifi bundle:
 
