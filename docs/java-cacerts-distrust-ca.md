@@ -131,4 +131,4 @@ Restart the application after restoring so it loads the restored trust store.
 
 If a JDK update has already removed or blocked the CA, don't restore an older backup without checking what it would bring back.
 
-See [Check trust stores after a CA distrust](check-trust-stores-after-ca-distrust.md) for the operating system and other applications, and [Backup and restore](backup-restore.md#java) for more detail on Java backups.
+See [How to distrust a root CA in Python's certifi bundle](python-certifi-distrust-ca.md) for Python, [Check trust stores after a CA distrust](check-trust-stores-after-ca-distrust.md) for the operating system and other applications, and [Backup and restore](backup-restore.md#java) for more detail on Java backups.

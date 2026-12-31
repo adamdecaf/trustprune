@@ -21,6 +21,7 @@ paths=(
   /platforms /platforms/ /platforms.html
   /check-trust-stores-after-ca-distrust /check-trust-stores-after-ca-distrust.html
   /java-cacerts-distrust-ca /java-cacerts-distrust-ca.html
+  /python-certifi-distrust-ca /python-certifi-distrust-ca.html
   /why /why/ /why.html
   /blog /blog/ /blog.html
   /whitelists /whitelists/ /whitelists.html
