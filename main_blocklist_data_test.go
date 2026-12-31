@@ -151,7 +151,7 @@ func TestCLI_BlocklistFlagsBeforeCommandKeepValues(t *testing.T) {
 	}
 }
 
-func TestCLI_BlocklistURL_FallbackWarns(t *testing.T) {
+func TestCLI_BlocklistURL_LoadErrors(t *testing.T) {
 	t.Setenv("TRUSTPRUNE_NONINTERACTIVE", "")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "blocklist.json")
@@ -196,14 +196,26 @@ func TestCLI_BlocklistURL_FallbackWarns(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			args := append([]string{"version", "-v"}, c.args...)
 			code, out, errOut := runOfflineCLI(t, args...)
-			if code != 0 {
-				t.Fatalf("code=%d stderr=%q", code, errOut)
+			wantCode := 1
+			want := "failed to load blocklist data"
+			switch c.name {
+			case "no pubkey":
+				wantCode = 2
+				want = "--blocklist-url requires --blocklist-pubkey"
+			case "tampered":
+				want = "blocklist signature verification failed"
 			}
-			if !strings.Contains(errOut, "WARNING:") || !strings.Contains(errOut, "using compiled-in blocklist data") {
-				t.Fatalf("stderr=%q", errOut)
+			if code != wantCode {
+				t.Fatalf("code=%d, want %d; stderr=%q", code, wantCode, errOut)
 			}
-			if !strings.Contains(out, "blocklist data: 2026-10-21 (compiled-in)") {
-				t.Fatalf("stdout=%q", out)
+			if !strings.Contains(errOut, "ERROR:") || !strings.Contains(errOut, want) {
+				t.Fatalf("stderr=%q, want error containing %q", errOut, want)
+			}
+			if strings.Contains(errOut, "WARNING:") || strings.Contains(errOut, "allowlist signature") {
+				t.Fatalf("unexpected warning or allowlist message: stderr=%q", errOut)
+			}
+			if allowlist.ActiveBlocklistData().External() || strings.Contains(out, "(external ") {
+				t.Fatalf("unverified blocklist applied; stdout=%q", out)
 			}
 		})
 	}

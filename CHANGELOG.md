@@ -7,6 +7,10 @@
 - `add --app openssl` (including `--root`) and `add --app certifi` refuse a non-empty target that is not a PEM certificate bundle, in both the real run and `--dry-run`, and preserve existing `TRUSTED CERTIFICATE` blocks when adding. (#746)
 - Certificate names with only an organizational unit no longer start with `, `. Filtering a PEM bundle no longer counts preserved `TRUSTED CERTIFICATE` blocks as skipped certificates. (#748)
 
+### Behavior changes scripts may rely on
+
+- Commands given `--blocklist-url` now fail with exit code 1 before running or writing anything if the external blocklist cannot be read, fetched, verified, or parsed. Previously they warned and continued with the compiled-in blocklist data. `--blocklist-url` without `--blocklist-pubkey`, or an empty `--blocklist-url`, is a usage error (exit 2). Without `--blocklist-url`, the compiled-in blocklist data is still used.
+
 ### Documentation
 
 - New [Node.js trust stores](docs/nodejs.md) page compares the ways to make Node.js use a pruned or alternate trust store. (#743)
