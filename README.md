@@ -113,6 +113,8 @@ Honest status as of November 2026. Levels match what the code does today.
 
 For image builds, see [Deploying trustprune](docs/deploy.md).
 
+To distrust a CA, see [Which stores still trust a distrusted CA?](docs/check-trust-stores-after-ca-distrust.md), [Remove a root CA from Java cacerts](docs/java-cacerts-distrust-ca.md), and [Remove a root CA from Python certifi](docs/python-certifi-distrust-ca.md).
+
 ## Environment
 
 | Variable | Meaning |

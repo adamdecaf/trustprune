@@ -105,9 +105,9 @@ with open("keep-certifi.json", "x", encoding="utf-8") as f:
 PY
 ```
 
-trustprune also removes certificates on its [built-in blocklists](allowlists.md#blocklisted-certificates), even when the allowlist names them.
-
 ## Preview and change the bundle
+
+> **Warning:** Removing one root can drop many more certificates from this certifi bundle. Both `allowlist` and `create` also drop certificates on the [built-in blocklists](allowlists.md#blocklisted-certificates) and denylist, even when your allowlist names them. The `allowlist --dry-run` summary's **allowlisted but blocked** count shows how many certificates named in your allowlist would still be dropped for these reasons. The count is omitted if there are none.
 
 ```bash
 trustprune allowlist --app certifi --store "$CERTIFI_BUNDLE" --file keep-certifi.json --dry-run -v

@@ -58,6 +58,9 @@ trustprune restore --app java
 | [Papers](papers/) | Related research PDFs, including [On Removing Unused Certificates](papers/on-removing-unused-certs.pdf) |
 | [Research](research/) | Android, iOS, and PDF-reader trust stores |
 | [Node.js trust stores](nodejs.md) | Ways to make Node.js use a pruned or alternate trust store |
+| [Which stores still trust a distrusted CA?](check-trust-stores-after-ca-distrust.md) | Check system and application certificate stores after a CA distrust |
+| [Remove a root CA from Java cacerts](java-cacerts-distrust-ca.md) | Back up, preview, change, or create a separate Java trust store |
+| [Remove a root CA from Python certifi](python-certifi-distrust-ca.md) | Back up, preview, change, or create a separate certifi PEM bundle |
 
 ## Source
 

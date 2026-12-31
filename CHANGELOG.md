@@ -14,6 +14,13 @@
 ### Documentation
 
 - New [Node.js trust stores](docs/nodejs.md) page compares the ways to make Node.js use a pruned or alternate trust store. (#743)
+- New [Deploying trustprune](docs/deploy.md) page shows how to prune a trust store while building an image: a Debian or Ubuntu Dockerfile, a multi-stage build that copies a bundle from `create` into a minimal final image, an extracted root filesystem with `--root`, and a Packer shell provisioner. It notes that image builds should run as root or with `--no-escalate`, that backups written inside a container stay in that image layer, and that `allowlist --check` exit 3 fails a `RUN` step or a default Packer shell provisioner. (#741)
+- New [How to check root certificates on iPhone](docs/research/ios.md) guide. (#751)
+- New [Linux guide](docs/_posts/2026-12-02-how-to-distrust-a-root-ca-on-linux-debian-ubuntu-rhel-arch.md) shows how to distrust one root CA on Ubuntu, Debian, RHEL, and Arch. (#752)
+- New [guide to checking trust stores after a CA distrust](docs/check-trust-stores-after-ca-distrust.md) covers which system and application stores still contain a CA. (#753)
+- New [Java cacerts guide](docs/java-cacerts-distrust-ca.md) shows how to remove a root CA or create a separate Java trust store. (#754)
+- New [Python certifi guide](docs/python-certifi-distrust-ca.md) shows how to remove a root CA or create a separate PEM bundle. (#755)
+- Split [Usage](docs/usage.md) into child pages for [allowlist](docs/usage-allowlist.md), [gen-allowlist](docs/usage-gen-allowlist.md), and [list, create, and chain](docs/usage-list-create-chain.md), with redirects from the old anchors. (#756, #757, #758)
 
 ## 1.2.0 - 2026-12-30
 
@@ -124,8 +131,6 @@
 - `backup --keep` now renames a directory backup to a hidden `.removing-` name before deleting it, so automatic backup selection ignores a partially deleted backup. `restore --backup` can still accept a leftover `.removing-` directory if it is named explicitly; do not restore from such a leftover. If the delete fails, the error names the leftover directory so it can be deleted manually. (#730, #732)
 
 ### Documentation
-
-- New [Deploying trustprune](docs/deploy.md) page shows how to prune a trust store while building an image: a Debian or Ubuntu Dockerfile, a multi-stage build that copies a bundle from `create` into a minimal final image, an extracted root filesystem with `--root`, and a Packer shell provisioner. It notes that image builds should run as root or with `--no-escalate`, that backups written inside a container stay in that image layer, and that `allowlist --check` exit 3 fails a `RUN` step or a default Packer shell provisioner. (#741)
 
 - `docs/usage.md` has an Exit codes section with one table for every command: 0 on success, 1 on a runtime error, 2 on a usage error, and the cases for a missing store, `diff` and `chain`. A CLI test runs every command against the table and compares the table with the docs, so they cannot drift. This is documentation and tests only; no exit status changed. The README no longer says a bare `trustprune` exits 0; it exits 2. Closes #634.
 
