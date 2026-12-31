@@ -177,6 +177,8 @@ The on-disk Trusted Certificates list is **unverified**. Paths, the admin policy
 
 `--no-escalate` never runs `sudo` or `su`. Privileged steps run directly, so it suits builds that already run as root and rootless containers that can write their own store. If the step needs root and the process cannot write, it fails with a permission error and exit 1.
 
+`allowlist --app java` deletes certificates directly when the current user can write the keystore. It uses `sudo` only for a keystore the current user cannot write, and errors from an elevated deletion say that `keytool` ran with sudo.
+
 Without either flag, behavior is unchanged: `sudo` (or `su`) may prompt on the controlling terminal. Running as root is unchanged in every mode, because nothing escalates.
 
 ```
