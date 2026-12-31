@@ -46,7 +46,16 @@ Update certifi in the same environment:
 .venv/bin/python -m pip install --upgrade certifi
 ```
 
-If your project pins dependencies in a lock file, update certifi there instead. Also update packages that carry their own copies. If the updated bundle no longer contains the CA, you don't need a manual change.
+If your project pins dependencies in a lock file, update certifi there instead and install the updated dependencies. Also update packages that carry their own copies.
+
+After updating by either method, find the bundle again before inspecting or changing it. An upgrade can install certifi into your virtual environment even if the environment previously used a copy from another location:
+
+```bash
+CERTIFI_BUNDLE=$(.venv/bin/python -c 'import certifi; print(certifi.where())')
+ls -l "$CERTIFI_BUNDLE"
+```
+
+Again, continue only if this printed a path, and check the target if the file is a symbolic link. If the updated bundle no longer contains the CA, you don't need a manual change.
 
 ## Audit the certifi bundle
 
@@ -127,7 +136,7 @@ Or set the bundle for Requests when starting the application:
 REQUESTS_CA_BUNDLE="$PWD/trusted-ca.pem" .venv/bin/python app.py
 ```
 
-An explicit `verify` argument takes precedence over that environment variable. For the standard library, create a context from the separate bundle:
+An explicit CA bundle path passed to `verify` takes precedence over that environment variable. For the standard library, create a context from the separate bundle:
 
 ```python
 import ssl
