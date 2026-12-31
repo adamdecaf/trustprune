@@ -8,7 +8,7 @@ nav_order: 16
 # How to distrust a root CA in Java's cacerts
 {: .no_toc }
 
-Java's default TLS trust manager uses its own trust store. To distrust a CA, first update the JDK that runs your application. If the CA is still there and you need to remove it, back up that JDK's `cacerts` file and preview the change with [trustprune](install.md).
+Java's default TLS trust manager uses its own trust store. To distrust a CA, first update the JDK that runs your application. If the CA is still there and you need to remove it, back up the trust store that the application loads and preview the change with [trustprune](install.md).
 
 ## Why an operating system update may not change Java
 
@@ -22,16 +22,20 @@ The default trust manager looks for certificates in this order, according to [Or
 
 An application can also configure its own trust manager. Changing `cacerts` won't affect an application that uses a different trust store.
 
-Set `JAVA_HOME` to the JDK used by the application. Then find its trust store:
+Set `JAVA_HOME` to the JDK used by the application. Then select the trust store Java loads by default:
 
 ```bash
 "$JAVA_HOME/bin/java" -version
-JAVA_CACERTS="$JAVA_HOME/lib/security/cacerts"
+if [ -e "$JAVA_HOME/lib/security/jssecacerts" ]; then
+  JAVA_CACERTS="$JAVA_HOME/lib/security/jssecacerts"
+else
+  JAVA_CACERTS="$JAVA_HOME/lib/security/cacerts"
+fi
 ls -l "$JAVA_CACERTS"
 trustprune discover /path/to/other/applications
 ```
 
-Older Java releases may use `jre/lib/security/cacerts`. If `cacerts` is a symbolic link, check where it points before changing it. `trustprune discover` is read-only and can find additional Java trust stores under a directory.
+If the application sets `javax.net.ssl.trustStore`, set `JAVA_CACERTS` to that file instead, for example `JAVA_CACERTS=/path/to/app-truststore`. Check the application's launch options, services, and environment variables such as `JAVA_TOOL_OPTIONS`. Use the same selected store for every step below. Older Java releases may keep these files in `jre/lib/security/`. If the selected file is a symbolic link, check where it points before changing it. `trustprune discover` is read-only and can find additional Java trust stores under a directory.
 
 ## Update the JDK first
 
@@ -39,7 +43,7 @@ Install an update from your JDK vendor or Linux distribution that removes or blo
 
 ## Audit the Java trust store
 
-Use the same explicit `--store` path for every command. This avoids inspecting one JDK and changing another.
+Use the `JAVA_CACERTS` path selected above for every command. This avoids inspecting one trust store and changing another.
 
 ```bash
 trustprune list --app java --store "$JAVA_CACERTS" -v
@@ -98,7 +102,7 @@ Start the application with that trust store:
 "$JAVA_HOME/bin/java" -Djavax.net.ssl.trustStore="$PWD/trusted.jks" -Djavax.net.ssl.trustStoreType=JKS -jar app.jar
 ```
 
-Java's default trust manager uses this file instead of the default trust store. Include every CA the application needs. If you set `TRUSTPRUNE_JAVA_STOREPASS` before creating the file, the new trust store uses that password. To write PKCS#12 instead, use `--format pkcs12` and set `javax.net.ssl.trustStoreType` to `PKCS12`. For PKCS#12, also set `javax.net.ssl.trustStorePassword` to the password used to create the file: the value of `TRUSTPRUNE_JAVA_STOREPASS`, or `changeit` if it was unset. Java doesn't read `TRUSTPRUNE_JAVA_STOREPASS`, and without the password it loads no certificates from a PKCS#12 trust store. A password passed on the command line can be visible to other users on the machine, so avoid passing a secret password that way; the application can instead set the system property before it initializes its trust manager.
+Java's default trust manager uses this file instead of the default trust store. Include every CA the application needs. If you set `TRUSTPRUNE_JAVA_STOREPASS`, use a nonempty password without leading or trailing whitespace: trustprune trims surrounding whitespace and uses `changeit` if the value is empty. To write PKCS#12 instead, use `--format pkcs12` and set `javax.net.ssl.trustStoreType` to `PKCS12`. For PKCS#12, also set `javax.net.ssl.trustStorePassword` to the password used to create the file: your custom `TRUSTPRUNE_JAVA_STOREPASS`, or `changeit` if you didn't set a custom password. Java doesn't read `TRUSTPRUNE_JAVA_STOREPASS`, and without the password it loads no certificates from a PKCS#12 trust store. A password passed on the command line can be visible to other users on the machine, so avoid passing a secret password that way; the application can instead set the system property before it initializes its trust manager.
 
 ## Verify or restore
 
@@ -114,12 +118,16 @@ If you created a separate trust store, use that file instead (or the `.p12` file
 trustprune connect --app java --store ./trusted.jks -v example.com
 ```
 
-To restore the original trust store, use the backup path saved earlier. Check the restore before applying it:
+If you created a separate trust store, undo the change by restoring the application's previous `javax.net.ssl.trustStore` settings, or removing them if it used Java's default, and restarting the application. The original trust store was not changed.
+
+If you changed the existing trust store in place, restore it from the backup path saved earlier. Check the restore before applying it:
 
 ```bash
 trustprune restore --app java --store "$JAVA_CACERTS" --backup "$JAVA_BACKUP" --dry-run
 trustprune restore --app java --store "$JAVA_CACERTS" --backup "$JAVA_BACKUP"
 ```
+
+Restart the application after restoring so it loads the restored trust store.
 
 If a JDK update has already removed or blocked the CA, don't restore an older backup without checking what it would bring back.
 
