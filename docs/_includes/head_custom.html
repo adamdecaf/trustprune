@@ -39,3 +39,21 @@
   }
 }
 </script>
+{% if page.url == "/usage.html" %}
+<script>
+(function () {
+  var moved = {
+    "allowlist": "/usage-allowlist.html",
+    "checking-for-pending-changes": "/usage-allowlist.html"
+  };
+  function redirectMovedSection() {
+    var anchor = window.location.hash.slice(1);
+    if (Object.prototype.hasOwnProperty.call(moved, anchor)) {
+      window.location.replace(moved[anchor] + "#" + anchor);
+    }
+  }
+  redirectMovedSection();
+  window.addEventListener("hashchange", redirectMovedSection);
+})();
+</script>
+{% endif %}

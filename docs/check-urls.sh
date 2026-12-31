@@ -16,6 +16,7 @@ paths=(
   /install /install/ /install.html
   /basics /basics/ /basics.html
   /usage /usage/ /usage.html
+  /usage-allowlist /usage-allowlist/ /usage-allowlist.html
   /allowlists /allowlists/ /allowlists.html
   /backup-restore /backup-restore/ /backup-restore.html
   /platforms /platforms/ /platforms.html
@@ -112,6 +113,7 @@ slash_aliases=(
   /install/
   /basics/
   /usage/
+  /usage-allowlist/
   /allowlists/
   /backup-restore/
   /platforms/

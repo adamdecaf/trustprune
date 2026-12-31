@@ -26,14 +26,14 @@ import (
 	"testing"
 )
 
-// The Chef and Puppet examples for allowlist --check live in docs/usage.md
+// The Chef and Puppet examples for allowlist --check live in docs/usage-allowlist.md
 // between HTML comment markers. These tests run the documented logic with a
 // stub trustprune whose --check exits with a scripted series of statuses.
 
-// docsSnippet returns the fenced code between the named markers in docs/usage.md.
+// docsSnippet returns the fenced code between the named markers in docs/usage-allowlist.md.
 func docsSnippet(t *testing.T, name string) string {
 	t.Helper()
-	doc, err := os.ReadFile(filepath.Join("docs", "usage.md"))
+	doc, err := os.ReadFile(filepath.Join("docs", "usage-allowlist.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func docsSnippet(t *testing.T, name string) string {
 	i := strings.Index(text, start)
 	j := strings.Index(text, end)
 	if i < 0 || j < i {
-		t.Fatalf("docs/usage.md has no %s markers", name)
+		t.Fatalf("docs/usage-allowlist.md has no %s markers", name)
 	}
 	block := text[i+len(start) : j]
 	lines := strings.Split(strings.TrimSpace(block), "\n")
