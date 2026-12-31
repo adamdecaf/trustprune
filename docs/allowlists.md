@@ -56,7 +56,9 @@ country-source: subject
 }
 ```
 
-Files that use the older `"Fingerprints"` key are still accepted.
+Both YAML and JSON files that use the older `"Fingerprints"` key are still accepted, and the fingerprints under that key are matched. In JSON, when both `"fingerprints"` and `"Fingerprints"` are present, `"fingerprints"` is used. A YAML file that contains both keys is an error; keep only `fingerprints`. JSON accepts `Countries`, `countries`, and `country-source`, and matches those country keys without regard to case. In YAML, use `countries` and `country-source` in lowercase.
+
+Any other key, such as the misspelled `fingerprint`, is an error: `<file>: unknown key "fingerprint" (keys: fingerprints, countries, country-source; legacy key: Fingerprints)`. Commands stop with this error before writing the trust store, creating a backup, or writing an output file.
 
 To apply an allowlist against a platform:
 

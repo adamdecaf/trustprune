@@ -501,6 +501,12 @@ func FromFile(path string) (Allowlist, error) {
 // case are ignored. Other values, including 40-digit SHA-1 hex, are an error.
 func FromBytes(b []byte) (Allowlist, error) {
 	al := Allowlist{}
+	isJSON := json.Valid(b)
+	if isJSON {
+		if err := validateJSONAllowlistKeys(b); err != nil {
+			return Allowlist{}, err
+		}
+	}
 
 	// try reading as json
 	if err := json.Unmarshal(b, &al); err == nil {
@@ -515,7 +521,16 @@ func FromBytes(b []byte) (Allowlist, error) {
 
 	// try reading as yaml. A failed JSON unmarshal may have filled al;
 	// yaml replaces the fields it reads, matching FromFile.
-	if err := yaml.Unmarshal(b, &al); err != nil {
+	doc, err := prepareYAMLAllowlist(b)
+	if err != nil {
+		return Allowlist{}, err
+	}
+	if doc != nil {
+		err = doc.Decode(&al)
+	} else {
+		err = yaml.Unmarshal(b, &al)
+	}
+	if err != nil {
 		return al, fmt.Errorf("unable to read allowlist: %w", err)
 	}
 	if err := validateFingerprints(al.Fingerprints); err != nil {
