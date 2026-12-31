@@ -30,6 +30,7 @@ The shell commands in the examples are run by a test against fixture stores. The
 - **Back up.** `allowlist` refuses to change a store that has no backup. `--backup` takes one first, unless the newest backup already matches the store.
 - **Backups stay in the home directory** of the user running trustprune, under `~/.trustprune/`. In a container build that is inside the image layer, so remove it in the same `RUN` if the finished image should not carry it. A backup removed from the image cannot be used to restore later; rebuild instead.
 - **Exit codes.** `0` is success, `1` a runtime error, and `2` a usage error. `allowlist --check` exits `3` when a real run would remove or untrust a certificate. A `RUN` step, and a Packer shell provisioner by default, fails on any nonzero status, so do not use `--check` there unless the step handles exit `3`. See [Exit codes](usage.md#exit-codes).
+- **Locally installed CAs.** On Debian, Ubuntu, Alpine, and Gentoo, `allowlist` prunes only `/usr/share/ca-certificates`, so CAs in `/usr/local/share/ca-certificates` remain trusted. If the image must not trust a local CA, remove its file and run `update-ca-certificates` before pruning.
 
 ## Debian or Ubuntu image
 
@@ -50,7 +51,7 @@ RUN chmod 0755 /usr/local/bin/trustprune \
  && rm -rf /root/.trustprune
 ```
 
-Ubuntu uses the same Dockerfile because it has the same layout. Minimal Alpine images also need `RUN apk add --no-cache ca-certificates` before trustprune; Alpine then uses the same bundle path, `/etc/ssl/certs/ca-certificates.crt`. On a minimal Fedora image, install `ca-certificates` with `dnf` first if the image does not already have it.
+Ubuntu has the same layout: change the `FROM` line to an Ubuntu image such as `ubuntu:24.04` and keep the rest of the Dockerfile unchanged. Minimal Alpine images also need `RUN apk add --no-cache ca-certificates` before trustprune; Alpine then uses the same bundle path, `/etc/ssl/certs/ca-certificates.crt`. On a minimal Fedora image, install `ca-certificates` with `dnf` first if the image does not already have it.
 
 The same command prunes the system store of a running container or host. To prune a PEM bundle instead, such as a vendored `cacert.pem`, use `--app openssl --bundle <path>`:
 
