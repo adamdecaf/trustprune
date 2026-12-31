@@ -119,6 +119,7 @@ List each store again and repeat the fingerprint check. Restart the affected app
 
 ## Related
 
+- [How to distrust a root CA in Python's certifi bundle](python-certifi-distrust-ca.md)
 - [How to distrust a root CA in Java's cacerts](java-cacerts-distrust-ca.md)
 - [Why Safari blocked that CA but git and curl still trust it](https://trustprune.com/2026/12/02/why-safari-blocked-that-ca-but-git-and-curl-still-trust-it.html)
 - [A limited PEM bundle for a few hostnames](https://trustprune.com/2026/11/11/limited-pem-bundle-few-hostnames.html)
