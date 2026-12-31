@@ -121,6 +121,8 @@
 
 ### Documentation
 
+- New [Deploying trustprune](docs/deploy.md) page shows how to prune a trust store while building an image: a Debian or Ubuntu Dockerfile, a multi-stage build that copies a bundle from `create` into a minimal final image, an extracted root filesystem with `--root`, and a Packer shell provisioner. It notes that image builds should run as root or with `--no-escalate`, that backups written inside a container stay in that image layer, and that `allowlist --check` exit 3 fails a `RUN` step or a default Packer shell provisioner. (#741)
+
 - `docs/usage.md` has an Exit codes section with one table for every command: 0 on success, 1 on a runtime error, 2 on a usage error, and the cases for a missing store, `diff` and `chain`. A CLI test runs every command against the table and compares the table with the docs, so they cannot drift. This is documentation and tests only; no exit status changed. The README no longer says a bare `trustprune` exits 0; it exits 2. Closes #634.
 
 - The README now lists all three hosted baselines, including the top-1-million baseline `top1m.yaml`, and the roadmap records the full top-1-million web baseline as done.
